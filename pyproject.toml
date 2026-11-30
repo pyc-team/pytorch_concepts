@@ -38,6 +38,7 @@ data = [
     "tables",
     "kagglehub",
     "pydicom",
+    "concept-benchmark>=0.7.1",
 ]
 tests = [
     "pytest-cov",
