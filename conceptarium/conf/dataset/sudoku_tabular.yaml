@@ -1,0 +1,20 @@
+# =============================================================
+# Sudoku as digits: the 81 cells of each board (0 for blank), no images.
+# The paper's 1,000 boards (seed 171) with the paper's split.
+# =============================================================
+defaults:
+  - _commons
+  - _self_
+
+name: sudoku_tabular
+
+datamodule:
+  _target_: torch_concepts.data.datamodules.concept_benchmark.SudokuDataModule
+  modality: tabular
+  generation_seed: 171
+  batch_size: 64
+
+  splitter:
+    _target_: torch_concepts.data.splitters.native.NativeSplitter
+
+default_task_names: [valid]

@@ -1,7 +1,7 @@
 # =============================================================
 # Sudoku at 10 px per cell (the paper's low-resolution boards), generated with
 # concept-benchmark (pip install concept-benchmark) and cached by its parameters.
-# Any keyword argument of concept_benchmark.sudoku.DatasetGenerator goes in
+# Any data option of concept_benchmark.sudoku.DatasetGenerator goes in
 # generator_kwargs.
 # =============================================================
 defaults:

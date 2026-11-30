@@ -1,0 +1,28 @@
+# =============================================================
+# Robots with the paper's automated concept sets: concepts labeled by CLIP
+# (machine_labeled), written by an LLM (llm_written) or single CLIP words
+# (clip_words). The model trains on machine_labeled; the expert's and the LLM's
+# intervention answers come with every batch (concepts.generated).
+# =============================================================
+defaults:
+  - _commons
+  - _self_
+
+name: robots_machine_labeled
+
+datamodule:
+  _target_: torch_concepts.data.datamodules.concept_benchmark.RobotsDataModule
+  name: robots-human-concepts
+  ai_concepts: [machine_labeled, llm_written, clip_words]
+  intervention_sources: [expert, llm]
+  concept_source: machine_labeled
+
+  splitter:
+    _target_: torch_concepts.data.splitters.native.NativeSplitter
+
+default_task_names: [glorp]
+
+backbone:
+  _target_: torch_concepts.backbone.ImageBackbone
+  name: resnet18
+  freeze: True

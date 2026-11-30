@@ -1,6 +1,6 @@
 # =============================================================
 # Robots generated with concept-benchmark (pip install concept-benchmark).
-# Any keyword argument of concept_benchmark.robots.DatasetGenerator goes in
+# Any data option of concept_benchmark.robots.DatasetGenerator goes in
 # generator_kwargs; a dataset is generated once and cached by its parameters.
 # =============================================================
 defaults:

@@ -1,0 +1,33 @@
+# =============================================================
+# Robots with imperfect concept annotations: concept noise and missing concept
+# labels (MCAR), as in concept-benchmark. The model trains on the annotated
+# concepts; the true concepts stay available for evaluation and interventions.
+# Missing labels are NaN unless fill_value is set (PyC losses do not mask NaN).
+# =============================================================
+defaults:
+  - _commons
+  - _self_
+
+name: robots_annotated
+
+datamodule:
+  _target_: torch_concepts.data.datamodules.concept_benchmark.RobotsDataModule
+  name: robots-human-concepts
+  annotations:
+    concept_noise:
+      p: 0.1
+    missingness:
+      p: 0.2
+      mechanism: mcar
+      fill_value: 0
+  concept_source: annotated
+
+  splitter:
+    _target_: torch_concepts.data.splitters.native.NativeSplitter
+
+default_task_names: [glorp]
+
+backbone:
+  _target_: torch_concepts.backbone.ImageBackbone
+  name: resnet18
+  freeze: True
