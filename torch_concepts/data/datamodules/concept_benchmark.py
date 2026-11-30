@@ -1,3 +1,5 @@
+from typing import Mapping, Optional
+
 from ..datasets.concept_benchmark import RobotsDataset, SudokuDataset
 
 from ..base.datamodule import ConceptDataModule
@@ -8,16 +10,23 @@ from ..splitters.native import NativeSplitter
 class RobotsDataModule(ConceptDataModule):
     """DataModule for :class:`~torch_concepts.data.RobotsDataset`.
 
-    Uses the paper's train/val/test split (:class:`NativeSplitter`) by default.
+    Uses the dataset's saved train/val/test split (:class:`NativeSplitter`) by default.
 
     Args:
         name: One of the paper's datasets (``'robots-true-concepts'`` or
             ``'robots-human-concepts'``), or ``None`` to generate one.
         root: Directory of the cached datasets.
-        generation_seed: Seed of the generated dataset (``name=None`` only).
-        generator_kwargs: Keyword arguments of
-            ``concept_benchmark.robots.DatasetGenerator`` (``name=None`` only).
-        splitter: Splitting strategy. Default: the paper's split.
+        generation_seed: Generation and split seed of a generated dataset.
+        generator_kwargs: Options of ``concept_benchmark.robots.DatasetGenerator``.
+        modality: ``'image'`` or ``'text'``.
+        split: ``'paper'`` or a dict of split options (see :class:`RobotsDataset`).
+        annotations: Concept noise, missingness and label noise options.
+        ai_concepts: The paper's automated concept sets to attach.
+        intervention_sources: The paper's interveners whose answers to attach.
+        intervention_accuracy: Accuracy of the expert.
+        intervention_seed: Seed of the expert's mistakes.
+        concept_source: Generated source used for supervision (default: true concepts).
+        splitter: Splitting strategy. Default: a new :class:`NativeSplitter`.
         batch_size: Batch size for dataloaders.
         concept_subset: Subset of concepts to use. If None, uses all concepts.
         label_descriptions: Dictionary mapping concept names to descriptions.
@@ -26,14 +35,22 @@ class RobotsDataModule(ConceptDataModule):
 
     def __init__(
         self,
-        name: str | None = None,
+        name: Optional[str] = None,
         root: str = None,
-        generation_seed: int | None = None,
-        generator_kwargs: dict | None = None,
-        splitter: Splitter = NativeSplitter(),
+        generation_seed: Optional[int] = None,
+        generator_kwargs: Optional[dict] = None,
+        modality: str = "image",
+        split: str | Mapping = "paper",
+        annotations: Optional[dict] = None,
+        ai_concepts: Optional[list] = None,
+        intervention_sources: Optional[list] = None,
+        intervention_accuracy: float = 0.8,
+        intervention_seed: int = 0,
+        concept_source: Optional[str] = None,
+        splitter: Optional[Splitter] = None,
         batch_size: int = 512,
-        concept_subset: list | None = None,
-        label_descriptions: dict | None = None,
+        concept_subset: Optional[list] = None,
+        label_descriptions: Optional[dict] = None,
         workers: int = 0,
         **kwargs,
     ):
@@ -42,6 +59,14 @@ class RobotsDataModule(ConceptDataModule):
             root=root,
             seed=generation_seed,
             generator_kwargs=generator_kwargs,
+            modality=modality,
+            split=split,
+            annotations=annotations,
+            ai_concepts=ai_concepts,
+            intervention_sources=intervention_sources,
+            intervention_accuracy=intervention_accuracy,
+            intervention_seed=intervention_seed,
+            concept_source=concept_source,
             concept_subset=concept_subset,
             label_descriptions=label_descriptions,
         )
@@ -50,7 +75,7 @@ class RobotsDataModule(ConceptDataModule):
             dataset=dataset,
             batch_size=batch_size,
             workers=workers,
-            splitter=splitter,
+            splitter=splitter if splitter is not None else NativeSplitter(),
             **kwargs,
         )
 
@@ -58,15 +83,18 @@ class RobotsDataModule(ConceptDataModule):
 class SudokuDataModule(ConceptDataModule):
     """DataModule for :class:`~torch_concepts.data.SudokuDataset`.
 
-    Uses the paper's train/val/test split (:class:`NativeSplitter`) by default.
+    Uses the dataset's saved train/val/test split (:class:`NativeSplitter`) by default.
 
     Args:
         name: ``'sudoku'`` (the paper's boards), or ``None`` to generate boards.
         root: Directory of the cached datasets.
-        generation_seed: Seed of the generated boards (``name=None`` only).
-        generator_kwargs: Keyword arguments of
-            ``concept_benchmark.sudoku.DatasetGenerator`` (``name=None`` only).
-        splitter: Splitting strategy. Default: the paper's split.
+        generation_seed: Generation and split seed of generated boards.
+        generator_kwargs: Options of ``concept_benchmark.sudoku.DatasetGenerator``.
+        modality: ``'image'`` or ``'tabular'``.
+        split: ``'paper'`` or a dict of split options (see :class:`SudokuDataset`).
+        annotations: Concept noise, missingness and label noise options.
+        concept_source: Generated source used for supervision (default: true concepts).
+        splitter: Splitting strategy. Default: a new :class:`NativeSplitter`.
         batch_size: Batch size for dataloaders.
         concept_subset: Subset of concepts to use. If None, uses all concepts.
         label_descriptions: Dictionary mapping concept names to descriptions.
@@ -75,14 +103,18 @@ class SudokuDataModule(ConceptDataModule):
 
     def __init__(
         self,
-        name: str | None = None,
+        name: Optional[str] = None,
         root: str = None,
-        generation_seed: int | None = None,
-        generator_kwargs: dict | None = None,
-        splitter: Splitter = NativeSplitter(),
+        generation_seed: Optional[int] = None,
+        generator_kwargs: Optional[dict] = None,
+        modality: str = "image",
+        split: str | Mapping = "paper",
+        annotations: Optional[dict] = None,
+        concept_source: Optional[str] = None,
+        splitter: Optional[Splitter] = None,
         batch_size: int = 64,
-        concept_subset: list | None = None,
-        label_descriptions: dict | None = None,
+        concept_subset: Optional[list] = None,
+        label_descriptions: Optional[dict] = None,
         workers: int = 0,
         **kwargs,
     ):
@@ -91,6 +123,10 @@ class SudokuDataModule(ConceptDataModule):
             root=root,
             seed=generation_seed,
             generator_kwargs=generator_kwargs,
+            modality=modality,
+            split=split,
+            annotations=annotations,
+            concept_source=concept_source,
             concept_subset=concept_subset,
             label_descriptions=label_descriptions,
         )
@@ -99,6 +135,6 @@ class SudokuDataModule(ConceptDataModule):
             dataset=dataset,
             batch_size=batch_size,
             workers=workers,
-            splitter=splitter,
+            splitter=splitter if splitter is not None else NativeSplitter(),
             **kwargs,
         )
