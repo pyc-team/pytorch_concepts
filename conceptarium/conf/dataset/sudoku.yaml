@@ -1,0 +1,25 @@
+# =============================================================
+# Sudoku (Skirzyński et al., NeurIPS 2026): handwritten 9x9 boards, valid or not.
+# The paper's 1,000 boards at 50 px per cell; 27 row/column/block concepts.
+# =============================================================
+defaults:
+  - _commons
+  - _self_
+
+name: sudoku
+
+datamodule:
+  _target_: torch_concepts.data.datamodules.concept_benchmark.SudokuDataModule
+  name: sudoku
+  batch_size: 64
+
+  # the paper's 600/200/200 split
+  splitter:
+    _target_: torch_concepts.data.splitters.native.NativeSplitter
+
+default_task_names: [valid]
+
+backbone:
+  _target_: torch_concepts.backbone.ImageBackbone
+  name: resnet18
+  freeze: True

@@ -1,0 +1,27 @@
+# =============================================================
+# Robots generated with concept-benchmark (pip install concept-benchmark).
+# Any keyword argument of concept_benchmark.robots.DatasetGenerator goes in
+# generator_kwargs; a dataset is generated once and cached by its parameters.
+# =============================================================
+defaults:
+  - _commons
+  - _self_
+
+name: robots_generated
+
+datamodule:
+  _target_: torch_concepts.data.datamodules.concept_benchmark.RobotsDataModule
+  generation_seed: ${dataset.datamodule.seed}
+  generator_kwargs:
+    concept_preset: foot_subtypes   # or ground_truth
+    label_rule: sparse              # or balanced (default)
+
+  splitter:
+    _target_: torch_concepts.data.splitters.native.NativeSplitter
+
+default_task_names: [glorp]
+
+backbone:
+  _target_: torch_concepts.backbone.ImageBackbone
+  name: resnet18
+  freeze: True

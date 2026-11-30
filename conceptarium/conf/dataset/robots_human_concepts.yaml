@@ -1,0 +1,25 @@
+# =============================================================
+# Robots (Skirzyński et al., NeurIPS 2026): 32 px robots, Glorp vs. Drent.
+# The paper's dataset with misspecified concepts: foot_shape replaced by the
+# six foot subtypes seen in training.
+# =============================================================
+defaults:
+  - _commons
+  - _self_
+
+name: robots_human_concepts
+
+datamodule:
+  _target_: torch_concepts.data.datamodules.concept_benchmark.RobotsDataModule
+  name: robots-human-concepts
+
+  # the paper's split: 3,800 train (6 of 10 foot subtypes), 10,000 test (all 10)
+  splitter:
+    _target_: torch_concepts.data.splitters.native.NativeSplitter
+
+default_task_names: [glorp]
+
+backbone:
+  _target_: torch_concepts.backbone.ImageBackbone
+  name: resnet18
+  freeze: True
