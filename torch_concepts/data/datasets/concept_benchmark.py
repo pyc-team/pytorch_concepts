@@ -46,6 +46,8 @@ HF_SPLITS = {"train": "train", "val": "validation", "test": "test"}
 SPLIT_OPTIONS = {"test_size", "val_size", "train_size", "stratify", "groups", "sampling_constraints"}
 ANNOTATION_OPTIONS = {"concept_noise", "missingness", "label_noise"}
 INPUT_FILES = {"image": "filenames.txt", "text": "texts.json", "tabular": "inputs.pt"}
+# part of every cache key; bump when the same options start producing different saved data
+CACHE_LAYOUT = 2
 
 # concept-benchmark writes its files under a module-level folder; generate one dataset at a time
 _GENERATION_LOCK = threading.Lock()
@@ -191,6 +193,7 @@ class _ConceptBenchmarkDataset(ConceptDataset):
         key = {
             "fingerprint": self._generator().config.setup_fingerprint(),
             "version": concept_benchmark.__version__,
+            "layout": CACHE_LAYOUT,
             "split": self.split,
         }
         digest = hashlib.sha256(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:12]
@@ -487,10 +490,12 @@ class RobotsDataset(_ConceptBenchmarkDataset):
             ``renders_per_robot``; for images also ``image_size`` and ``color_mode``; for
             text also ``template_complexity`` and ``corpus_file``.
         modality: ``'image'`` (default) or ``'text'``. Text inputs are strings.
-        split: ``'paper'`` (default, images only) or a dict of ``test_size``,
+        split: ``'paper'`` (default) or a dict of ``test_size``,
             ``val_size``, ``train_size``, ``stratify`` (``'label'``), ``groups``
             (``'row_index'`` keeps the texts of one robot together) and
             ``sampling_constraints``, passed to ``concept_benchmark``'s ``sample()``.
+            The paper's text split is 65/20/15, grouped by robot and stratified on the
+            label. Either way the dataset keeps the concepts of ``concept_preset``.
         annotations: Concept-annotation and label quality, as a dict with any of
             ``concept_noise``, ``missingness`` (``mechanism='mcar'`` or ``'mnar'``;
             missing values are NaN unless ``fill_value`` is set) and ``label_noise``,
@@ -604,6 +609,33 @@ class RobotsDataset(_ConceptBenchmarkDataset):
                 axis=-1,
             )
         return sources
+
+    def _generate_splits(self, generator):
+        """Robots keep the concepts of ``concept_preset``, as concept-benchmark's own splits do."""
+        settings = _import_concept_benchmark()[0].config
+        preset = generator.config.concept_preset
+        if self.modality == "text":
+            excluded = settings.TEXT_PRESET_EXCLUDED_CONCEPTS[preset]
+        else:
+            excluded = settings.PRESET_EXCLUDED_CONCEPTS[preset]
+        if self.modality == "text" and self.split == "paper":
+            # the split of scripts/robot_text_pipeline.py in the concept-benchmark repository
+            data = generator.generate()
+            self._drop(data, excluded)
+            data.sample(test_size=0.15, val_size=0.2, groups=data.meta["row_index"], stratify=data.y,
+                        seed=self.seed + 1)
+            return data
+        data = super()._generate_splits(generator)
+        if self.split != "paper":
+            # after the split, so sampling constraints can name foot subtypes
+            self._drop(data, excluded)
+        return data
+
+    @staticmethod
+    def _drop(data, excluded) -> None:
+        present = [name for name in excluded if name in data.concepts]
+        if present:
+            data.drop_concepts(present)
 
     def ai_concept_scores(self, source: str) -> AnnotatedTensor:
         """Scores in [0, 1] of one of the paper's automated concept sets, before the 0.5 cutoff."""

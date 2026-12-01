@@ -242,9 +242,25 @@ class TestModalities:
         assert dataset.concept_names[-1] == "glorp"
         assert splits_of(dataset).value_counts().to_dict() == {"train": 4608, "val": 1536, "test": 1536}
 
-    def test_text_robots_need_a_custom_split(self, temp_dir, needs_generator):
-        with pytest.raises(ValueError, match="custom split"):
-            RobotsDataset(root=temp_dir, modality="text")
+    def test_text_robots_paper_split(self, temp_dir, needs_generator):
+        counts = splits_of(RobotsDataset(root=temp_dir, modality="text")).value_counts()
+        assert counts["test"] / counts.sum() == pytest.approx(0.15, abs=0.01)
+
+    def test_text_robots_keep_the_preset_concepts(self, temp_dir, needs_generator):
+        from concept_benchmark.config import TEXT_PRESET_EXCLUDED_CONCEPTS
+        dataset = RobotsDataset(root=temp_dir, modality="text")
+        assert not set(TEXT_PRESET_EXCLUDED_CONCEPTS["ground_truth"]) & set(dataset.concept_names)
+
+
+class TestCustomSplitRobots:
+
+    @pytest.mark.parametrize("preset", ["ground_truth", "foot_subtypes"])
+    def test_custom_split_keeps_the_preset_concepts(self, temp_dir, needs_generator, preset):
+        from concept_benchmark.robots import DatasetGenerator
+        paper = DatasetGenerator(seed=1014, concept_preset=preset, render_images=False).generate_splits()
+        dataset = RobotsDataset(root=temp_dir, generator_kwargs={"concept_preset": preset, "image_size": "small"},
+                                split={"test_size": 0.2, "val_size": 0.2})
+        assert dataset.concept_names == list(paper.concepts) + ["glorp"]
 
 
 class TestPaperConceptNames:

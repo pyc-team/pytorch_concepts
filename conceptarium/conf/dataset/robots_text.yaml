@@ -1,6 +1,7 @@
 # =============================================================
 # Robots as text (Skirzyński et al., NeurIPS 2026): one description per robot
-# render, generated with concept-benchmark. The texts of one robot stay in one split.
+# render, generated with concept-benchmark, with the paper's text split (65/20/15,
+# grouped by robot, stratified on the label).
 # =============================================================
 defaults:
   - _commons
@@ -14,10 +15,6 @@ datamodule:
   generation_seed: 1014
   generator_kwargs:
     template_complexity: high   # or low / medium
-  split:
-    test_size: 0.2
-    val_size: 0.2
-    groups: row_index
 
   splitter:
     _target_: torch_concepts.data.splitters.native.NativeSplitter
