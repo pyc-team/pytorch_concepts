@@ -171,6 +171,11 @@ class TestGeneratedSudoku:
         assert batch["inputs"]["x"].shape == (4, 3, 94, 94)
         assert (dm.splitter.train_len, dm.splitter.val_len, dm.splitter.test_len) == (24, 8, 8)
 
+    def test_a_batch_larger_than_the_training_set_still_trains(self, dataset, temp_dir):
+        dm = SudokuDataModule(root=temp_dir, generation_seed=3, generator_kwargs=SMALL_SUDOKU, batch_size=2048)
+        dm.setup()
+        assert len(dm.train_dataloader()) == 1
+
     def test_datamodules_do_not_share_a_splitter(self, dataset, temp_dir):
         a = SudokuDataModule(root=temp_dir, generation_seed=3, generator_kwargs=SMALL_SUDOKU)
         b = SudokuDataModule(root=temp_dir, generation_seed=3, generator_kwargs=SMALL_SUDOKU)

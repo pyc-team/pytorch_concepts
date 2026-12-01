@@ -1,4 +1,7 @@
+import logging
 from typing import Mapping, Optional
+
+from torch.utils.data import DataLoader
 
 from ..datasets.concept_benchmark import RobotsDataset, SudokuDataset
 
@@ -6,8 +9,29 @@ from ..base.datamodule import ConceptDataModule
 from ..base.splitter import Splitter
 from ..splitters.native import NativeSplitter
 
+logger = logging.getLogger(__name__)
 
-class RobotsDataModule(ConceptDataModule):
+
+class _ConceptBenchmarkDataModule(ConceptDataModule):
+    """Training batches never exceed the training set.
+
+    The training loader drops the last incomplete batch, so a batch larger than the
+    training set (e.g. ``batch_size: 2048`` with Sudoku's 600 training boards) would
+    leave no batch at all; the whole training set becomes one batch instead.
+    """
+
+    def train_dataloader(self, shuffle: bool = True, batch_size: Optional[int] = None) -> Optional[DataLoader]:
+        size = batch_size or self.batch_size
+        if self.train_len is not None and 0 < self.train_len < size:
+            logger.warning(
+                f"{type(self).__name__}: batch_size={size} exceeds the {self.train_len} training "
+                f"samples; using batches of {self.train_len}."
+            )
+            size = self.train_len
+        return super().train_dataloader(shuffle=shuffle, batch_size=size)
+
+
+class RobotsDataModule(_ConceptBenchmarkDataModule):
     """DataModule for :class:`~torch_concepts.data.RobotsDataset`.
 
     Uses the dataset's saved train/val/test split (:class:`NativeSplitter`) by default.
@@ -80,7 +104,7 @@ class RobotsDataModule(ConceptDataModule):
         )
 
 
-class SudokuDataModule(ConceptDataModule):
+class SudokuDataModule(_ConceptBenchmarkDataModule):
     """DataModule for :class:`~torch_concepts.data.SudokuDataset`.
 
     Uses the dataset's saved train/val/test split (:class:`NativeSplitter`) by default.
