@@ -13,7 +13,8 @@ choice on a concept-based model can be measured:
 - noisy, missing or AI-labeled concepts, and the answers of the paper's interveners,
   come as generated concept sources next to the true concepts.
 
-Generating data needs ``pip install concept-benchmark`` (part of the ``data`` extra).
+Loading the paper's datasets needs only PyC. Generating data needs
+``pip install concept-benchmark`` (on macOS and Linux, install cairo first).
 """
 
 # %%

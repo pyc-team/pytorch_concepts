@@ -62,9 +62,9 @@ def _import_concept_benchmark():
         return concept_benchmark, paths, {"robots": robots, "sudoku": sudoku}
     except ImportError as exc:
         raise ImportError(
-            "Generating Robots or Sudoku datasets, and their annotation and intervention "
-            "sources, requires the `concept-benchmark` package. Install it with: "
-            "pip install concept-benchmark"
+            "Generating Robots and Sudoku data requires the concept-benchmark package "
+            "(which draws with pycairo). Install it with: pip install concept-benchmark "
+            "(on macOS and Linux, install cairo first: brew install cairo / apt install libcairo2-dev)"
         ) from exc
 
 
