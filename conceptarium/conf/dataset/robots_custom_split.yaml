@@ -1,0 +1,40 @@
+# =============================================================
+# Robots with a custom split instead of the paper's: a random 60/20/20 split of
+# the whole catalog, stratified on the label, with the true concepts.
+# Code and docs: https://github.com/ustunb/concept-benchmark
+# =============================================================
+defaults:
+  - _commons
+  - _self_
+
+name: robots_custom_split
+
+datamodule:
+  _target_: torch_concepts.data.datamodules.concept_benchmark.RobotsDataModule
+  generation_seed: 1014
+  generator_kwargs:
+    concept_preset: ground_truth
+  split:
+    test_size: 0.2
+    val_size: 0.2
+    stratify: label
+
+  label_descriptions:
+    head_shape: "a robot with a round head"
+    body_shape: "a robot with a round body"
+    has_knees: "a robot with knee joints"
+    has_antennae: "a robot with antennae"
+    ears_shape: "a robot with triangular ears"
+    mouth_type: "a robot with an open mouth"
+    foot_shape: "a robot with pointy feet"
+    glorp: "the robot is a Glorp (otherwise a Drent)"
+
+  splitter:
+    _target_: torch_concepts.data.splitters.native.NativeSplitter
+
+default_task_names: [glorp]
+
+backbone:
+  _target_: torch_concepts.backbone.ImageBackbone
+  name: resnet18
+  freeze: True

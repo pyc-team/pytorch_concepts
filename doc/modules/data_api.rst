@@ -53,6 +53,8 @@ Datasets
    WearDataset
    CBISDDSMDataset
    PneumothoraxDataset
+   RobotsDataset
+   SudokuDataset
 
 Data Modules
 ------------
@@ -75,6 +77,8 @@ Data Modules
    WearDataModule
    CBISDDSMDataModule
    PneumothoraxDataModule
+   RobotsDataModule
+   SudokuDataModule
 
 .. currentmodule:: torch_concepts.data.splitters
 
