@@ -17,6 +17,36 @@ datamodule:
     cell_px: 10
   batch_size: 64
 
+  label_descriptions:
+    row_valid_1: "row 1 holds every digit 1-9 exactly once"
+    row_valid_2: "row 2 holds every digit 1-9 exactly once"
+    row_valid_3: "row 3 holds every digit 1-9 exactly once"
+    row_valid_4: "row 4 holds every digit 1-9 exactly once"
+    row_valid_5: "row 5 holds every digit 1-9 exactly once"
+    row_valid_6: "row 6 holds every digit 1-9 exactly once"
+    row_valid_7: "row 7 holds every digit 1-9 exactly once"
+    row_valid_8: "row 8 holds every digit 1-9 exactly once"
+    row_valid_9: "row 9 holds every digit 1-9 exactly once"
+    col_valid_1: "column 1 holds every digit 1-9 exactly once"
+    col_valid_2: "column 2 holds every digit 1-9 exactly once"
+    col_valid_3: "column 3 holds every digit 1-9 exactly once"
+    col_valid_4: "column 4 holds every digit 1-9 exactly once"
+    col_valid_5: "column 5 holds every digit 1-9 exactly once"
+    col_valid_6: "column 6 holds every digit 1-9 exactly once"
+    col_valid_7: "column 7 holds every digit 1-9 exactly once"
+    col_valid_8: "column 8 holds every digit 1-9 exactly once"
+    col_valid_9: "column 9 holds every digit 1-9 exactly once"
+    block_valid_1: "3x3 block 1 holds every digit 1-9 exactly once"
+    block_valid_2: "3x3 block 2 holds every digit 1-9 exactly once"
+    block_valid_3: "3x3 block 3 holds every digit 1-9 exactly once"
+    block_valid_4: "3x3 block 4 holds every digit 1-9 exactly once"
+    block_valid_5: "3x3 block 5 holds every digit 1-9 exactly once"
+    block_valid_6: "3x3 block 6 holds every digit 1-9 exactly once"
+    block_valid_7: "3x3 block 7 holds every digit 1-9 exactly once"
+    block_valid_8: "3x3 block 8 holds every digit 1-9 exactly once"
+    block_valid_9: "3x3 block 9 holds every digit 1-9 exactly once"
+    valid: "the board is a valid Sudoku solution"
+
   splitter:
     _target_: torch_concepts.data.splitters.native.NativeSplitter
 

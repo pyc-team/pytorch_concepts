@@ -22,6 +22,21 @@ datamodule:
       fill_value: 0
   concept_source: annotated
 
+  label_descriptions:
+    head_shape: "a robot with a round head"
+    body_shape: "a robot with a round body"
+    has_knees: "a robot with knee joints"
+    has_antennae: "a robot with antennae"
+    ears_shape: "a robot with triangular ears"
+    mouth_type: "a robot with an open mouth"
+    foot_shape_flat_trapezoid: "a robot with flat trapezoid-shaped feet"
+    foot_shape_flat_square: "a robot with flat square feet"
+    foot_shape_flat_5sided: "a robot with flat five-sided feet"
+    foot_shape_pointy_rounded: "a robot with pointy rounded feet"
+    foot_shape_pointy_square: "a robot with pointy square feet"
+    foot_shape_pointy_4sided: "a robot with pointy four-sided feet"
+    glorp: "the robot is a Glorp (otherwise a Drent)"
+
   splitter:
     _target_: torch_concepts.data.splitters.native.NativeSplitter
 

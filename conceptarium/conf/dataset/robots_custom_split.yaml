@@ -18,6 +18,16 @@ datamodule:
     val_size: 0.2
     stratify: label
 
+  label_descriptions:
+    head_shape: "a robot with a round head"
+    body_shape: "a robot with a round body"
+    has_knees: "a robot with knee joints"
+    has_antennae: "a robot with antennae"
+    ears_shape: "a robot with triangular ears"
+    mouth_type: "a robot with an open mouth"
+    foot_shape: "a robot with pointy feet"
+    glorp: "the robot is a Glorp (otherwise a Drent)"
+
   splitter:
     _target_: torch_concepts.data.splitters.native.NativeSplitter
 

@@ -516,6 +516,11 @@ class RobotsDataset(_ConceptBenchmarkDataset):
         concept_subset: Optional subset of concept names to keep.
         label_descriptions: Optional mapping from concept name to description.
 
+    References:
+        J. Skirzyński, H. Cheon, S. Kadekodi, M. Stewart, B. Ustun. "Measuring What Matters:
+        Synthetic Benchmarks for Concept Bottleneck Models." NeurIPS 2026.
+        https://arxiv.org/abs/2606.04326
+
     The last concept, ``glorp``, is the task. Use
     :class:`~torch_concepts.data.splitters.NativeSplitter` for the saved split.
 
@@ -680,6 +685,11 @@ class SudokuDataset(_ConceptBenchmarkDataset):
         concept_source: Name of the generated source used as ``dataset.concepts``.
         concept_subset: Optional subset of concept names to keep.
         label_descriptions: Optional mapping from concept name to description.
+
+    References:
+        J. Skirzyński, H. Cheon, S. Kadekodi, M. Stewart, B. Ustun. "Measuring What Matters:
+        Synthetic Benchmarks for Concept Bottleneck Models." NeurIPS 2026.
+        https://arxiv.org/abs/2606.04326
 
     The last concept, ``valid``, is the task. Use
     :class:`~torch_concepts.data.splitters.NativeSplitter` for the saved split.
