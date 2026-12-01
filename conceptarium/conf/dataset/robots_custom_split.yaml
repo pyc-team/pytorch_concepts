@@ -1,6 +1,7 @@
 # =============================================================
 # Robots with a custom split instead of the paper's: a random 60/20/20 split of
 # the whole catalog, stratified on the label, with the true concepts.
+# Code and docs: https://github.com/ustunb/concept-benchmark
 # =============================================================
 defaults:
   - _commons

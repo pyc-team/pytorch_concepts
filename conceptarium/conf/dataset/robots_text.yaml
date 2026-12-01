@@ -2,6 +2,7 @@
 # Robots as text (Skirzyński et al., NeurIPS 2026): one description per robot
 # render, generated with concept-benchmark, with the paper's text split (65/20/15,
 # grouped by robot, stratified on the label).
+# Code and docs: https://github.com/ustunb/concept-benchmark
 # =============================================================
 defaults:
   - _commons

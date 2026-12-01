@@ -1,6 +1,7 @@
 # =============================================================
 # Robots (Skirzyński et al., NeurIPS 2026): 32 px robots, Glorp vs. Drent.
 # The paper's dataset with the 7 concepts of the labeling rule.
+# Code and docs: https://github.com/ustunb/concept-benchmark
 # =============================================================
 defaults:
   - _commons

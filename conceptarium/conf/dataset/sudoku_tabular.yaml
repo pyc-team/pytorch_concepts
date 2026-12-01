@@ -1,6 +1,7 @@
 # =============================================================
 # Sudoku as digits: the 81 cells of each board (0 for blank), no images.
 # The paper's 1,000 boards (seed 171) with the paper's split.
+# Code and docs: https://github.com/ustunb/concept-benchmark
 # =============================================================
 defaults:
   - _commons

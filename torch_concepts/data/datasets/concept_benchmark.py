@@ -4,6 +4,7 @@ Synthetic benchmarks for concept bottleneck models with a known concept-to-label
 (Skirzyński et al., "Measuring What Matters: Synthetic Benchmarks for Concept Bottleneck
 Models", NeurIPS 2026). The paper's datasets are downloaded from the Hugging Face Hub;
 any other parameters run the generator once and are cached by their values.
+Code, pipelines and docs: https://github.com/ustunb/concept-benchmark
 
 Every option of the benchmark maps onto PyC:
 
@@ -521,6 +522,12 @@ class RobotsDataset(_ConceptBenchmarkDataset):
         Synthetic Benchmarks for Concept Bottleneck Models." NeurIPS 2026.
         https://arxiv.org/abs/2606.04326
 
+    See also:
+        Code and the full pipelines of the paper (models, interventions, Gain and
+        WorkSaved): https://github.com/ustunb/concept-benchmark
+        (``pip install concept-benchmark``). Datasets on the Hugging Face Hub:
+        https://huggingface.co/juliannski
+
     The last concept, ``glorp``, is the task. Use
     :class:`~torch_concepts.data.splitters.NativeSplitter` for the saved split.
 
@@ -690,6 +697,12 @@ class SudokuDataset(_ConceptBenchmarkDataset):
         J. Skirzyński, H. Cheon, S. Kadekodi, M. Stewart, B. Ustun. "Measuring What Matters:
         Synthetic Benchmarks for Concept Bottleneck Models." NeurIPS 2026.
         https://arxiv.org/abs/2606.04326
+
+    See also:
+        Code and the full pipelines of the paper (models, interventions, Gain and
+        WorkSaved): https://github.com/ustunb/concept-benchmark
+        (``pip install concept-benchmark``). Datasets on the Hugging Face Hub:
+        https://huggingface.co/juliannski
 
     The last concept, ``valid``, is the task. Use
     :class:`~torch_concepts.data.splitters.NativeSplitter` for the saved split.

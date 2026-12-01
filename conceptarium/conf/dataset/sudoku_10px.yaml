@@ -3,6 +3,7 @@
 # concept-benchmark (pip install concept-benchmark) and cached by its parameters.
 # Any data option of concept_benchmark.sudoku.DatasetGenerator goes in
 # generator_kwargs.
+# Code and docs: https://github.com/ustunb/concept-benchmark
 # =============================================================
 defaults:
   - _commons

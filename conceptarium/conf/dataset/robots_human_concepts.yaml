@@ -2,6 +2,7 @@
 # Robots (Skirzyński et al., NeurIPS 2026): 32 px robots, Glorp vs. Drent.
 # The paper's dataset with misspecified concepts: foot_shape replaced by the
 # six foot subtypes seen in training.
+# Code and docs: https://github.com/ustunb/concept-benchmark
 # =============================================================
 defaults:
   - _commons

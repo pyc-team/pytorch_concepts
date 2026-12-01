@@ -1,6 +1,7 @@
 # =============================================================
 # Sudoku (Skirzyński et al., NeurIPS 2026): handwritten 9x9 boards, valid or not.
 # The paper's 1,000 boards at 50 px per cell; 27 row/column/block concepts.
+# Code and docs: https://github.com/ustunb/concept-benchmark
 # =============================================================
 defaults:
   - _commons

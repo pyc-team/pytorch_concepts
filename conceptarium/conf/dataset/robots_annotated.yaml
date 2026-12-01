@@ -3,6 +3,7 @@
 # labels (MCAR), as in concept-benchmark. The model trains on the annotated
 # concepts; the true concepts stay available for evaluation and interventions.
 # Missing labels are NaN unless fill_value is set (PyC losses do not mask NaN).
+# Code and docs: https://github.com/ustunb/concept-benchmark
 # =============================================================
 defaults:
   - _commons

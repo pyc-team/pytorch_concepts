@@ -3,6 +3,7 @@
 # (machine_labeled), written by an LLM (llm_written) or single CLIP words
 # (clip_words). The model trains on machine_labeled; the expert's and the LLM's
 # intervention answers come with every batch (concepts.generated).
+# Code and docs: https://github.com/ustunb/concept-benchmark
 # =============================================================
 defaults:
   - _commons
