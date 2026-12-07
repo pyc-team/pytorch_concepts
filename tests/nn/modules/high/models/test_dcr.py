@@ -101,6 +101,15 @@ def test_dcr_backward_produces_finite_loss_and_grads():
     assert torch.isfinite(loss)
 
 
+def test_dcr_public_exports():
+    from torch_concepts.nn import (
+        DeepConceptReasoner,
+        DeepConceptReasoningLayer,
+        RolesFromEmbedding,
+    )
+    assert DeepConceptReasoner and RolesFromEmbedding and DeepConceptReasoningLayer
+
+
 def test_dcr_rejects_non_binary_concepts():
     annotations = Annotations(labels=["c1", "task"], cardinalities=[3, 1])
     try:

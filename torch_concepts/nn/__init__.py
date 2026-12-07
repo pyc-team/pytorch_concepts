@@ -41,6 +41,8 @@ from .modules.low.predictors.hypernet import HyperlinearConceptEmbeddingToConcep
 from .modules.low.predictors.linear import LinearConceptToConcept
 from .modules.low.predictors.mlp import MLPConceptToConcept
 from .modules.low.predictors.rule import (
+    DeepConceptReasoningLayer,
+    RolesFromEmbedding,
     RuleConceptEmbeddingToConcept,
     RuleMemory,
 )
@@ -78,6 +80,7 @@ from .modules.high.models.cvae import ConditionalVAE
 from .modules.high.models.graph_cbm import GraphConceptBottleneckModel
 from .modules.high.models.c2bm import CausallyReliableConceptBottleneckModel
 from .modules.high.models.cmr import CMRTaskLoss, ConceptMemoryReasoner
+from .modules.high.models.dcr import DeepConceptReasoner
 
 # Models (mid-level)
 from .modules.mid.factors.factor import ParametricFactor
@@ -173,6 +176,8 @@ __all__ = [
     "MixConceptEmbeddings",
     "RuleMemory",
     "RuleConceptEmbeddingToConcept",
+    "RolesFromEmbedding",
+    "DeepConceptReasoningLayer",
 
     # Dense layers
     "Dense",
@@ -218,6 +223,7 @@ __all__ = [
     "ConceptBottleneckVAE",
     "ConditionalVAE",
     "ConceptMemoryReasoner",
+    "DeepConceptReasoner",
     "GraphConceptBottleneckModel",
     "CausallyReliableConceptBottleneckModel",
     # Models (mid-level)
