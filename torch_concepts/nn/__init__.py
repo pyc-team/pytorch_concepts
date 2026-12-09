@@ -44,7 +44,6 @@ from .modules.low.predictors.rule import (
     RuleConceptEmbeddingToConcept,
     RuleMemory,
 )
-from .modules.low.predictors.selective import SelectiveLinearConceptToConcept
 from .modules.low.predictors.mix import MixConceptEmbeddingToConcept, \
     MixConceptEmbeddings
 
@@ -166,7 +165,6 @@ __all__ = [
     # Predictor classes
     "LinearConceptToConcept",
     "MLPConceptToConcept",
-    "SelectiveLinearConceptToConcept",
     "CallableConceptToConcept",
     "HyperlinearConceptEmbeddingToConcept",
     "MixConceptEmbeddingToConcept",

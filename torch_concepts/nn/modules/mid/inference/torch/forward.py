@@ -350,7 +350,7 @@ class ForwardInference(TorchBaseInference, ABC):
         Split off :meth:`query` for ``RejectionSampling``, which needs the raw
         per-variable values rather than an :class:`InferenceOutput`."""
         query = self._normalize_query(query)
-        self._validate_containers(query, evidence)
+        query, evidence = self._validate_containers(query, evidence)
         layer_kwargs = layer_kwargs or {}
 
         query_names = list(query)

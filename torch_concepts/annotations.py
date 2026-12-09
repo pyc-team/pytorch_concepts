@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Dict, List, Tuple, Union, Optional, Any, Sequence
 
+from .utils import _preview
+
 
 #: The canonical concept-type vocabulary. A concept is exactly one of these.
 _CONCEPT_TYPES = ('binary', 'categorical', 'continuous')
@@ -320,8 +322,8 @@ class Annotations:
         unknown = [m for m in members if m not in self.label_to_index]
         if unknown:
             raise ValueError(
-                f"register_group({owner!r}): unknown labels {unknown}; "
-                f"labels are {self.labels}."
+                f"register_group({owner!r}): unknown labels {_preview(unknown)}; "
+                f"labels are {_preview(self.labels)}."
             )
         groups = dict(self.groups) if self.groups else {}
         groups[owner] = members
@@ -412,7 +414,7 @@ class Annotations:
         try:
             return self.label_to_index[label]
         except KeyError:
-            raise ValueError(f"Label {label!r} not found in labels {self.labels}")
+            raise ValueError(f"Label {label!r} not found in labels {_preview(self.labels)}")
 
     def get_label(self, idx: int) -> str:
         """Get label at given index."""
@@ -619,14 +621,14 @@ class Annotations:
         # Single concept → return slice directly
         if isinstance(labels, str):
             if labels not in slices:
-                raise ValueError(f"Label '{labels}' not found in axis labels {self.labels}")
+                raise ValueError(f"Label '{labels}' not found in axis labels {_preview(self.labels)}")
             return slices[labels]
 
         # Multiple concepts → return flattened indices
         logits_indices = []
         for label in labels:
             if label not in slices:
-                raise ValueError(f"Label '{label}' not found in axis labels {self.labels}")
+                raise ValueError(f"Label '{label}' not found in axis labels {_preview(self.labels)}")
             s = slices[label]
             logits_indices.extend(range(s.start, s.stop))
 
@@ -782,7 +784,7 @@ class Annotations:
         label_set = set(self.labels)
         missing = [lab for lab in keep_labels if lab not in label_set]
         if missing:
-            raise ValueError(f"Unknown labels for subset: {missing}")
+            raise ValueError(f"Unknown labels for subset: {_preview(missing)}")
 
         idxs = [self.get_index(lab) for lab in keep_labels]
 
