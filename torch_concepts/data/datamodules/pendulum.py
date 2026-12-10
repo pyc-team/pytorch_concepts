@@ -22,8 +22,6 @@ class PendulumDataModule(ConceptDataModule):
         Number of phi angle steps for generation. Default: 1000
     seed : int, optional
         Random seed for the train/val/test split. Default: 42
-    generation_seed : int, optional
-        Random seed for data generation. Default: 42
     splitter : Splitter, optional
         Splitting strategy for train/val/test partitioning.
         Default: None, i.e. a RandomSplitter built from ``val_size``,
@@ -63,7 +61,6 @@ class PendulumDataModule(ConceptDataModule):
         n_theta: int = 100,
         n_phi: int = 1000,
         seed: int = 42,
-        generation_seed: int = 42,
         splitter: Splitter = None,
         val_size: int | float = 0.1,
         test_size: int | float = 0.2,
@@ -77,7 +74,6 @@ class PendulumDataModule(ConceptDataModule):
             root=root,
             n_theta=n_theta,
             n_phi=n_phi,
-            seed=generation_seed,
             concept_subset=concept_subset,
             label_descriptions=label_descriptions,
         )

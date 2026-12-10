@@ -35,34 +35,30 @@ class DSpritesRegressionDataset(ConceptDataset):
         Must be provided for all three shapes.
     root : str, optional
         Root directory for caching. Default: ``'./data/dsprites_regression'``.
-    num_samples : int, optional
-        Number of samples to subsample. Default: None (all).
-    seed : int, optional
-        Random seed. Default: 42.
     concept_subset : list of str, optional
-        Subset of concept names. Default: None.
+        Subset of concept names, among the six concepts and ``'target'``: list
+        ``'target'`` to keep the regression target. Default: None (all).
     label_descriptions : dict, optional
         Optional dict mapping concept names to descriptions.
     """
+
+    cache_keys = ("formulas",)
 
     def __init__(
         self,
         formulas: Dict[str, str],
         root: str = None,
-        seed: int = 42,
         concept_subset: Optional[list] = None,
         label_descriptions: Optional[dict] = None,
     ):
 
-        self.seed = seed
         self.label_descriptions = label_descriptions
-        self.concept_subset = concept_subset
 
         self.formulas = formulas
 
         self._concept_columns = DSPRITES_CONCEPTS
 
-        # Check validity of formulas and subset of concepts
+        # Check validity of formulas
         self._check_concepts_and_formulas()
 
         # Set the sympy torch formulas for target computation
@@ -98,13 +94,6 @@ class DSpritesRegressionDataset(ConceptDataset):
                 if str(var) not in self._concept_columns:
                     raise ValueError(f"Formula for shape '{shape}' contains unknown variable '{var}'. "
                                      f"Valid concept names are: {self._concept_columns}")
-                
-        # Check whether the subset of concepts selected by the user is valid
-        if self.concept_subset is not None:
-            for c in self.concept_subset:
-                if c not in self._concept_columns:
-                    raise ValueError(f"Selected concept '{c}' is not a valid concept name. "
-                                     f"Valid concept names are: {self._concept_columns}")
 
     @property
     def raw_filenames(self) -> List[str]:
@@ -115,7 +104,6 @@ class DSpritesRegressionDataset(ConceptDataset):
     @property
     def processed_filenames(self) -> List[str]:
         return [
-            f"images.pt",
             f"concepts.pt",
             f"annotations.pt",
         ]
@@ -166,10 +154,6 @@ class DSpritesRegressionDataset(ConceptDataset):
             var_dict = dict(zip(self._concept_columns, [concept_values[i] for i in range(len(self._concept_columns))]))
             target = self._torch_formulas[shape_name](**var_dict)
 
-            # select the subset of concepts if specified
-            if self.concept_subset is not None:
-                concept_values = torch.tensor([var_dict[c] for c in self.concept_subset], dtype=torch.float32)
-
             concepts_list.append(concept_values.unsqueeze(0))  # (1, n_concepts)
             targets_list.append([target.item()])
 
@@ -179,12 +163,9 @@ class DSpritesRegressionDataset(ConceptDataset):
         # Combine concepts + target
         cy = torch.cat([concepts_tensor, targets_tensor], dim=1)
 
-        # Update concepts with the subset selected by the user, if specified
-        if self.concept_subset is not None:
-            cy_names = list(self.concept_subset) + ['target'] 
-        else:
-            cy_names = list(self._concept_columns) + ['target']
-        
+        # Every concept is stored; ConceptDataset selects concept_subset after loading.
+        cy_names = list(self._concept_columns) + ['target']
+
         cardinalities = tuple([1] * len(cy_names))
 
         annotations = Annotations(
@@ -193,23 +174,19 @@ class DSpritesRegressionDataset(ConceptDataset):
             types=['continuous'] * len(cy_names),
         )
 
-        # images
-        images = dsprites_data['imgs']
+        torch.save(cy, self.processed_paths[0])
+        torch.save(annotations, self.processed_paths[1])
 
-        os.makedirs(self.root_dir, exist_ok=True)
-        torch.save(torch.from_numpy(images), self.processed_paths[0])
-        torch.save(cy, self.processed_paths[1])
-        torch.save(annotations, self.processed_paths[2])
-
-        logger.info(f"DSprites regression dataset saved to {self.root_dir}")
+        logger.info(f"DSprites regression dataset saved to {self.processed_dir}")
 
     def load_raw(self):
         self.maybe_build()
         logger.info(f"Loading DSprites regression dataset from {self.root_dir}")
 
-        input_data = torch.load(self.processed_paths[0], weights_only=False).numpy()
-        concepts = torch.load(self.processed_paths[1], weights_only=False)
-        annotations = torch.load(self.processed_paths[2], weights_only=False)
+        # The images are read from the raw file: they are the same for every configuration.
+        input_data = np.load(self.raw_paths[0])["imgs"]
+        concepts = torch.load(self.processed_paths[0], weights_only=False)
+        annotations = torch.load(self.processed_paths[1], weights_only=False)
 
         return input_data, concepts, annotations, None
 

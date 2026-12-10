@@ -22,8 +22,6 @@ class DSpritesRegressionDataModule(ConceptDataModule):
         built-in defaults).
     seed : int, optional
         Random seed for the train/val/test split. Default: 42
-    generation_seed : int, optional
-        Random seed for data generation. Default: 42
     splitter : Splitter, optional
         Splitting strategy. Default: None, i.e. a RandomSplitter built from
         ``val_size``, ``test_size`` and ``seed``.
@@ -46,7 +44,6 @@ class DSpritesRegressionDataModule(ConceptDataModule):
         root: str = None,
         formulas: Optional[Dict[str, str]] = None,
         seed: int = 42,
-        generation_seed: int = 42,
         splitter: Splitter = None,
         val_size: int | float = 0.1,
         test_size: int | float = 0.2,
@@ -59,7 +56,6 @@ class DSpritesRegressionDataModule(ConceptDataModule):
         dataset = DSpritesRegressionDataset(
             root=root,
             formulas=formulas,
-            seed=generation_seed,
             concept_subset=concept_subset,
             label_descriptions=label_descriptions,
         )
