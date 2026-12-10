@@ -33,8 +33,8 @@ class MNISTArithmeticDataModule(ConceptDataModule):
     generation_seed : int, optional
         Random seed for data generation. Default: 42
     splitter : Splitter, optional
-        Splitting strategy. Default: NativeSplitter() (uses the native
-        train/val/test mapping built from MNIST splits).
+        Splitting strategy. Default: None, i.e. a new NativeSplitter (uses the
+        native train/val/test mapping built from MNIST splits).
     batch_size : int, optional
         Number of samples per batch. Default: 512
     workers : int, optional
@@ -63,7 +63,7 @@ class MNISTArithmeticDataModule(ConceptDataModule):
         img_size: int = 224,
         seed: int = 42,
         generation_seed: int = 42,
-        splitter: Splitter = NativeSplitter(),
+        splitter: Splitter = None,
         batch_size: int = 512,
         label_descriptions: dict | None = None,
         workers: int = 0,
@@ -78,6 +78,8 @@ class MNISTArithmeticDataModule(ConceptDataModule):
             seed=generation_seed,
             label_descriptions=label_descriptions,
         )
+        if splitter is None:
+            splitter = NativeSplitter()
 
         super().__init__(
             dataset=dataset,

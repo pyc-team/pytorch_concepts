@@ -4,7 +4,6 @@ from ..datasets.dsprites_regression import DSpritesRegressionDataset
 
 from ..base.datamodule import ConceptDataModule
 from ..base.splitter import Splitter
-from ..splitters import RandomSplitter
 
 
 class DSpritesRegressionDataModule(ConceptDataModule):
@@ -26,7 +25,8 @@ class DSpritesRegressionDataModule(ConceptDataModule):
     generation_seed : int, optional
         Random seed for data generation. Default: 42
     splitter : Splitter, optional
-        Splitting strategy. Default: RandomSplitter()
+        Splitting strategy. Default: None, i.e. a RandomSplitter built from
+        ``val_size``, ``test_size`` and ``seed``.
     val_size : int or float, optional
         Validation set size. Default: 0.1
     test_size : int or float, optional
@@ -47,7 +47,7 @@ class DSpritesRegressionDataModule(ConceptDataModule):
         formulas: Optional[Dict[str, str]] = None,
         seed: int = 42,
         generation_seed: int = 42,
-        splitter: Splitter = RandomSplitter(),
+        splitter: Splitter = None,
         val_size: int | float = 0.1,
         test_size: int | float = 0.2,
         batch_size: int = 512,

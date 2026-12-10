@@ -16,6 +16,7 @@ import torch
 import torch.nn as nn
 import tempfile
 import glob
+import importlib
 import os
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -704,6 +705,43 @@ class TestConceptDataModuleSplitter:
         )
 
         assert isinstance(dm.splitter, RandomSplitter)
+
+
+class TestSplitFollowsSeed:
+    """Datamodules built in one process each split by their own seed.
+
+    AWA2, DSprites and Pendulum once defaulted to a single ``RandomSplitter()``
+    instance shared by every datamodule, so the first seed fixed the split of
+    all the others. Their datasets are swapped for a small toy one, so nothing
+    is downloaded.
+    """
+
+    @pytest.fixture(params=[
+        ('awa2', 'AWA2DataModule', 'AWA2Dataset'),
+        ('dsprites_regression', 'DSpritesRegressionDataModule', 'DSpritesRegressionDataset'),
+        ('pendulum', 'PendulumDataModule', 'PendulumDataset'),
+    ], ids=['awa2', 'dsprites_regression', 'pendulum'])
+    def datamodule_cls(self, request, monkeypatch, tmp_path):
+        module_name, datamodule_name, dataset_name = request.param
+        module = importlib.import_module(f'torch_concepts.data.datamodules.{module_name}')
+        monkeypatch.setattr(
+            module, dataset_name,
+            lambda **kwargs: ToyDataset('xor', n_gen=100, seed=0, root=str(tmp_path)),
+        )
+        return getattr(module, datamodule_name)
+
+    @staticmethod
+    def _split(dm):
+        dm.setup('fit')
+        return [list(dm.splitter.train_idxs), list(dm.splitter.val_idxs), list(dm.splitter.test_idxs)]
+
+    def test_different_seeds_give_different_splits(self, datamodule_cls):
+        assert self._split(datamodule_cls(seed=1)) != self._split(datamodule_cls(seed=2))
+
+    def test_same_seed_gives_same_split(self, datamodule_cls):
+        first = self._split(datamodule_cls(seed=1))
+        self._split(datamodule_cls(seed=2))  # a datamodule in between must not change the next split
+        assert self._split(datamodule_cls(seed=1)) == first
 
 
 # =============================================================================

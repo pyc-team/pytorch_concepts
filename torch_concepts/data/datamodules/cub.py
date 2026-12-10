@@ -26,8 +26,8 @@ class CUBDataModule(ConceptDataModule):
     image_size : int, optional
         Side length (px) to resize images to.  Default: 224.
     splitter : Splitter, optional
-        Splitting strategy.  Default: ``NativeSplitter()`` (uses the official
-        train / val / test splits from the pickle files).
+        Splitting strategy.  Default: ``None``, i.e. a new ``NativeSplitter``
+        (uses the official train / val / test splits from the pickle files).
     batch_size : int, optional
         Number of samples per batch.  Default: 512.
     concept_subset : list of str, optional
@@ -57,7 +57,7 @@ class CUBDataModule(ConceptDataModule):
         self,
         root: str = None,
         image_size: int = 224,
-        splitter: Splitter = NativeSplitter(),
+        splitter: Splitter = None,
         batch_size: int = 512,
         concept_subset: list | None = None,
         label_descriptions: dict | None = None,
@@ -70,6 +70,8 @@ class CUBDataModule(ConceptDataModule):
             concept_subset=concept_subset,
             label_descriptions=label_descriptions,
         )
+        if splitter is None:
+            splitter = NativeSplitter()
 
         super().__init__(
             dataset=dataset,

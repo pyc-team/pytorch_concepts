@@ -21,8 +21,8 @@ class CelebADataModule(ConceptDataModule):
     root : str
         Root directory where the CelebA dataset is stored or will be downloaded.
     splitter : Splitter, optional
-        Splitting strategy for train/val/test partitioning. Default: NativeSplitter()
-        which uses CelebA's native split.
+        Splitting strategy for train/val/test partitioning. Default: None, i.e. a
+        new NativeSplitter, which uses CelebA's native split.
     val_size : int or float, optional
         Validation set size. If float, interpreted as fraction of training data.
         If int, interpreted as absolute number of samples. Default: 0.1
@@ -79,7 +79,7 @@ class CelebADataModule(ConceptDataModule):
     def __init__(
         self,
         root: str = None, # root directory for dataset
-        splitter: Splitter = NativeSplitter(),
+        splitter: Splitter = None,
         val_size: int | float = 0.1,
         test_size: int | float = 0.2,
         batch_size: int = 512,
@@ -95,7 +95,9 @@ class CelebADataModule(ConceptDataModule):
             label_descriptions=label_descriptions,
             image_size=image_size,
         )
-        
+        if splitter is None:
+            splitter = NativeSplitter()
+
         super().__init__(
             dataset=dataset,
             val_size=val_size,

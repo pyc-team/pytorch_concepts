@@ -2,7 +2,6 @@ from ..datasets.pendulum import PendulumDataset
 
 from ..base.datamodule import ConceptDataModule
 from ..base.splitter import Splitter
-from ..splitters import RandomSplitter
 
 
 class PendulumDataModule(ConceptDataModule):
@@ -27,7 +26,8 @@ class PendulumDataModule(ConceptDataModule):
         Random seed for data generation. Default: 42
     splitter : Splitter, optional
         Splitting strategy for train/val/test partitioning.
-        Default: RandomSplitter()
+        Default: None, i.e. a RandomSplitter built from ``val_size``,
+        ``test_size`` and ``seed``.
     val_size : int or float, optional
         Validation set size. Default: 0.1
     test_size : int or float, optional
@@ -64,7 +64,7 @@ class PendulumDataModule(ConceptDataModule):
         n_phi: int = 1000,
         seed: int = 42,
         generation_seed: int = 42,
-        splitter: Splitter = RandomSplitter(),
+        splitter: Splitter = None,
         val_size: int | float = 0.1,
         test_size: int | float = 0.2,
         batch_size: int = 512,

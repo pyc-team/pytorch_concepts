@@ -2,7 +2,6 @@ from ..datasets.awa2 import AWA2Dataset
 
 from ..base.datamodule import ConceptDataModule
 from ..base.splitter import Splitter
-from ..splitters.random import RandomSplitter
 
 
 class AWA2DataModule(ConceptDataModule):
@@ -27,8 +26,9 @@ class AWA2DataModule(ConceptDataModule):
     test_size : float, optional
         Fraction of samples for test.  Default: 0.2.
     splitter : Splitter, optional
-        Splitting strategy.  Default: ``RandomSplitter()`` (no official split
-        exists for AwA2, so the datamodule owns the split).
+        Splitting strategy.  Default: ``None``, i.e. a ``RandomSplitter`` built
+        from ``val_size``, ``test_size`` and ``seed`` (no official split exists
+        for AwA2, so the datamodule owns the split).
     batch_size : int, optional
         Number of samples per batch.  Default: 512.
     concept_subset : list of str, optional
@@ -61,7 +61,7 @@ class AWA2DataModule(ConceptDataModule):
         image_size: int = 224,
         val_size: float = 0.1,
         test_size: float = 0.2,
-        splitter: Splitter = RandomSplitter(),
+        splitter: Splitter = None,
         batch_size: int = 512,
         concept_subset: list | None = None,
         label_descriptions: dict | None = None,
