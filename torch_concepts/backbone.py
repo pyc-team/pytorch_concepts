@@ -449,8 +449,11 @@ def _load_torchvision_source(name: str, device: torch.device) -> BackboneSpec:
         out = model(x)
         return out.squeeze(0) if squeeze_single else out
 
+    was_training = model.training
+    model.eval()  # the probe must not update anything (e.g, the pretrained BatchNorm statistics)
     with torch.no_grad():  # output size via dummy forward pass
         out_features = model(torch.zeros(1, 3, 224, 224, device=device)).shape[-1]
+    model.train(was_training)
 
     return BackboneSpec(model, preprocess, embed, out_features)
 
