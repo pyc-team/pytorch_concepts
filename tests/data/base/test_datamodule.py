@@ -910,7 +910,7 @@ class TestCacheEmbeddings:
 
         ds.precompute_embeddings(bb)
 
-        cache_path = os.path.join(ds.root_dir, self.CACHE_NAME)
+        cache_path = os.path.join(ds.processed_dir, self.CACHE_NAME)
         assert os.path.exists(cache_path)              # cached to disk
         ds._compute_embeddings.assert_called_once()
         assert torch.equal(ds.input_data, embs)
@@ -919,8 +919,8 @@ class TestCacheEmbeddings:
     def test_loads_from_cache(self, tmp_path):
         ds, bb = self._make_ds(tmp_path)
         cached = torch.randn(len(ds), 8)
-        os.makedirs(ds.root_dir, exist_ok=True)
-        torch.save(cached, os.path.join(ds.root_dir, self.CACHE_NAME))
+        os.makedirs(ds.processed_dir, exist_ok=True)
+        torch.save(cached, os.path.join(ds.processed_dir, self.CACHE_NAME))
 
         ds._compute_embeddings = MagicMock()  # must NOT be called
 
@@ -932,9 +932,9 @@ class TestCacheEmbeddings:
 
     def test_force_ignores_cache(self, tmp_path):
         ds, bb = self._make_ds(tmp_path)
-        os.makedirs(ds.root_dir, exist_ok=True)
+        os.makedirs(ds.processed_dir, exist_ok=True)
         torch.save(torch.randn(len(ds), 8),
-                   os.path.join(ds.root_dir, self.CACHE_NAME))
+                   os.path.join(ds.processed_dir, self.CACHE_NAME))
 
         fresh = torch.randn(len(ds), 8)
         ds._compute_embeddings = MagicMock(return_value=fresh)
@@ -948,9 +948,9 @@ class TestCacheEmbeddings:
         """A cache with the wrong number of rows (e.g. written from a subset)
         is ignored and recomputed."""
         ds, bb = self._make_ds(tmp_path)
-        os.makedirs(ds.root_dir, exist_ok=True)
+        os.makedirs(ds.processed_dir, exist_ok=True)
         torch.save(torch.randn(5, 8),
-                   os.path.join(ds.root_dir, self.CACHE_NAME))  # 5 != 20
+                   os.path.join(ds.processed_dir, self.CACHE_NAME))  # 5 != 20
 
         fresh = torch.randn(len(ds), 8)
         ds._compute_embeddings = MagicMock(return_value=fresh)
@@ -963,9 +963,9 @@ class TestCacheEmbeddings:
     def test_cache_false_computes_in_memory_only(self, tmp_path):
         """cache=False computes without reading or writing the cache file."""
         ds, bb = self._make_ds(tmp_path)
-        os.makedirs(ds.root_dir, exist_ok=True)
+        os.makedirs(ds.processed_dir, exist_ok=True)
         stale = torch.randn(len(ds), 8)
-        cache_path = os.path.join(ds.root_dir, self.CACHE_NAME)
+        cache_path = os.path.join(ds.processed_dir, self.CACHE_NAME)
         torch.save(stale, cache_path)  # must be ignored
 
         fresh = torch.randn(len(ds), 8)
@@ -998,8 +998,8 @@ class TestCacheEmbeddings:
 
         ds.precompute_embeddings(bb, cache_dir=other)
 
-        assert os.path.exists(os.path.join(other, self.CACHE_NAME))
-        assert not os.path.exists(os.path.join(ds.root_dir, self.CACHE_NAME))
+        assert os.path.exists(os.path.join(other, ds.config_id, self.CACHE_NAME))
+        assert not os.path.exists(os.path.join(ds.processed_dir, self.CACHE_NAME))
 
     def test_cache_name_tracks_rows_and_seed(self, tmp_path):
         """A subset caches under its own name, keyed by size and seed, so it
@@ -1010,8 +1010,8 @@ class TestCacheEmbeddings:
 
         subset.precompute_embeddings(bb, cache_dir=str(tmp_path))
 
-        assert os.path.exists(os.path.join(str(tmp_path), 'bb_n8_seed3.pt'))
-        assert not os.path.exists(os.path.join(str(tmp_path), self.CACHE_NAME))
+        assert os.path.exists(os.path.join(str(tmp_path), ds.config_id, 'bb_n8_seed3.pt'))
+        assert not os.path.exists(os.path.join(str(tmp_path), ds.config_id, self.CACHE_NAME))
 
     def test_unseeded_subset_is_not_cached(self, tmp_path):
         """Its rows are redrawn every run, so no file could be matched to them."""
@@ -1023,7 +1023,7 @@ class TestCacheEmbeddings:
             subset.precompute_embeddings(bb, cache_dir=str(tmp_path))
 
         assert subset.embs_precomputed is True                # still computed
-        assert not glob.glob(os.path.join(str(tmp_path), 'bb*.pt'))  # nothing written
+        assert not glob.glob(os.path.join(str(tmp_path), '**', 'bb*.pt'), recursive=True)  # nothing written
 
 
 class TestMaxSamplesNativeSplitter:

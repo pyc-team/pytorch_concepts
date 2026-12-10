@@ -191,6 +191,10 @@ class ToyDAGDataset(ConceptDataset):
         autoencoder_kwargs: Configuration for autoencoder-based feature extraction.
     """
     
+    cache_keys = ("variables", "cardinalities", "dag", "conditional_probs",
+                  "latent_variables", "n_gen", "seed", "autoencoder_kwargs")
+    cache_ignore = ("target_variable",)  # only checked, not stored
+
     def __init__(
         self,
         variables: List[str],
@@ -268,21 +272,22 @@ class ToyDAGDataset(ConceptDataset):
             parents_dict[child].append(parent)
         
         if conditional_probs is None or len(conditional_probs) == 0:
-            # Generate default random CPTs
+            # Generate default random CPTs, from the seed: they are part of the data
+            rng = np.random.default_rng(self.seed)
             for child, parents in parents_dict.items():
                 child_card = self.cardinalities[child]
                 
                 if len(parents) == 1:
                     parent = parents[0]
                     parent_card = self.cardinalities[parent]
-                    cpt = np.random.dirichlet(np.ones(child_card), size=parent_card).T
+                    cpt = rng.dirichlet(np.ones(child_card), size=parent_card).T
                     parsed_probs[(parent, child)] = cpt
                 else:
                     parent_cards = tuple(self.cardinalities[p] for p in parents)
                     shape = (child_card,) + parent_cards
                     cpt = np.zeros(shape)
                     for idx in np.ndindex(parent_cards):
-                        cpt[(slice(None),) + idx] = np.random.dirichlet(np.ones(child_card))
+                        cpt[(slice(None),) + idx] = rng.dirichlet(np.ones(child_card))
                     parsed_probs[(child,)] = cpt
         else:
             # Parse provided CPTs
@@ -410,7 +415,7 @@ class ToyDAGDataset(ConceptDataset):
         
         # Extract embeddings using autoencoder
         logger.info("Training autoencoder for embedding extraction...")
-        embeddings = extract_embs_from_autoencoder(df, self.autoencoder_kwargs)
+        embeddings = extract_embs_from_autoencoder(df, self.autoencoder_kwargs, seed=self.seed)
         
         # Create concepts tensor (exclude latent variables): one column per concept,
         # holding its state index (binary and categorical alike)

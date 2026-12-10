@@ -6,8 +6,6 @@ name: pendulum
 
 datamodule:
   _target_: torch_concepts.data.datamodules.pendulum.PendulumDataModule
-  
-  generation_seed: ${dataset.datamodule.seed}    # dataset generation seed
 
   # generation parameters
   n_theta: 100

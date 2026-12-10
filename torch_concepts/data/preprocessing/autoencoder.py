@@ -234,8 +234,9 @@ class AutoencoderTrainer:
 
 
 def extract_embs_from_autoencoder(
-        df, 
-        autoencoder_kwargs={}
+        df,
+        autoencoder_kwargs={},
+        seed=None,
     ):
     """
     Extract embeddings from a pandas DataFrame using an autoencoder.
@@ -247,6 +248,9 @@ def extract_embs_from_autoencoder(
         df: Input pandas DataFrame.
         autoencoder_kwargs: Dictionary of keyword arguments for AutoencoderTrainer.
             Can include 'device' to specify training device (default: 'cpu').
+        seed: Seed of the weight initialisation and the training noise, so that
+            the same data gives the same embeddings. It leaves the caller's random
+            state untouched. Default: None (not seeded).
 
     Returns:
         torch.Tensor: Latent representations of shape (n_samples, latent_dim).
@@ -276,13 +280,17 @@ def extract_embs_from_autoencoder(
     # Convert DataFrame to tensor
     data = torch.tensor(df.values, dtype=torch.float32)
     
-    # Train autoencoder
-    trainer = AutoencoderTrainer(
-        input_shape=data.shape[1],
-        **autoencoder_kwargs
-    )
-    
-    # Train and get transformed dataset
-    trainer.train(data)
-    latent = trainer.extract_latent()
+    with torch.random.fork_rng(enabled=seed is not None):
+        if seed is not None:
+            torch.manual_seed(seed)
+
+        # Train autoencoder
+        trainer = AutoencoderTrainer(
+            input_shape=data.shape[1],
+            **autoencoder_kwargs
+        )
+
+        # Train and get transformed dataset
+        trainer.train(data)
+        latent = trainer.extract_latent()
     return latent

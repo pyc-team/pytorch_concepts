@@ -117,6 +117,8 @@ class CBISDDSMDataset(ConceptDataset):
         TCIA release: https://doi.org/10.7937/K9/TCIA.2016.7O02S9CY.
     """
 
+    cache_keys = ("abnormality_type", "split", "image_type", "transform")
+
     def __init__(
         self,
         root: Optional[str] = None,

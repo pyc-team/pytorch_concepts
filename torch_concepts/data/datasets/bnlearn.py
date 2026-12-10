@@ -36,6 +36,8 @@ class BnLearnDataset(ConceptDataset):
     between traveling to Asia, smoking habits, and various lung diseases.
     """
 
+    cache_keys = ("name", "seed", "n_gen", "autoencoder_kwargs")
+
     def __init__(
             self,
             name: str, # name of the bnlearn DAG
@@ -126,8 +128,9 @@ class BnLearnDataset(ConceptDataset):
         # extract embeddings from latent autoencoder state
         concepts = df.copy()
         embeddings = extract_embs_from_autoencoder(
-            df, 
-            self.autoencoder_kwargs if self.autoencoder_kwargs is not None else {}
+            df,
+            self.autoencoder_kwargs if self.autoencoder_kwargs is not None else {},
+            seed=self.seed,
         )
 
         # get concept annotations

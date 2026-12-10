@@ -5,15 +5,21 @@ This module provides the ConceptDataset class, which serves as the foundation
 for all concept-based datasets in the torch_concepts package.
 """
 from abc import abstractmethod
+from collections.abc import Mapping, Sequence
+import functools
+import hashlib
+import inspect
+import json
 import os
 import logging
+import uuid
 import numpy as np
 import pandas as pd
 import torch
 from torch import Tensor
 from torch.utils.data import DataLoader, Dataset, default_collate
 from tqdm import tqdm
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Tuple, Union
 import warnings
 
 from ...concept_graph import ConceptGraph
@@ -28,6 +34,89 @@ from ..generation.base.pipeline import ConceptGenerationPipeline
 # TODO: add possibility to annotate multiple axis (e.g., for relational concepts)
 
 logger = logging.getLogger(__name__)
+
+
+def _canonical(value):
+    """A JSON-ready copy of ``value``, equal for equal configurations: arrays and
+    tensors become lists and dict keys strings, so that tuple keys (e.g. ToyDAG's
+    probability tables) and large arrays, which ``str`` abbreviates, are compared
+    by value. Any mapping or sequence counts as a dict or list, so that a
+    configuration loaded by Hydra keys the same folder as the same values in Python."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Mapping):
+        return {k if isinstance(k, str) else repr(_canonical(k)): _canonical(v)
+                for k, v in value.items()}
+    if isinstance(value, Sequence):
+        return [_canonical(v) for v in value]
+    if isinstance(value, (np.ndarray, Tensor)):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, (set, frozenset)):  # sorted: set order changes between processes
+        return sorted((_canonical(v) for v in value), key=repr)
+    text = repr(value)
+    if " at 0x" in text or "..." in text:  # a memory address, or abbreviated (a DataFrame)
+        raise TypeError(f"{text[:60]!r} has no stable, complete text form to key a cache with")
+    return text
+
+
+#: Constructor arguments no dataset lists in ``cache_keys`` or ``cache_ignore``: they
+#: never change the stored data, being where it lives or applied by
+#: :class:`ConceptDataset` after loading.
+_UNKEYED = ("root", "concept_subset", "label_descriptions")
+
+
+def _cache_contract_problems(cls) -> List[str]:
+    """How dataset class ``cls`` breaks the caching contract, if it does: when it
+    takes a ``root``, each other constructor argument is in its ``cache_keys`` or
+    ``cache_ignore``, and those name only constructor arguments."""
+    parameters = inspect.signature(cls.__init__).parameters
+    arguments = {name for name, p in parameters.items() if name != "self"
+                 and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)}
+    if "root" not in arguments:  # keeps nothing on disk
+        return []
+    keys, ignored = set(cls.cache_keys), set(cls.cache_ignore)
+    problems = []
+    unclassified = arguments - keys - ignored - set(_UNKEYED)
+    if unclassified:
+        problems.append(
+            f"{cls.__name__}: constructor arguments {sorted(unclassified)} are in neither "
+            "cache_keys nor cache_ignore. Add to cache_keys each that changes the stored "
+            "data (processed files or embeddings), so that its values get separate "
+            "caches, and the others to cache_ignore."
+        )
+    passes_on = any(p.kind is p.VAR_KEYWORD for p in parameters.values())
+    if (keys | ignored) - arguments and not passes_on:  # else they may come through **kwargs
+        problems.append(f"{cls.__name__}: cache_keys or cache_ignore name "
+                        f"{sorted((keys | ignored) - arguments)}, which its constructor does not take.")
+    if keys & ignored:
+        problems.append(f"{cls.__name__}: {sorted(keys & ignored)} both in cache_keys and cache_ignore.")
+    return problems
+
+
+def _write_atomically(path: str, text: str) -> None:
+    """Write ``path`` through a uniquely named temporary file, so that concurrent
+    writers never clash and nobody reads it half-written."""
+    temporary = f"{path}.{uuid.uuid4().hex}.tmp"
+    with open(temporary, "w") as f:
+        f.write(text)
+    os.replace(temporary, path)
+
+
+def _write_catalogue(directory: str) -> None:
+    """Write ``directory/catalogue.json``: the ``config.json`` of each configuration
+    folder in ``directory``, by folder name, to find a folder without opening each.
+    It is rebuilt from those files rather than updated, so a folder deleted by hand
+    drops out, and one missed by a concurrent run returns at the next rebuild."""
+    catalogue = {}
+    for name in sorted(os.listdir(directory)):
+        try:
+            with open(os.path.join(directory, name, "config.json")) as f:
+                catalogue[name] = json.load(f)
+        except (OSError, ValueError):  # not a configuration folder, or one being written
+            continue
+    _write_atomically(os.path.join(directory, "catalogue.json"), json.dumps(catalogue, indent=2))
 
 class ConceptDataset(Dataset):
     """
@@ -487,8 +576,8 @@ class ConceptDataset(Dataset):
     @property
     @abstractmethod
     def processed_filenames(self) -> List[str]:
-        """The list of processed filenames in the :obj:`self.root_dir` folder that must be
-        present in order to skip `build()`. Should be implemented by subclasses."""
+        """The list of processed filenames in the :obj:`self.processed_dir` folder that must
+        be present in order to skip `build()`. Should be implemented by subclasses."""
         pass
 
     @property
@@ -499,7 +588,93 @@ class ConceptDataset(Dataset):
     @property
     def processed_paths(self) -> List[str]:
         """The absolute paths of the processed files that must be present in order to skip building."""
-        return [os.path.join(self.root_dir, f) for f in self.processed_filenames]
+        return [os.path.join(self.processed_dir, f) for f in self.processed_filenames]
+
+    # Configuration-keyed cache ######################################################
+
+    #: Constructor arguments that change the stored data: the processed files or the
+    #: cached embeddings (e.g. ``("seed", "n_gen")``). Each combination of their
+    #: values gets its own folder, ``root_dir/<hash>`` (see :attr:`processed_dir`).
+    cache_keys: Tuple[str, ...] = ()
+    #: Constructor arguments that do not, beyond ``root``, ``concept_subset`` and
+    #: ``label_descriptions``. A dataset taking a ``root`` lists each of its other
+    #: arguments in one of the two; a class that does not is warned when defined.
+    cache_ignore: Tuple[str, ...] = ()
+
+    def __init_subclass__(cls, **kwargs):
+        """Record the values a dataset's constructor receives for its
+        :attr:`cache_keys`, before it runs: the dataset need not keep them, and
+        what it later does to its attributes cannot move its cache."""
+        super().__init_subclass__(**kwargs)
+        init = cls.__dict__.get("__init__")
+        if init is not None:
+            signature = inspect.signature(init)
+
+            @functools.wraps(init)
+            def __init__(self, *args, **kw):
+                bound = signature.bind(self, *args, **kw)
+                bound.apply_defaults()
+                # Outer constructors run first and keep the values they received; a
+                # parent fills in what a subclass only passed on through *args/**kwargs.
+                recorded = self.__dict__.setdefault("_cache_args", {})
+                for key in type(self).cache_keys:
+                    if key in bound.arguments and key not in recorded:
+                        try:
+                            recorded[key] = _canonical(bound.arguments[key])
+                        except TypeError as error:
+                            raise TypeError(f"{type(self).__name__}: argument {key!r}: {error}. "
+                                            "Pass a plain value instead.") from None
+                init(self, *args, **kw)
+
+            cls.__init__ = __init__
+        for problem in _cache_contract_problems(cls):
+            warnings.warn(problem, stacklevel=2)
+
+    @property
+    def build_config(self) -> dict:
+        """The values of :attr:`cache_keys` the dataset was constructed with.
+
+        Data built with other values is never read in place of this, and each
+        configuration's processed files and cached embeddings go to its own folder
+        (see :attr:`processed_dir`). Empty for a dataset without ``cache_keys``,
+        whose files sit directly in ``root_dir``.
+        """
+        return dict(self.__dict__.get("_cache_args", {}))
+
+    @property
+    def _config_json(self) -> str:
+        """The class and :attr:`build_config`, as written to ``config.json``."""
+        return json.dumps(
+            {"class": type(self).__name__, "args": _canonical(self.build_config)},
+            sort_keys=True, indent=2,
+        )
+
+    @property
+    def config_id(self) -> Optional[str]:
+        """The folder name of this configuration: a hash of :attr:`build_config` and
+        the class, or None when :attr:`build_config` is empty."""
+        if not self.build_config:
+            return None
+        return hashlib.sha1(self._config_json.encode()).hexdigest()[:10]
+
+    @property
+    def processed_dir(self) -> str:
+        """Folder of the processed files: ``root_dir/<config_id>``, or ``root_dir``
+        for a dataset without :attr:`build_config`. Raw files stay in ``root_dir``,
+        shared by every configuration."""
+        return os.path.join(self.root_dir, self.config_id) if self.config_id else self.root_dir
+
+    def _make_dir(self, directory: str) -> None:
+        """Create ``directory``; in a configuration folder, also write the
+        configuration to ``config.json``, so the folder can be told apart by eye
+        (and, in ``processed_dir``, marks the build finished), and list it in the
+        ``catalogue.json`` of the folder above."""
+        os.makedirs(directory, exist_ok=True)
+        if self.config_id:
+            path = os.path.join(directory, "config.json")
+            if not os.path.exists(path):
+                _write_atomically(path, self._config_json)
+                _write_catalogue(os.path.dirname(directory))
 
     # Directory utilities ###########################################################
 
@@ -511,16 +686,21 @@ class ConceptDataset(Dataset):
             self.download()
 
     def maybe_build(self):
-        if not files_exist(self.processed_paths):
-            os.makedirs(self.root_dir, exist_ok=True)
+        # config.json is written once build() returns: a folder without it holds
+        # an interrupted build, which is redone.
+        finished = not self.config_id or os.path.exists(os.path.join(self.processed_dir, "config.json"))
+        if not (finished and files_exist(self.processed_paths)):
+            logger.info(f"Building {type(self).__name__} in {self.processed_dir}")
+            os.makedirs(self.processed_dir, exist_ok=True)
             self.build()
+            self._make_dir(self.processed_dir)
 
     def download(self) -> None:
         """Downloads dataset's files to the :obj:`self.root_dir` folder."""
         raise NotImplementedError
 
     def build(self) -> None:
-        """Eventually build the dataset from raw data to :obj:`self.root_dir`
+        """Eventually build the dataset from raw data to :obj:`self.processed_dir`
         folder."""
         pass
 
@@ -553,16 +733,18 @@ class ConceptDataset(Dataset):
 
         With ``cache=True`` (default) the embeddings are persisted under
         ``cache_dir`` (by default ``root_dir``) and reloaded on later calls;
-        ``force=True`` recomputes anyway. The file name identifies the rows it
-        covers -- e.g. ``bkb_embs_resnet18_n4000_seed7.pt`` -- so the full
-        dataset and each ``max_samples`` subset keep separate caches. An
+        ``force=True`` recomputes anyway. The file name identifies the backbone
+        and the rows it covers -- e.g. ``bkb_embs_resnet18_n4000_seed7.pt`` -- so
+        the full dataset and each ``max_samples`` subset keep separate caches. A
+        dataset with a :attr:`build_config` keeps them in its configuration folder
+        ``<cache_dir>/<config_id>``, apart from those of other configurations. An
         unseeded subset redraws its rows every run, and is never cached.
 
         Parameters
         ----------
         backbone : Backbone
-            Feature extractor (needs ``filename``, ``source`` and
-            ``__call__``).
+            Feature extractor, called on batches of inputs. Its ``filename``
+            names the cache file: give a custom or retrained backbone its own.
         batch_size : int, default 64
             Batch size for the extraction pass.
         workers : int, default 0
@@ -588,7 +770,9 @@ class ConceptDataset(Dataset):
         if cache:
             if cache_dir is None:
                 cache_dir = self.root_dir
-            os.makedirs(cache_dir, exist_ok=True)
+            if self.config_id:  # apart from the embeddings of other configurations
+                cache_dir = os.path.join(cache_dir, self.config_id)
+            self._make_dir(cache_dir)
             # Key the cache by the rows it holds, so no two sets share a file.
             stem, ext = os.path.splitext(backbone.filename)
             stem += f"_n{self.n_samples}"
@@ -613,7 +797,7 @@ class ConceptDataset(Dataset):
         the stacked ``(n_samples, emb_dim)`` embeddings on CPU."""
         def collate_fn(batch):
             images = [sample['inputs']['x'] for sample in batch]
-            if backbone.source != "huggingface" and isinstance(images[0], Tensor):
+            if getattr(backbone, "source", None) != "huggingface" and isinstance(images[0], Tensor):
                 return torch.stack(images)
             return images
 

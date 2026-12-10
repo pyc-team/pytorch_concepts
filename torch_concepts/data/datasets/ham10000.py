@@ -68,6 +68,8 @@ class HAM10000Dataset(ConceptDataset):
     :attr:`metadata`.
     """
 
+    cache_keys = ("image_size",)
+
     def __init__(
         self,
         root: Optional[str] = None,

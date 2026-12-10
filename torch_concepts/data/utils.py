@@ -206,6 +206,7 @@ def concat_datasets(*datasets):
         )
 
     merged = copy.copy(reference)  # shallow: annotations and graph are shared
+    merged._cache_args = {"parts": [d.build_config for d in datasets]}  # its own cache folder
     merged.input_data = torch.cat([d.input_data for d in datasets])
     # Annotated, so ``set_concepts`` matches the columns by name instead of
     # re-permuting stored data.

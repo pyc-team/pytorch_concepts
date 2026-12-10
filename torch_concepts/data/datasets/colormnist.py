@@ -61,6 +61,8 @@ class ColorMNISTDataset(ConceptDataset):
         ... )
     """
 
+    cache_keys = ("train", "colors", "coloring", "seed")
+
     def __init__(
         self,
         root: str = None,

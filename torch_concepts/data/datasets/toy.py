@@ -239,6 +239,8 @@ class ToyDataset(ConceptDataset):
     CompletenessDataset : Synthetic dataset for concept completeness experiments
     """
 
+    cache_keys = ("dataset", "seed", "n_gen")
+
     def __init__(
             self,
             dataset: str,  # name of the toy dataset ('xor', 'trigonometry', 'dot', 'checkmark')

@@ -253,6 +253,8 @@ class AWA2Dataset(ConceptDataset):
         Mapping from concept name to human-readable description.
     """
 
+    cache_keys = ("image_size",)
+
     def __init__(
         self,
         root: str = None,
@@ -382,7 +384,7 @@ class AWA2Dataset(ConceptDataset):
         all_class_indices: List[int] = []
         img_dir = os.path.join(self.root, 'JPEGImages')
 
-        for dirpath, _, files in os.walk(img_dir):
+        for dirpath, _, files in sorted(os.walk(img_dir)):  # sorted: listing order varies by filesystem
             class_name = os.path.basename(dirpath)
             if class_name not in class_to_index:
                 continue

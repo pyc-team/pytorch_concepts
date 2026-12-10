@@ -421,8 +421,9 @@ class ConceptDataModule(LightningDataModule):
         Explicit preprocessing step — call it *before* :meth:`setup`. Delegates
         to :meth:`ConceptDataset.precompute_embeddings` with this datamodule's
         ``batch_size`` and ``workers``. With ``cache=True`` (default) the
-        embeddings are persisted to ``{cache_dir or dataset.root_dir}``
-        and loaded from there on subsequent calls.
+        embeddings are persisted to ``{cache_dir or dataset.root_dir}`` (in the
+        dataset's configuration folder, if it has one) and loaded from there on
+        subsequent calls.
 
         Parameters
         ----------

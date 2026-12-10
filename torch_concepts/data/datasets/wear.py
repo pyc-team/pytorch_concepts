@@ -121,6 +121,8 @@ class WearDataset(DynamicConceptDataset):
     torch.Size([900, 4, 16])
     """
 
+    cache_keys = ("seed", "n_gen", "n_steps", "n_sensors", "window", "stride")
+
     def __init__(
             self,
             root: str = None,

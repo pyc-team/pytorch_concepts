@@ -55,6 +55,8 @@ class CelebADataset(ConceptDataset):
             ``None`` (the default) keeps the native 218x178.
     """
 
+    cache_keys = ("image_size",)
+
     def __init__(
         self,
         root: str = None, # root directory to store/load the dataset

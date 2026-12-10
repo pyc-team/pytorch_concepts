@@ -69,6 +69,8 @@ class PneumothoraxDataset(ConceptDataset):
         Subset of native concepts to retain. Default: ``None``.
     """
 
+    cache_keys = ("image_size",)
+
     def __init__(
         self,
         root: Optional[str] = None,

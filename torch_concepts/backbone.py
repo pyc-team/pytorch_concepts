@@ -517,6 +517,12 @@ class TextBackbone(Backbone):
         self._source = source
         super().__init__(name=name, device=device, freeze=freeze)
 
+    @property
+    def filename(self) -> str:
+        """Cache file name, with the pooling, which changes the embeddings:
+        e.g. ``'bkb_embs_bert-base-uncased_mean.pt'``."""
+        return f"{super().filename.removesuffix('.pt')}_{self.pooling}.pt"
+
     def forward(self, x: Union[str, List[str]]) -> torch.Tensor:
         """Embed a string or a batch of strings (see class docstring for
         output shapes per pooling mode)."""

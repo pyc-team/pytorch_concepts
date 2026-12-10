@@ -733,6 +733,8 @@ class CUBDataset(ConceptDataset):
         preserves datamodule/native-splitter behavior.
     """
 
+    cache_keys = ("image_size", "split")
+
     def __init__(
         self,
         root: str = None,

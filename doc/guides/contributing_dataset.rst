@@ -11,11 +11,11 @@ Contributing a New Dataset
 ==========================
 
 This guide explains how to add a new dataset to |pyc_logo| PyC.
-Every dataset in PyC follows the same four-method contract: ``download`` fetches raw
-files, ``build`` processes them into tensors, ``load_raw`` reads the processed files
-from disk, and ``load`` adds any final preprocessing before handing data to the rest
-of the library. The caching layer in the base class means each step runs only once
-unless the on-disk files are missing.
+Every dataset in PyC follows the same contract: two file lists and four methods.
+``download`` fetches raw files, ``build`` processes them into tensors, ``load_raw``
+reads the processed files from disk, and ``load`` adds any final preprocessing before
+handing data to the rest of the library. The caching layer in the base class means
+each step runs only once per configuration, unless the on-disk files are missing.
 
 
 .. dropdown:: Dataset Class
@@ -23,17 +23,12 @@ unless the on-disk files are missing.
 
    **Inheritance**
 
-   Every dataset extends :class:`~torch_concepts.data.base.ConceptDataset`, which
-   is found in ``torch_concepts.data.base``::
-
-       ConceptDataset  (torch.utils.data.Dataset)
-       └── YourDataset
-
-   The base class owns ``input_data``, ``concepts``, ``annotations``, and ``graph``.
+   Every dataset extends :class:`~torch_concepts.data.base.ConceptDataset`, from
+   ``torch_concepts.data.base``. The base class owns ``input_data``, ``concepts``, ``annotations``, and ``graph``.
    Your job is to populate them by calling ``super().__init__`` at the end of your
    ``__init__``.
 
-   **The four abstract methods**
+   **The abstract methods and file lists**
 
    +-------------------------+-------------------------------------------------------+
    | Method / property       | What it must do                                       |
@@ -49,9 +44,10 @@ unless the on-disk files are missing.
    |                         | ``download_url(url, self.root_dir)`` from             |
    |                         | ``torch_concepts.data.io``.                           |
    +-------------------------+-------------------------------------------------------+
-   | ``build()``             | Read/generate data, create :class:`~torch_concepts.   |
-   |                         | Annotations`, and save everything via                 |
-   |                         | ``torch.save`` / ``df.to_hdf``.                       |
+   | ``build()``             | Call ``self.maybe_download()`` if there are raw       |
+   |                         | files, read or generate the data, create              |
+   |                         | :class:`~torch_concepts.Annotations`, and save        |
+   |                         | everything to ``self.processed_paths``.               |
    +-------------------------+-------------------------------------------------------+
    | ``load_raw()``          | Call ``self.maybe_build()``, then load every          |
    |                         | processed file and return                             |
@@ -61,9 +57,8 @@ unless the on-disk files are missing.
    |                         | return the same four-tuple.                           |
    +-------------------------+-------------------------------------------------------+
 
-   The caching pipeline is: ``load()`` → ``load_raw()`` → ``maybe_build()`` →
-   ``build()`` → ``maybe_download()`` → ``download()``. You never call these helpers
-   yourself; the base class does.
+   ``maybe_build()`` runs ``build()`` only if this configuration has not been built
+   yet, and ``maybe_download()`` runs ``download()`` only if a raw file is missing.
 
    **Complete worked example**
 
@@ -95,13 +90,16 @@ unless the on-disk files are missing.
               Directory where processed files are stored. Defaults to
               ``./data/my_dataset`` in the current working directory.
           seed : int, default 42
-              Controls data generation. Also baked into processed file names so
-              that different seeds produce independent caches on disk.
+              Seed of the data generation.
           n_gen : int, default 5000
               Number of samples to generate.
           concept_subset : list of str, optional
               If provided, only this subset of concepts is kept after loading.
           """
+
+          # The constructor arguments that change the stored data: each combination
+          # of their values gets its own cache folder, root_dir/<hash> (see Caching).
+          cache_keys = ("seed", "n_gen")
 
           def __init__(
               self,
@@ -139,10 +137,9 @@ unless the on-disk files are missing.
 
           @property
           def processed_filenames(self) -> List[str]:
-              # Encode seed and n_gen so different runs have independent caches.
               return [
-                  f"inputs_N_{self.n_gen}_seed_{self.seed}.pt",
-                  f"concepts_N_{self.n_gen}_seed_{self.seed}.h5",
+                  "inputs.pt",
+                  "concepts.h5",
                   "annotations.pt",
                   "graph.h5",
               ]
@@ -159,32 +156,34 @@ unless the on-disk files are missing.
           # ------------------------------------------------------------------
 
           def build(self):
-              logger.info(f"Generating MyDataset (n={self.n_gen}, seed={self.seed})")
-              torch.manual_seed(self.seed)
+              # A generator of its own: the same seed gives the same data,
+              # whatever ran before (the global one moves with other code).
+              g = torch.Generator().manual_seed(self.seed)
 
               # --- generate raw tensors -----------------------------------------
               n = self.n_gen
 
               # binary concept: 0 or 1
-              smoker = torch.bernoulli(torch.full((n,), 0.4))
+              smoker = torch.bernoulli(torch.full((n,), 0.4), generator=g)
 
               # categorical concept: 3 genotype states (one-hot stored as int index)
               genotype = torch.multinomial(
                   torch.tensor([0.5, 0.3, 0.2]).expand(n, -1),
                   num_samples=1,
+                  generator=g,
               ).squeeze(1).float()
 
               # continuous concept: tar level
-              tar = torch.randn(n) * 0.5 + smoker * 2.0
+              tar = torch.randn(n, generator=g) * 0.5 + smoker * 2.0
 
               # binary task: cancer risk
               logit = smoker * 1.5 + tar * 0.8 + (genotype == 2).float() * 1.0
-              cancer = torch.bernoulli(torch.sigmoid(logit))
+              cancer = torch.bernoulli(torch.sigmoid(logit), generator=g)
 
               # input features: noisy version of the latent signal
               inputs = torch.stack(
                   [smoker, genotype, tar,
-                   torch.randn(n), torch.randn(n), torch.randn(n)],
+                   *torch.randn(3, n, generator=g)],
                   dim=1,
               )
 
@@ -231,8 +230,7 @@ unless the on-disk files are missing.
                   columns=concept_names,
               )
 
-              # --- save all four components -------------------------------------
-              os.makedirs(self.root_dir, exist_ok=True)
+              # --- save all four components (in self.processed_dir) ---------------
               torch.save(inputs, self.processed_paths[0])
               concepts_df.to_hdf(self.processed_paths[1], key="concepts", mode="w")
               torch.save(annotations, self.processed_paths[2])
@@ -244,7 +242,7 @@ unless the on-disk files are missing.
 
           def load_raw(self):
               self.maybe_build()
-              logger.info(f"Loading MyDataset from {self.root_dir}")
+              logger.info(f"Loading MyDataset from {self.processed_dir}")
 
               inputs      = torch.load(self.processed_paths[0], weights_only=False)
               concepts    = pd.read_hdf(self.processed_paths[1], "concepts")
@@ -259,11 +257,44 @@ unless the on-disk files are missing.
               # autoencoder embedding extraction) on top of the raw tensors.
               return self.load_raw()
 
-   **Notes on processed file names**
+   **Caching: cache_keys and cache_ignore**
 
-   For synthetic datasets the seed and sample count must be part of the file names
-   (e.g., ``inputs_N_5000_seed_42.pt``). This ensures that changing ``seed`` or
-   ``n_gen`` triggers a fresh ``build()`` rather than silently re-using an old cache.
+   A dataset that takes a ``root`` caches its files there, and every other argument
+   of its constructor goes in one of two class attributes:
+
+   - ``cache_keys``: arguments that change the processed files or the inputs the
+     dataset serves (and so the embeddings cached from them): a seed, a sample count,
+     an image size, the arguments of an autoencoder, a transform applied when items
+     are read.
+   - ``cache_ignore``: arguments that change neither, e.g. which stored concept is
+     the task.
+
+   When in doubt, use ``cache_keys``: a needless key only costs a rebuild, while a
+   missing one silently serves data built with other values. ``root``,
+   ``concept_subset`` and ``label_descriptions`` go in neither list: ``root`` is
+   where the cache lives, and ``build()`` stores every concept, which
+   ``ConceptDataset`` subsets after loading. An argument left out of both lists
+   raises a warning when the class is defined, and fails
+   ``tests/test_dataset_cache.py``.
+
+   The base class records the values of ``cache_keys`` as the constructor receives
+   them (``self.build_config``), so they must be plain data: numbers, strings,
+   lists, dicts, sets, arrays or tensors (a function, for instance, is refused).
+   Each combination of values gets its own folder, ``root_dir/<hash>/``
+   (``self.processed_dir``), holding a ``config.json`` with those values;
+   ``root_dir/catalogue.json`` lists every folder, so you can find the one you
+   need. The base class creates the folder before ``build()`` and writes
+   ``config.json`` after it returns, so an interrupted build is redone. For your
+   code, this means:
+
+   - Write everything ``build()`` produces, images included, under
+     ``self.processed_dir``; ``self.processed_paths`` already point there.
+   - Raw files stay in ``root_dir``, shared by every configuration. If a raw file
+     depends on an argument (e.g. which network BnLearn downloads), put that
+     argument in its file name.
+   - ``precompute_embeddings`` caches embeddings in the configuration folder too, as
+     ``<backbone.filename>_n<rows>.pt``. They are found by file name alone, so a
+     custom or retrained backbone needs a ``filename`` of its own.
 
    **Downloading a remote file**
 
@@ -274,16 +305,17 @@ unless the on-disk files are missing.
 
       from torch_concepts.data.io import download_url
 
-      def download(self):
-          url = "https://example.com/my_data.csv.gz"
-          download_url(url, self.root_dir)   # saves to self.root_dir/<filename>
-
       @property
       def raw_filenames(self) -> List[str]:
           return ["my_data.csv.gz"]
 
-   ``maybe_download()`` (called automatically by ``build()``) skips the download if
-   all paths in ``self.raw_paths`` already exist on disk.
+      def download(self):
+          url = "https://example.com/my_data.csv.gz"
+          download_url(url, self.root_dir)   # saves to self.root_dir/<filename>
+
+      def build(self):
+          self.maybe_download()   # downloads only if a raw file is missing
+          ...
 
    **Verifying the dataset**
 
@@ -297,17 +329,23 @@ unless the on-disk files are missing.
       print(ds)
       # MyDataset(n_samples=200, n_features=(6,), n_concepts=4)
 
+      # Concepts are regrouped by type: binary, categorical, continuous.
       print(ds.concept_names)
-      # ['smoker', 'genotype', 'tar', 'cancer']
+      # ['smoker', 'cancer', 'genotype', 'tar']
 
       print(ds.annotations.types)
-      # ('binary', 'categorical', 'continuous', 'binary')
+      # ['binary', 'binary', 'categorical', 'continuous']
 
       sample = ds[0]
       print(sample["inputs"]["x"].shape)   # torch.Size([6])
       print(sample["concepts"]["c"].shape) # torch.Size([4])
 
-      print(ds.graph)
+      print(ds.graph.to_pandas())
+      #           smoker  cancer  genotype  tar
+      # smoker       0.0     1.0       0.0  1.0
+      # cancer       0.0     0.0       0.0  0.0
+      # genotype     0.0     1.0       0.0  0.0
+      # tar          0.0     1.0       0.0  0.0
 
 
 .. dropdown:: DataModule
@@ -337,6 +375,8 @@ unless the on-disk files are missing.
           seed : int
               Random seed for the train/val/test split (independent of the
               generation seed passed to the dataset).
+          root : str, optional
+              Forwarded to :class:`MyDataset`.
           generation_seed : int, default 42
               Seed forwarded to :class:`MyDataset` for data generation.
           n_gen : int, default 5000
@@ -349,6 +389,9 @@ unless the on-disk files are missing.
               Batch size for all dataloaders.
           workers : int, default 0
               Number of dataloader worker processes.
+          **kwargs
+              Forwarded to :class:`ConceptDataModule` (e.g. ``max_samples``,
+              ``splitter``).
           """
 
           def __init__(
@@ -376,6 +419,7 @@ unless the on-disk files are missing.
                   batch_size=batch_size,
                   workers=workers,
                   seed=seed,
+                  **kwargs,
               )
 
    **Using the DataModule**
@@ -394,7 +438,7 @@ unless the on-disk files are missing.
 .. dropdown:: Registering the Dataset
    :icon: code
 
-   Once the dataset and DataModule work locally, register them in three places.
+   Once the dataset and DataModule work locally, register and test them in four steps.
 
    **1. Module files**
 
@@ -438,9 +482,28 @@ unless the on-disk files are missing.
 
    **4. Tests**
 
-   Add a test in ``tests/`` that instantiates the dataset, checks the output shapes,
-   and verifies the annotations. Mirror the existing tests in ``tests/test_data.py``
-   for the expected structure.
+   ``tests/test_dataset_cache.py`` finds every dataset in
+   ``torch_concepts/data/datasets/``. It fails until yours classifies every
+   constructor argument and is listed in one of two registries:
+
+   - ``BUILD_TWICE``, for a dataset that can be built offline. Its entry is a pair:
+     a function that prepares the folder first (e.g. writes small fake raw files),
+     or ``None``, and a function that builds a small configuration ``k`` (0 or 1)
+     in that folder:
+
+     .. code-block:: python
+
+        "MyDataset": (None, lambda root, k: MyDataset(root=root, seed=k, n_gen=50)),
+
+     The test builds configuration 0 alone, then 0, 1 and 0 again in a shared
+     folder, and checks that configuration 0 always gives the same data and
+     embeddings.
+   - ``FIXED_RAW_FILES``, for a dataset processed without randomness from files
+     that need a download.
+
+   Put tests of the dataset's shapes and annotations in ``tests/data/datasets/``,
+   like the existing ones. The default test run skips ``tests/data``; run it with
+   ``pytest tests/data -o addopts=""``.
 
 
 Next Steps
