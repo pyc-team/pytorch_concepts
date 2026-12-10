@@ -9,6 +9,7 @@ from typing import List, Optional, Union
 from tqdm import tqdm
 from torch_concepts import Annotations
 from torch_concepts.data.base import ConceptDataset
+from torch_concepts.env import DATA_ROOT
 from glob import glob
 import numpy as np
 from PIL import Image
@@ -67,7 +68,7 @@ class CelebADataset(ConceptDataset):
 
         # If root is not provided, create a local folder automatically
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', "celeba")
+            root = os.path.join(DATA_ROOT, "celeba")
 
         self.root = root
         self.image_size = int(image_size) if image_size is not None else None

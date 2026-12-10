@@ -77,6 +77,7 @@ each step runs only once per configuration, unless the on-disk files are missing
 
       from torch_concepts.annotations import Annotations
       from torch_concepts.data.base import ConceptDataset
+      from torch_concepts.env import DATA_ROOT
 
       logger = logging.getLogger(__name__)
 
@@ -88,7 +89,7 @@ each step runs only once per configuration, unless the on-disk files are missing
           ----------
           root : str, optional
               Directory where processed files are stored. Defaults to
-              ``./data/my_dataset`` in the current working directory.
+              ``~/.cache/pyc/my_dataset`` (or ``$PYC_CACHE/my_dataset``).
           seed : int, default 42
               Seed of the data generation.
           n_gen : int, default 5000
@@ -112,7 +113,7 @@ each step runs only once per configuration, unless the on-disk files are missing
               self.n_gen = n_gen
 
               if root is None:
-                  root = os.path.join(os.getcwd(), "data", "my_dataset")
+                  root = os.path.join(DATA_ROOT, "my_dataset")
               self.root = root
 
               input_data, concepts, annotations, graph = self.load()

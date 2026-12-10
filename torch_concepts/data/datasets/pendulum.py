@@ -10,6 +10,7 @@ from tqdm import tqdm
 
 from ..base.dataset import ConceptDataset
 from ...annotations import Annotations
+from ...env import DATA_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +113,7 @@ class PendulumDataset(ConceptDataset):
     ----------
     root : str, optional
         Root directory to store/load the dataset. If None, defaults to
-        ``'./data/pendulum'``.
+        ``~/.cache/pyc/pendulum`` (or ``$PYC_CACHE/pendulum``).
     n_theta : int, optional
         Number of theta angle steps for generation. Default: 100
     n_phi : int, optional
@@ -151,7 +152,7 @@ class PendulumDataset(ConceptDataset):
         self.label_descriptions = label_descriptions
 
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', 'pendulum')
+            root = os.path.join(DATA_ROOT, 'pendulum')
 
         self.root = root
 

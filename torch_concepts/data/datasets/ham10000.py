@@ -15,6 +15,7 @@ from PIL import Image
 from torch_concepts import Annotations
 from torch_concepts.data.base import ConceptDataset
 from torch_concepts.data.io import download_url, download_url_wget, extract_zip
+from torch_concepts.env import DATA_ROOT
 
 
 logger = logging.getLogger(__name__)
@@ -77,7 +78,7 @@ class HAM10000Dataset(ConceptDataset):
         concept_subset: Optional[List[str]] = None,
     ):
         if root is None:
-            root = os.path.join(os.getcwd(), "data", "ham10000")
+            root = os.path.join(DATA_ROOT, "ham10000")
         self.root = root
         self.image_size = int(image_size)
         self.metadata: pd.DataFrame

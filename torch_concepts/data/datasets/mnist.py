@@ -19,6 +19,7 @@ from torchvision.datasets import MNIST
 
 from ..base.dataset import ConceptDataset
 from ...annotations import Annotations
+from ...env import DATA_ROOT
 
 
 def load_mnist(root: str, train: bool = True) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -37,8 +38,8 @@ def load_mnist(root: str, train: bool = True) -> Tuple[torch.Tensor, torch.Tenso
 
 
 def default_root(name: str) -> str:
-    """``./data/<name>`` under the current working directory."""
-    return os.path.join(os.getcwd(), 'data', name)
+    """``~/.cache/pyc/<name>``, or ``$PYC_CACHE/<name>``."""
+    return os.path.join(DATA_ROOT, name)
 
 
 class MNISTEvenOddDataset(ConceptDataset):
@@ -52,7 +53,7 @@ class MNISTEvenOddDataset(ConceptDataset):
     records as the single edge ``digit -> parity``.
 
     Args:
-        root: Directory MNIST is downloaded to. Defaults to ``./data/mnist``.
+        root: Directory MNIST is downloaded to. Defaults to ``~/.cache/pyc/mnist`` (or ``$PYC_CACHE/mnist``).
         train: Whether to use the MNIST train split. Default ``True``.
         concept_subset: Optional subset of concept names.
 
@@ -107,7 +108,7 @@ class MNISTAdditionDataset(ConceptDataset):
     ``concept_subset=['first_digit', 'sum']``.
 
     Args:
-        root: Directory MNIST is downloaded to. Defaults to ``./data/mnist``.
+        root: Directory MNIST is downloaded to. Defaults to ``~/.cache/pyc/mnist`` (or ``$PYC_CACHE/mnist``).
         train: Whether to use the MNIST train split. Default ``True``.
         concept_subset: Optional subset of concept names.
 
@@ -185,7 +186,7 @@ class MNISTArithmeticDataset(ConceptDataset):
         ``result``: continuous, the value of the equation.
 
     Args:
-        root: Directory MNIST is downloaded to. Defaults to ``./data/mnist``.
+        root: Directory MNIST is downloaded to. Defaults to ``~/.cache/pyc/mnist`` (or ``$PYC_CACHE/mnist``).
         train: Whether to use the MNIST train split. Default ``True``.
         operators: The operators to use, among ``'+'``, ``'-'``, ``'x'`` and
             ``'/'``. Default: all four.

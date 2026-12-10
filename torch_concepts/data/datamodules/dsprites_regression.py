@@ -16,7 +16,7 @@ class DSpritesRegressionDataModule(ConceptDataModule):
     Parameters
     ----------
     root : str, optional
-        Root directory for caching. Default: None (``./data/dsprites_regression``).
+        Root directory for caching. Default: None (``~/.cache/pyc/dsprites_regression``, or ``$PYC_CACHE/dsprites_regression``).
     formulas : dict, optional
         Mapping from shape name to sympy formula string. Default: None (uses
         built-in defaults).

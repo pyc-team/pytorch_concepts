@@ -27,7 +27,7 @@ class ColorMNISTDataModule(ConceptDataModule):
     Parameters
     ----------
     root : str, optional
-        Directory MNIST is downloaded to. Default: ``./data/mnist``.
+        Directory MNIST is downloaded to. Default: ``~/.cache/pyc/mnist`` (or ``$PYC_CACHE/mnist``).
     colors : sequence of str, optional
         Colour names to tint with. Default: ``('red', 'green')``
     coloring : str or dict, optional

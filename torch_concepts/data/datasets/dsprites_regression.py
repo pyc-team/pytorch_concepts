@@ -10,6 +10,7 @@ from tqdm import tqdm
 
 from ..base.dataset import ConceptDataset
 from ...annotations import Annotations
+from ...env import DATA_ROOT
       
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,7 @@ class DSpritesRegressionDataset(ConceptDataset):
         formula string using the concept column names as variables.
         Must be provided for all three shapes.
     root : str, optional
-        Root directory for caching. Default: ``'./data/dsprites_regression'``.
+        Root directory for caching. Default: ``~/.cache/pyc/dsprites_regression`` (or ``$PYC_CACHE/dsprites_regression``).
     concept_subset : list of str, optional
         Subset of concept names, among the six concepts and ``'target'``: list
         ``'target'`` to keep the regression target. Default: None (all).
@@ -68,7 +69,7 @@ class DSpritesRegressionDataset(ConceptDataset):
             self._torch_formulas[shape] = torch_exp
 
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', 'dsprites_regression')
+            root = os.path.join(DATA_ROOT, 'dsprites_regression')
         self.root = root
 
         input_data, concepts_tensor, annotations, graph = self.load()

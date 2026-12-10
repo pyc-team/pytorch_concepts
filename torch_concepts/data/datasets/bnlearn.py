@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 from ..base import ConceptDataset
 from ..preprocessing.autoencoder import extract_embs_from_autoencoder
 from ..io import download_url
+from ...env import DATA_ROOT
 
 BUILTIN_DAGS = ['asia', 'alarm', 'andes', 'sachs', 'water']
 
@@ -53,7 +54,7 @@ class BnLearnDataset(ConceptDataset):
 
         # If root is not provided, create a local folder automatically
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', self.name)
+            root = os.path.join(DATA_ROOT, self.name)
             
         self.root = root
         self.n_gen = n_gen

@@ -16,6 +16,7 @@ from tqdm import tqdm
 
 from torch_concepts import Annotations
 from torch_concepts.data.base import ConceptDataset
+from torch_concepts.env import DATA_ROOT
 
 
 TCIA_URL = "https://www.cancerimagingarchive.net/collection/cbis-ddsm/"
@@ -135,7 +136,7 @@ class CBISDDSMDataset(ConceptDataset):
         if image_type not in IMAGE_COLUMNS:
             raise ValueError("image_type must be 'full', 'cropped', or 'mask'.")
         self.root = os.fspath(root) if root is not None else os.path.join(
-            os.getcwd(), "data", "cbis_ddsm"
+            DATA_ROOT, "cbis_ddsm"
         )
         self.abnormality_type = abnormality_type
         self.split = split

@@ -8,6 +8,7 @@ import torch.nn.functional as F
 
 from ...annotations import Annotations
 from ..base import DynamicConceptDataset
+from ...env import DATA_ROOT
 
 ALPHA = torch.tensor([0.02, 0.03])      # wear acceleration of each component
 ALARM_THRESHOLD = -0.45                 # the alarm fires below this mean health
@@ -80,7 +81,7 @@ class WearDataset(DynamicConceptDataset):
     ----------
     root : str, optional
         Directory to store and load the generated data. Default: None
-        (``./data/toy_datasets/wear``).
+        (``~/.cache/pyc/wear``, or ``$PYC_CACHE/wear``).
     seed : int, optional
         Random seed of the generation. Default: 42
     n_gen : int, optional
@@ -137,7 +138,7 @@ class WearDataset(DynamicConceptDataset):
         self.seed, self.n_gen, self.n_steps, self.n_sensors = seed, n_gen, n_steps, n_sensors
         self.alpha = ALPHA.clone()
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', 'toy_datasets', 'wear')
+            root = os.path.join(DATA_ROOT, 'wear')
         self.root = root
         input_data, concepts, annotations, graph = self.load()
         super().__init__(

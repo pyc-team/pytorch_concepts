@@ -22,7 +22,7 @@ class CUBDataModule(ConceptDataModule):
     ----------
     root : str, optional
         Root directory containing ``class_attr_data_10/`` and
-        ``CUB_200_2011/``.  Default: ``None`` (auto-creates ``./data/CUB200``).
+        ``CUB_200_2011/``.  Default: ``None`` (``~/.cache/pyc/cub``, or ``$PYC_CACHE/cub``).
     image_size : int, optional
         Side length (px) to resize images to.  Default: 224.
     splitter : Splitter, optional

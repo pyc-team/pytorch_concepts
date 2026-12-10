@@ -15,7 +15,7 @@ class PendulumDataModule(ConceptDataModule):
     ----------
     root : str, optional
         Root directory where the dataset is stored or will be generated.
-        Default: None (auto-creates ``./data/pendulum``).
+        Default: None (``~/.cache/pyc/pendulum``, or ``$PYC_CACHE/pendulum``).
     n_theta : int, optional
         Number of theta angle steps for generation. Default: 100
     n_phi : int, optional

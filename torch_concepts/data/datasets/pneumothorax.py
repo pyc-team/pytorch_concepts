@@ -10,6 +10,7 @@ from PIL import Image
 
 from torch_concepts import Annotations
 from torch_concepts.data.base import ConceptDataset
+from torch_concepts.env import DATA_ROOT
 
 KAGGLE_DATASET = "jesperdramsch/siim-acr-pneumothorax-segmentation-data"
 KAGGLE_COMPETITION = "siim-acr-pneumothorax-segmentation"
@@ -62,7 +63,7 @@ class PneumothoraxDataset(ConceptDataset):
     ----------
     root : str, optional
         Root directory where the dataset is stored or downloaded. Default:
-        ``./data/pneumothorax``.
+        ``~/.cache/pyc/pneumothorax`` (or ``$PYC_CACHE/pneumothorax``).
     image_size : int, optional
         Side length (px) to resize images to. Default: 224.
     concept_subset : list of str, optional
@@ -78,7 +79,7 @@ class PneumothoraxDataset(ConceptDataset):
         concept_subset: Optional[List[str]] = None,
     ):
         if root is None:
-            root = os.path.join(os.getcwd(), "data", "pneumothorax")
+            root = os.path.join(DATA_ROOT, "pneumothorax")
         self.root = root
         self.image_size = int(image_size)
         self.metadata: pd.DataFrame

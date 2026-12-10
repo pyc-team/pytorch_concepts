@@ -21,7 +21,7 @@ class MNISTArithmeticDataModule(ConceptDataModule):
     Parameters
     ----------
     root : str, optional
-        Directory MNIST is downloaded to. Default: ``./data/mnist``.
+        Directory MNIST is downloaded to. Default: ``~/.cache/pyc/mnist`` (or ``$PYC_CACHE/mnist``).
     operators : sequence of str, optional
         The operators to use, among ``'+'``, ``'-'``, ``'x'`` and ``'/'``.
         Default: all four.

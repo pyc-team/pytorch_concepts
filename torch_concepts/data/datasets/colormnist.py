@@ -26,7 +26,7 @@ class ColorMNISTDataset(ConceptDataset):
     could be used to build a distribution shift between the train and test splits.
 
     Args:
-        root: Directory MNIST is downloaded to. Defaults to ``./data/mnist``.
+        root: Directory MNIST is downloaded to. Defaults to ``~/.cache/pyc/mnist`` (or ``$PYC_CACHE/mnist``).
         train: Whether to use the MNIST train split. Default ``True``.
         colors: Colour names to tint with, in concept-value order. Each must be
             one of ``'red'``, ``'green'``, ``'blue'``. Default ``('red', 'green')``.

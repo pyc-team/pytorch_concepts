@@ -50,7 +50,7 @@ class HAM10000DataModule(ConceptDataModule):
     ----------
     root : str, optional
         Root directory where the dataset is stored or will be downloaded.
-        Default: ``None`` (auto-creates ``./data/ham10000``).
+        Default: ``None`` (``~/.cache/pyc/ham10000``, or ``$PYC_CACHE/ham10000``).
     image_size : int, optional
         Side length (px) to resize images to.  Default: 224.
     splitter : Splitter, optional

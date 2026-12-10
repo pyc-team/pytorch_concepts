@@ -23,6 +23,7 @@ from pathlib import Path
 from torch_concepts import Annotations
 from torch_concepts.data.base import ConceptDataset
 from torch_concepts.data.io import download_url_wget, zip_is_valid
+from torch_concepts.env import DATA_ROOT
 
 
 logger = logging.getLogger(__name__)
@@ -244,7 +245,7 @@ class AWA2Dataset(ConceptDataset):
     ----------
     root : str, optional
         Root directory where the dataset is stored.
-        Defaults to ``./data/AWA2``.
+        Defaults to ``~/.cache/pyc/awa2`` (or ``$PYC_CACHE/awa2``).
     image_size : int, optional
         Side length (px) to resize images to.  Default: 224.
     concept_subset : list of str, optional
@@ -263,7 +264,7 @@ class AWA2Dataset(ConceptDataset):
         label_descriptions: Optional[Mapping] = None,
     ):
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', 'AWA2')
+            root = os.path.join(DATA_ROOT, 'awa2')
         self.root = root
         self.image_size = image_size
         self.label_descriptions = label_descriptions

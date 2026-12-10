@@ -8,6 +8,7 @@ from typing import List, Optional, Union
 
 from ..base.dataset import ConceptDataset
 from ...annotations import Annotations
+from ...env import DATA_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +177,7 @@ class ToyDataset(ConceptDataset):
         'dot', or 'checkmark'.
     root : str, optional
         Root directory to store/load the dataset files. If None, defaults to
-        './data/toy_datasets/{dataset_name}'. Default: None
+        '~/.cache/pyc/{dataset_name}' (or '$PYC_CACHE/{dataset_name}'). Default: None
     seed : int, optional
         Random seed for reproducible data *generation* (also determines the
         on-disk cache filename). Default: 42
@@ -258,7 +259,7 @@ class ToyDataset(ConceptDataset):
 
         # If root is not provided, create a local folder automatically
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', 'toy_datasets', self.dataset_name)
+            root = os.path.join(DATA_ROOT, self.dataset_name)
 
         self.root = root
         self.n_gen = n_gen

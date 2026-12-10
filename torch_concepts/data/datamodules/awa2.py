@@ -16,7 +16,7 @@ class AWA2DataModule(ConceptDataModule):
     ----------
     root : str, optional
         Root directory where the AwA2 data is stored.
-        Default: ``None`` (auto-creates ``./data/AWA2``).
+        Default: ``None`` (``~/.cache/pyc/awa2``, or ``$PYC_CACHE/awa2``).
     seed : int, optional
         Random seed for train / val / test split.  Default: 42.
     image_size : int, optional

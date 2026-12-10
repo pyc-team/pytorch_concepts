@@ -24,6 +24,7 @@ import shutil
 from torch_concepts import Annotations
 from torch_concepts.data.base import ConceptDataset
 from torch_concepts.data.io import download_url
+from torch_concepts.env import DATA_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -721,7 +722,7 @@ class CUBDataset(ConceptDataset):
     ----------
     root : str, optional
         Root directory that contains ``class_attr_data_10/`` and
-        ``CUB_200_2011/``.  Defaults to ``./data/CUB200``.
+        ``CUB_200_2011/``.  Defaults to ``~/.cache/pyc/cub`` (or ``$PYC_CACHE/cub``).
     image_size : int, optional
         Side length (px) images are resized to.  Defaults to 224.
     concept_subset : list of str, optional
@@ -744,7 +745,7 @@ class CUBDataset(ConceptDataset):
         split: Optional[str] = None,
     ):
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', 'CUB200')
+            root = os.path.join(DATA_ROOT, 'cub')
         self.root = root
         self.image_size = image_size
         self.label_descriptions = label_descriptions

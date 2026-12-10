@@ -15,6 +15,7 @@ from collections import defaultdict
 from ...annotations import Annotations
 from ..base import ConceptDataset
 from ..preprocessing.autoencoder import extract_embs_from_autoencoder
+from ...env import DATA_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -235,7 +236,7 @@ class ToyDAGDataset(ConceptDataset):
         
         # If root is not provided, create a local folder automatically
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', 'toy_dag')
+            root = os.path.join(DATA_ROOT, 'toy_dag')
             
         self.root = root
         

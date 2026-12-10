@@ -16,7 +16,7 @@ class PneumothoraxDataModule(ConceptDataModule):
     ----------
     root : str, optional
         Root directory where the dataset is stored or downloaded. Default:
-        ``None`` (auto-creates ``./data/pneumothorax``).
+        ``None`` (``~/.cache/pyc/pneumothorax``, or ``$PYC_CACHE/pneumothorax``).
     image_size : int, optional
         Side length (px) to resize images to. Default: 224.
     splitter : Splitter, optional
