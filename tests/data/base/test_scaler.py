@@ -472,7 +472,7 @@ class TestStandardScalerEdgeCases:
         gets unit scale: a later deviation of 1 stays about 1 instead of being
         divided by the rounding error of its std. (One (n, 1) column, the layout
         ScalerModule fits each continuous concept on.)"""
-        x = torch.full((1000, 1), value)
+        x = torch.full((1001, 1), value)  # 1000 rows round exactly on arm64, not on x86
         scaler = StandardScaler().fit(x)
         assert (scaler.transform(x + 1) - 1).abs().max() < 0.1
 
