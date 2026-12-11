@@ -192,7 +192,14 @@ class CelebADataset(ConceptDataset):
 
         # Load annotation files (torchvision style)
         _, filenames, splits_data = self._load_csv("list_eval_partition.txt")
-        attr_names, _, attr_data = self._load_csv("list_attr_celeba.txt", header=1)
+        attr_names, attr_files, attr_data = self._load_csv("list_attr_celeba.txt", header=1)
+        # Pair attributes and images by filename, not by line
+        row_of = {name: row for row, name in enumerate(attr_files)}
+        missing = [name for name in filenames if name not in row_of]
+        if missing:
+            raise RuntimeError(f"list_attr_celeba.txt has no attributes for {len(missing)} "
+                               f"samples, e.g. {missing[0]}.")
+        attr_data = attr_data[[row_of[name] for name in filenames]]
         
         # Map from {-1, 1} to {0, 1} (same as torchvision)
         attr_data = torch.div(attr_data + 1, 2, rounding_mode="floor")

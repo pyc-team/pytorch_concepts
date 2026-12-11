@@ -280,7 +280,9 @@ each step runs only once per configuration, unless the on-disk files are missing
 
    The base class records the values of ``cache_keys`` as the constructor receives
    them (``self.build_config``), so they must be plain data: numbers, strings,
-   lists, dicts, sets, arrays or tensors (a function, for instance, is refused).
+   lists, dicts, sets, arrays or tensors, or objects whose ``repr`` shows all their
+   settings (e.g. torchvision transforms). A function is recorded by its name and
+   source code: editing it rebuilds, but a global it reads is not recorded.
    Each combination of values gets its own folder, ``root_dir/<hash>/``
    (``self.processed_dir``), holding a ``config.json`` with those values;
    ``root_dir/catalogue.json`` lists every folder, so you can find the one you
@@ -330,7 +332,8 @@ each step runs only once per configuration, unless the on-disk files are missing
       print(ds)
       # MyDataset(n_samples=200, n_features=(6,), n_concepts=4)
 
-      # Concepts are regrouped by type: binary, categorical, continuous.
+      # Concepts are regrouped by type: binary, categorical (fewest states
+      # first), continuous. Look them up by name, not by position.
       print(ds.concept_names)
       # ['smoker', 'cancer', 'genotype', 'tar']
 

@@ -4,6 +4,7 @@ Autoencoder preprocessing for dimensionality reduction.
 This module provides autoencoder-based preprocessing to learn low-dimensional
 representations of high-dimensional concept data.
 """
+import copy
 import torch.nn as nn
 import torch
 import torch.optim as optim
@@ -90,7 +91,7 @@ class AutoencoderTrainer:
 
     Args:
         input_shape: Number of input features.
-        noise: Noise level to add to latent representations (default: 0.5).
+        noise: Noise level to add to latent representations (default: 0).
         latent_dim: Dimension of latent space (default: 32).
         lr: Learning rate (default: 0.0005).
         epochs: Maximum training epochs (default: 2000).
@@ -114,9 +115,8 @@ class AutoencoderTrainer:
         ...     device='cpu'
         ... )
         >>>
-        >>> # Train
+        >>> # Train (progress is logged, not printed)
         >>> trainer.train(data)
-        Autoencoder training started...
         >>>
         >>> # Extract latent representations
         >>> latent = trainer.extract_latent()
@@ -190,7 +190,7 @@ class AutoencoderTrainer:
             if train_loss < best_loss:
                 best_loss = train_loss
                 patience_counter = 0
-                self.best_model_wts = self.model.state_dict()
+                self.best_model_wts = copy.deepcopy(self.model.state_dict())  # not the live weights
             else:
                 patience_counter += 1
                 
@@ -198,7 +198,8 @@ class AutoencoderTrainer:
                 logger.info('Early stopping')
                 break
 
-        logger.info(f'Epoch {epoch+1}/{self.epochs}, Final Train Loss: {train_loss:.4f}')
+        if self.epochs:
+            logger.info(f'Epoch {epoch+1}/{self.epochs}, Final Train Loss: {train_loss:.4f}')
         self.is_fitted = True
 
     def extract_latent(self):
@@ -212,13 +213,17 @@ class AutoencoderTrainer:
             torch.Tensor: Latent representations of shape (n_samples, latent_dim).
 
         Example:
-            >>> # After training
+            >>> import torch
+            >>> from torch_concepts.data.preprocessing.autoencoder import AutoencoderTrainer
+            >>> trainer = AutoencoderTrainer(input_shape=100, latent_dim=16, epochs=5)
+            >>> trainer.train(torch.randn(1000, 100))
             >>> latent = trainer.extract_latent()
             >>> print(latent.shape)
             torch.Size([1000, 16])
         """
         # Generate the latent representations
-        self.model.load_state_dict(self.best_model_wts)
+        if self.best_model_wts is not None:  # None when trained for 0 epochs
+            self.model.load_state_dict(self.best_model_wts)
         self.model.eval()
         latent = []
         with torch.no_grad():

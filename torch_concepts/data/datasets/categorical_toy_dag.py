@@ -103,8 +103,13 @@ class ToyDAGGenerator:
             cardinality = self.cardinalities[var]
             
             if not self.parents[var]:
-                # Root node: sample uniformly
-                value = np.random.randint(0, cardinality)
+                # Root node: from its table if given, else uniformly
+                table = self.conditional_probs.get((var,))
+                if table is None:
+                    value = np.random.randint(0, cardinality)
+                else:
+                    probs = np.asarray(table, dtype=np.float64)
+                    value = np.random.choice(cardinality, p=probs / probs.sum())
             else:
                 # Non-root: sample based on conditional probability
                 parents = self.parents[var]
@@ -334,17 +339,16 @@ class ToyDAGDataset(ConceptDataset):
                         parsed_probs[(child,)] = cpt
                 
                 elif isinstance(key, str):
-                    # Old string format "parent_child" or "child"
-                    parts = key.split('_')
-                    if len(parts) == 2:
-                        parent, child = parts[0], parts[1]
-                        parent_var = next((v for v in variables if v.endswith(parent)), parent)
-                        child_var = next((v for v in variables if v.endswith(child)), child)
-                        key = (parent_var, child_var)
-                    elif len(parts) == 1:
-                        child = parts[0]
-                        child_var = next((v for v in variables if v.endswith(child)), child)
-                        key = (child_var,)
+                    # A variable's own table "child", or an edge's "parent_child"
+                    # (variable names may contain '_' themselves)
+                    edges = {f"{parent}_{child}": (parent, child) for parent, child in dag}
+                    if key in variables:
+                        key = (key,)
+                    elif key in edges:
+                        key = edges[key]
+                    else:
+                        raise ValueError(f"conditional_probs: {key!r} is neither a variable "
+                                         "nor a 'parent_child' edge of the dag.")
                     
                     # Convert list to numpy array if necessary
                     if isinstance(value, list):

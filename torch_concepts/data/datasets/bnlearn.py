@@ -75,6 +75,7 @@ class BnLearnDataset(ConceptDataset):
             annotations=annotations,
             graph=graph,
             concept_names_subset=concept_subset, # subset of concept names
+            name=self.name,
         )
         
     @property

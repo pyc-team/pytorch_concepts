@@ -89,7 +89,6 @@ def _dot(size, random_state=42):
     np.random.seed(random_state)
     v1 = np.random.randn(size, emb_size) * 2
     v2 = np.ones(emb_size)
-    np.random.seed(random_state)
     v3 = np.random.randn(size, emb_size) * 2
     v4 = -np.ones(emb_size)
     x = np.hstack([v1+v3, v1-v3])
@@ -215,16 +214,20 @@ class ToyDataset(ConceptDataset):
     >>> # Create XOR dataset with 1000 samples
     >>> dataset = ToyDataset(dataset='xor', seed=42, n_gen=1000)
     >>> print(f"Dataset size: {len(dataset)}")
+    Dataset size: 1000
     >>> print(f"Input features: {dataset.n_features}")
+    Input features: (2,)
     >>> print(f"Concepts: {dataset.concept_names}")
+    Concepts: ['C1', 'C2', 'xor']
     >>>
     >>> # Access a single sample
     >>> sample = dataset[0]
     >>> x = sample['inputs']['x']  # input features
     >>> c = sample['concepts']['c']  # concepts and task
     >>>
-    >>> # Get concept graph
-    >>> print(dataset.graph)
+    >>> # Get concept graph: both concepts point to the task
+    >>> dataset.graph.get_successors('C1')
+    ['xor']
 
     References
     ----------

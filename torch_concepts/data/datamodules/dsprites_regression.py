@@ -1,4 +1,4 @@
-from typing import Dict, List, Optional
+from typing import Dict
 
 from ..datasets.dsprites_regression import DSpritesRegressionDataset
 
@@ -15,11 +15,10 @@ class DSpritesRegressionDataModule(ConceptDataModule):
 
     Parameters
     ----------
+    formulas : dict
+        Mapping from shape name to the sympy formula of its target.
     root : str, optional
         Root directory for caching. Default: None (``~/.cache/pyc/dsprites_regression``, or ``$PYC_CACHE/dsprites_regression``).
-    formulas : dict, optional
-        Mapping from shape name to sympy formula string. Default: None (uses
-        built-in defaults).
     seed : int, optional
         Random seed for the train/val/test split. Default: 42
     splitter : Splitter, optional
@@ -41,8 +40,8 @@ class DSpritesRegressionDataModule(ConceptDataModule):
 
     def __init__(
         self,
+        formulas: Dict[str, str],
         root: str = None,
-        formulas: Optional[Dict[str, str]] = None,
         seed: int = 42,
         splitter: Splitter = None,
         val_size: int | float = 0.1,

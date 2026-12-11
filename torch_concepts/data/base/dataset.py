@@ -41,7 +41,8 @@ def _canonical(value):
     tensors become lists and dict keys strings, so that tuple keys (e.g. ToyDAG's
     probability tables) and large arrays, which ``str`` abbreviates, are compared
     by value. Any mapping or sequence counts as a dict or list, so that a
-    configuration loaded by Hydra keys the same folder as the same values in Python."""
+    configuration loaded by Hydra keys the same folder as the same values in Python.
+    A function (e.g. a transform) is keyed by its name and source code."""
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, Mapping):
@@ -55,6 +56,13 @@ def _canonical(value):
         return value.item()
     if isinstance(value, (set, frozenset)):  # sorted: set order changes between processes
         return sorted((_canonical(v) for v in value), key=repr)
+    if inspect.isfunction(value):  # editing it rebuilds; the globals it reads are not keyed
+        try:
+            source = inspect.getsource(value)
+        except (OSError, TypeError):
+            raise TypeError(f"function {value.__qualname__!r} has no source code "
+                            "to key a cache with") from None
+        return f"{value.__module__}.{value.__qualname__}:{hashlib.sha1(source.encode()).hexdigest()[:10]}"
     text = repr(value)
     if " at 0x" in text or "..." in text:  # a memory address, or abbreviated (a DataFrame)
         raise TypeError(f"{text[:60]!r} has no stable, complete text form to key a cache with")
@@ -148,7 +156,8 @@ class ConceptDataset(Dataset):
             When no metadata is provided the dataset assumes every concept is binary,
             with a warning. Omit both arguments for a dataset without native concepts;
             annotations without concept values are not supported.
-        graph: Optional concept graph as pandas DataFrame or tensor.
+        graph: Optional concept graph, a pandas DataFrame adjacency matrix
+            indexed by concept names.
         concept_names_subset: Optional list to select subset of concepts.
         reorder_by_type: Group same-type concepts contiguously -- binary, then
             categorical (ascending cardinality), then continuous (default:
@@ -559,12 +568,19 @@ class ConceptDataset(Dataset):
         return self.concepts is not None
 
     @property
+    def root(self) -> str:
+        return self._root
+
+    @root.setter
+    def root(self, value):
+        # Expanded once, so that every use of the root reads the same folder.
+        self._root = None if value is None else os.path.expanduser(os.fspath(value))
+
+    @property
     def root_dir(self) -> str:
         if isinstance(self.root, str):
-            root = os.path.expanduser(os.path.normpath(self.root))
-        else:
-            raise ValueError("Invalid root directory")
-        return root
+            return os.path.normpath(self.root)
+        raise ValueError("Invalid root directory")
         
     @property
     @abstractmethod
@@ -588,7 +604,7 @@ class ConceptDataset(Dataset):
     @property
     def processed_paths(self) -> List[str]:
         """The absolute paths of the processed files that must be present in order to skip building."""
-        return [os.path.join(self.processed_dir, f) for f in self.processed_filenames]
+        return [os.path.join(self.processed_dir, f) for f in self.processed_filenames or []]
 
     # Configuration-keyed cache ######################################################
 

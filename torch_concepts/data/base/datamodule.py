@@ -7,18 +7,18 @@ data splitting, embedding precomputation, and DataLoader creation.
 
 Example
 -------
->>> from torch_concepts import ImageBackbone
->>> from torch_concepts.data import ConceptDataModule, CelebADataset
+>>> from torch_concepts.data import CelebADataset
+>>> from torch_concepts.data.base import ConceptDataModule
 >>>
->>> dataset = CelebADataset(root='./data/celeba')
->>> dm = ConceptDataModule(
+>>> dataset = CelebADataset(root='./data/celeba')  # doctest: +SKIP
+>>> dm = ConceptDataModule(  # doctest: +SKIP
 ...     dataset=dataset,
 ...     val_size=0.1,
 ...     test_size=0.2,
 ...     batch_size=64
 ... )
->>> dm.setup('fit')
->>> train_loader = dm.train_dataloader()
+>>> dm.setup('fit')  # doctest: +SKIP
+>>> train_loader = dm.train_dataloader()  # doctest: +SKIP
 """
 
 import logging
@@ -137,12 +137,12 @@ class ConceptDataModule(LightningDataModule):
 
     Optional precomputation of backbone embeddings (before setup):
 
-    >>> from torch_concepts.data import ToyDataset
-    >>> dataset = ToyDataset(dataset='xor', n_gen=1000)
     >>> from torch_concepts import ImageBackbone
-    >>> dm = ConceptDataModule(dataset=image_dataset, batch_size=64)
-    >>> dm.precompute_embeddings(ImageBackbone('resnet50'))  # computes or loads cache
-    >>> dm.setup('fit')  # splitting only
+    >>> from torch_concepts.data import CelebADataset
+    >>> image_dataset = CelebADataset(root='./data/celeba')  # doctest: +SKIP
+    >>> dm = ConceptDataModule(dataset=image_dataset, batch_size=64)  # doctest: +SKIP
+    >>> dm.precompute_embeddings(ImageBackbone('resnet50'))  # computes or loads cache  # doctest: +SKIP
+    >>> dm.setup('fit')  # splitting only  # doctest: +SKIP
 
     See Also
     --------
@@ -178,6 +178,13 @@ class ConceptDataModule(LightningDataModule):
                     "'max_samples' is incompatible with NativeSplitter. Please pass "
                     "splitter=None (-> RandomSplitter) or a compatible splitter that "
                     "does not use explicit indices."
+                )
+            if dataset.is_subset:
+                # Subsampling happens in place: drawing again would draw from the
+                # earlier rows (or, with as many rows, silently keep them).
+                raise ValueError(
+                    "This dataset was already subsampled by another datamodule's "
+                    "'max_samples': create the dataset again for each datamodule."
                 )
             n = dataset.n_samples
             if max_samples < n:
@@ -502,6 +509,9 @@ class ConceptDataModule(LightningDataModule):
                         "no concept supervision; concept scaling is skipped."
                     )
                     continue
+                if self.trainset is None:
+                    raise ValueError(f"setup(): the '{key}' scaler is fitted on the train "
+                                     "split, which is empty.")
                 if isinstance(self.trainset, Subset):
                     train_data = train_data[self.trainset.indices]
 

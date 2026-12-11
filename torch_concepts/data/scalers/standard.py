@@ -93,7 +93,8 @@ class StandardScaler(Scaler):
         """
         reduction_axis: int | tuple[int, ...] = self.axis if dim is None else dim
         self.mean: Tensor = x.mean(dim=reduction_axis, keepdim=True)
-        self.std: Tensor = x.std(dim=reduction_axis, keepdim=True)
+        # A single row has no unbiased std (NaN): it gets scale 1, as a constant does.
+        self.std: Tensor = x.std(dim=reduction_axis, keepdim=True).nan_to_num(0.0)
 
         self.std = zeros_to_one_(self.std)
         return self
