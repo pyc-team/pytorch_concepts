@@ -14,5 +14,7 @@ channels:
 dependencies:
   - python=3.12
   - pip
+  - pycairo  # includes cairo, for the concept-benchmark robots
   - pip:
       - -e .[data,tests,conceptarium]
+      - concept-benchmark>=0.7.1
