@@ -21,6 +21,7 @@ from torch_concepts.data.base.dataset import ConceptDataset, _cache_contract_pro
 from torch_concepts.data.datasets.bnlearn import BnLearnDataset
 from torch_concepts.data.datasets.categorical_toy_dag import ToyDAGDataset
 from torch_concepts.data.datasets.colormnist import ColorMNISTDataset
+from torch_concepts.data.datasets.fashionmnist import ColorFashionMNISTDataset
 from torch_concepts.data.datasets.dsprites_regression import DSpritesRegressionDataset
 from torch_concepts.data.datasets.mnist import (
     MNISTAdditionDataset, MNISTArithmeticDataset, MNISTEvenOddDataset)
@@ -169,7 +170,22 @@ def test_key_values_have_a_stable_text_form():
     assert _canonical({"b", "a"}) == ["a", "b"]  # not the order of this process's set
     assert _canonical(MappingProxyType({"a": range(2)})) == {"a": [0, 1]}  # any mapping, sequence
     with pytest.raises(TypeError, match="no stable"):
-        _canonical(lambda: 0)
+        _canonical(object())
+
+
+def test_functions_are_keyed_by_their_code():
+    def double(x):
+        return 2 * x
+    key = _canonical(double)
+    assert key == _canonical(double) and key.startswith(f"{__name__}.")
+    namespace = {}
+    exec("def double(x):\n    return 3 * x", namespace)  # same name, other code, no source file
+    with pytest.raises(TypeError, match="no source code"):
+        _canonical(namespace["double"])
+
+    def double(x):  # redefined: another body under the same name
+        return x + x
+    assert _canonical(double) != key
 
 
 # Same cache_keys, same data ----------------------------------------------------------
@@ -181,9 +197,9 @@ FIXED_RAW_FILES = {"AWA2Dataset", "CBISDDSMDataset", "CUBDataset", "CelebADatase
                    "HAM10000Dataset", "PneumothoraxDataset"}
 
 
-def _fake_mnist(root, n=40):
+def _fake_mnist(root, n=40, name="MNIST"):
     """Small MNIST files where torchvision looks for them, so it downloads nothing."""
-    raw = os.path.join(root, "MNIST", "raw")
+    raw = os.path.join(root, name, "raw")
     os.makedirs(raw)
     rng = np.random.default_rng(0)
     for split in ("train", "t10k"):
@@ -227,6 +243,8 @@ BUILD_TWICE = {  # name: (prepare the root, build configuration k = 0 or 1 in it
     "WearDataset": (None, lambda root, k: WearDataset(root=root, n_gen=10, seed=k)),
     "MNISTArithmeticDataset": (_fake_mnist, lambda root, k: MNISTArithmeticDataset(root=root, train=bool(k))),
     "ColorMNISTDataset": (_fake_mnist, lambda root, k: ColorMNISTDataset(root=root, train=False, seed=k)),
+    "ColorFashionMNISTDataset": (lambda root: _fake_mnist(root, name="FashionMNIST"),
+                                 lambda root, k: ColorFashionMNISTDataset(root=root, train=False, seed=k)),
     "MNISTEvenOddDataset": (_fake_mnist, lambda root, k: MNISTEvenOddDataset(root=root, train=bool(k))),
     "MNISTAdditionDataset": (_fake_mnist, lambda root, k: MNISTAdditionDataset(root=root, train=bool(k))),
     "DSpritesRegressionDataset": (_fake_dsprites, lambda root, k: DSpritesRegressionDataset(

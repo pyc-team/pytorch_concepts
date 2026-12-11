@@ -63,9 +63,9 @@ class ColorMNISTDataModule(ConceptDataModule):
     --------
     >>> from torch_concepts.data import ColorMNISTDataModule
     >>>
-    >>> dm = ColorMNISTDataModule(batch_size=64, max_samples=2000)
-    >>> dm.setup()
-    >>> train_loader = dm.train_dataloader()
+    >>> dm = ColorMNISTDataModule(batch_size=64, max_samples=2000)  # doctest: +SKIP
+    >>> dm.setup()                                                  # doctest: +SKIP
+    >>> train_loader = dm.train_dataloader()                        # doctest: +SKIP
 
     A shift: low digits are red while training and green while testing, so a
     model reading the colour instead of the digit collapses on the test split.

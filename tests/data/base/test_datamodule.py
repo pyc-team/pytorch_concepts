@@ -10,6 +10,7 @@ This module provides comprehensive tests for the ConceptDataModule class, includ
 - Splitting behavior
 - Edge cases and error handling
 """
+import functools
 
 import pytest
 import torch
@@ -18,13 +19,22 @@ import tempfile
 import glob
 import importlib
 import os
+from contextlib import suppress
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pandas as pd
 from torch.utils.data import Subset
 
 from torch_concepts.data.base.datamodule import ConceptDataModule
+from torch_concepts.data.base.dataset import ConceptDataset
 from torch_concepts.data.datasets.toy import ToyDataset
+from torch_concepts.data.datasets.wear import WearDataset
+from torch_concepts.data.scalers import StandardScaler
+from torch_concepts.data.splitters import (
+    CustomSplitter, FixedIndicesSplitter, InductiveSplitter, NativeSplitter, RandomSplitter,
+    TransductiveSplitter,
+)
 from torch_concepts.backbone import Backbone
 from torch_concepts.annotations import Annotations
 
@@ -717,18 +727,18 @@ class TestSplitFollowsSeed:
     """
 
     @pytest.fixture(params=[
-        ('awa2', 'AWA2DataModule', 'AWA2Dataset'),
-        ('dsprites_regression', 'DSpritesRegressionDataModule', 'DSpritesRegressionDataset'),
-        ('pendulum', 'PendulumDataModule', 'PendulumDataset'),
+        ('awa2', 'AWA2DataModule', 'AWA2Dataset', {}),
+        ('dsprites_regression', 'DSpritesRegressionDataModule', 'DSpritesRegressionDataset', {'formulas': {}}),
+        ('pendulum', 'PendulumDataModule', 'PendulumDataset', {}),
     ], ids=['awa2', 'dsprites_regression', 'pendulum'])
     def datamodule_cls(self, request, monkeypatch, tmp_path):
-        module_name, datamodule_name, dataset_name = request.param
+        module_name, datamodule_name, dataset_name, required = request.param
         module = importlib.import_module(f'torch_concepts.data.datamodules.{module_name}')
         monkeypatch.setattr(
             module, dataset_name,
             lambda **kwargs: ToyDataset('xor', n_gen=100, seed=0, root=str(tmp_path)),
         )
-        return getattr(module, datamodule_name)
+        return functools.partial(getattr(module, datamodule_name), **required)
 
     @staticmethod
     def _split(dm):
@@ -1063,6 +1073,167 @@ class TestComputeEmbeddingsEvalGuard:
         assert bb.seen_training is False      # ran in eval (deterministic BN/Dropout)
         assert bb.training is True            # caller's mode restored afterwards
         assert embs.shape == (len(ds), 4)
+
+
+# =============================================================================
+# Splitters, max_samples and scalers on a dataset whose rows carry their index
+# =============================================================================
+
+def _numbered(n=100):
+    """Input i is [i, i] and concept 'level' is i, so a row can be told by its values."""
+    i = torch.arange(n, dtype=torch.float32)
+    annotations = Annotations(labels=['level', 'flag'], cardinalities=[1, 1], types=['continuous', 'binary'])
+    return ConceptDataset(torch.stack([i, i], 1), torch.stack([i, i % 2], 1), annotations=annotations)
+
+
+FIXED = dict(train_idxs=range(60), val_idxs=range(60, 80), test_idxs=range(80, 100))
+
+
+class _NativelySplit(ConceptDataset):
+    """Rows 0-59 'train', 60-79 'valid' and 80-99 'test', as the dataset's own split file says."""
+    raw_filenames, processed_filenames = [], ['split_mapping.h5']
+
+    def __init__(self, root):
+        self.root = root
+        pd.Series(['train'] * 60 + ['valid'] * 20 + ['test'] * 20).to_hdf(self.processed_paths[0], key='split_mapping')
+        rows = _numbered()
+        super().__init__(rows.input_data, rows.native_concepts)
+
+
+def _tail(dataset, frac, mask=None):
+    pool = [i for i in range(len(dataset)) if mask is None or i not in set(mask)]
+    cut = int((1 - frac) * len(pool))
+    return pool[:cut], pool[cut:]
+
+
+SPLITTERS = {  # name: (dataset in a root, splitter)
+    'random': (lambda root: _numbered(), lambda: RandomSplitter(val_size=0.2, test_size=0.2)),
+    'fixed': (lambda root: _numbered(), lambda: FixedIndicesSplitter(**FIXED)),
+    'custom': (lambda root: _numbered(), lambda: CustomSplitter(
+        val_split_fn=_tail, val_kwargs={'frac': 0.25}, test_split_fn=_tail, test_kwargs={'frac': 0.2})),
+    'native': (_NativelySplit, NativeSplitter),
+    'inductive': (lambda root: WearDataset(root=root, n_gen=10, n_steps=6, window=3, stride=1),
+                  lambda: InductiveSplitter(val_size=0.2, test_size=0.2)),
+    'transductive': (lambda root: WearDataset(root=root, n_gen=4, n_steps=20, window=2),
+                     lambda: TransductiveSplitter(val_size=0.2, test_size=0.2)),
+}
+
+
+@pytest.mark.parametrize('name', SPLITTERS)
+def test_every_splitter_gives_disjoint_splits_that_the_loaders_serve(name, tmp_path):
+    make_dataset, make_splitter = SPLITTERS[name]
+    dm = ConceptDataModule(make_dataset(str(tmp_path)), splitter=make_splitter(), seed=0)
+    dm.setup('fit')
+
+    splits = {split: list(getattr(dm, f'{split}set').indices) for split in ('train', 'val', 'test')}
+    assert all(splits.values())
+    assert len(set().union(*splits.values())) == sum(map(len, splits.values()))   # disjoint
+    for split, rows in splits.items():
+        batch = next(iter(dm.get_dataloader(split, batch_size=len(rows))))
+        assert torch.equal(batch['inputs']['x'], torch.stack([dm.dataset[i]['inputs']['x'] for i in rows]))
+        assert torch.equal(batch['concepts']['c'].tensor, dm.dataset.concepts.tensor[rows])
+
+
+def _original_rows(dm, split):
+    subset = getattr(dm, f'{split}set')
+    return [] if subset is None else dm.dataset.input_data[subset.indices, 0].int().tolist()
+
+
+@pytest.mark.parametrize('seed', [0, 1, None])
+def test_max_samples_keeps_each_row_of_a_fixed_split_in_its_split(seed):
+    dm = ConceptDataModule(_numbered(), max_samples=40, seed=seed, splitter=FixedIndicesSplitter(**FIXED))
+    dm.setup('fit')
+    train, val, test = (_original_rows(dm, split) for split in ('train', 'val', 'test'))
+
+    assert all(r < 60 for r in train) and all(60 <= r < 80 for r in val) and all(r >= 80 for r in test)
+    assert sorted(train + val + test) == sorted(dm.dataset.input_data[:, 0].int().tolist())   # every kept row
+
+
+def test_max_samples_draw_follows_the_seed():
+    def rows(seed):
+        return ConceptDataModule(_numbered(), max_samples=10, seed=seed).dataset.input_data[:, 0].tolist()
+
+    assert rows(1) == rows(1) != rows(2)
+    assert len(set(rows(1))) == 10
+    torch.manual_seed(0)
+    unseeded = rows(None)
+    torch.manual_seed(0)
+    assert rows(None) == unseeded   # unseeded: the global random state decides
+
+
+@pytest.mark.parametrize('max_samples', [100, 1000])
+def test_max_samples_at_or_above_the_size_keeps_the_whole_dataset(max_samples):
+    dataset = _numbered()
+    ConceptDataModule(dataset, max_samples=max_samples, seed=0)
+    assert dataset.input_data[:, 0].tolist() == list(range(100))
+    assert not dataset.is_subset   # its embeddings are cached as those of the full dataset
+
+
+def test_input_scaler_statistics_use_the_train_rows_only():
+    dataset = _numbered()
+    dm = ConceptDataModule(dataset, splitter=FixedIndicesSplitter(**FIXED), scalers={'input': StandardScaler()}, batch_size=8)
+    dm.setup('fit')
+
+    assert dataset.scalers['input'].mean.flatten().tolist() == pytest.approx([29.5, 29.5])   # rows 0-59, not 0-99
+    assert next(iter(dm.val_dataloader()))['scalers']['input'] is dataset.scalers['input']
+
+
+def test_every_stage_sees_the_same_split_and_statistics():
+    dm = ConceptDataModule(_numbered(), scalers={'input': StandardScaler()}, seed=0)
+    seen = []
+    for stage in ('fit', 'validate', 'test', 'predict', None):
+        dm.setup(stage)
+        seen.append(([list(s.indices) for s in (dm.trainset, dm.valset, dm.testset)],
+                     dm.dataset.scalers['input'].mean.tolist()))
+    assert all(other == seen[0] for other in seen[1:])
+
+
+def test_empty_train_split_leaks_no_statistics():
+    dataset = _numbered()
+    dm = ConceptDataModule(dataset, scalers={'input': StandardScaler()}, splitter=FixedIndicesSplitter(
+        train_idxs=[], val_idxs=range(50), test_idxs=range(50, 100)))
+    with suppress(ValueError, RuntimeError):   # refusing to fit is fine too
+        dm.setup('test')
+    assert 'input' not in dataset.scalers
+
+
+def test_concept_scaler_without_concepts_is_skipped_with_a_warning():
+    dm = ConceptDataModule(ConceptDataset(torch.randn(20, 2)), scalers={'concepts': StandardScaler()},
+                           seed=0, batch_size=4)
+    with pytest.warns(UserWarning, match="no concept supervision"):
+        dm.setup('fit')
+
+    batch = next(iter(dm.train_dataloader()))
+    assert dm.dataset.scalers == {} and 'scalers' not in batch and batch['concepts']['c'] is None
+
+
+class _Doubler(nn.Module):
+    """A stand-in backbone: twice the first feature of each row."""
+    filename = 'doubler.pt'
+
+    def forward(self, x):
+        return 2 * x[:, :1]
+
+
+def test_precomputed_embeddings_follow_their_rows_through_max_samples():
+    dataset = _numbered()
+    dataset.precompute_embeddings(_Doubler(), cache=False)
+    dm = ConceptDataModule(dataset, max_samples=10, seed=0)
+
+    batch = next(iter(dm.get_dataloader(batch_size=10)))
+    assert torch.equal(batch['inputs']['x'][:, 0], 2 * batch['concepts']['c'][['level']].tensor[:, 0])
+
+
+@pytest.mark.parametrize("second", [20, 50], ids=["fewer-rows", "as-many-rows"])
+def test_a_subsampled_dataset_is_not_subsampled_again(tmp_path, second):
+    # Drawing again would draw from the first draw's rows (and under the name of a
+    # single draw, for the embedding cache), or keep them all: a loop over seeds
+    # reusing the dataset would get the same rows every time.
+    dataset = ToyDataset('xor', n_gen=100, seed=0, root=str(tmp_path))
+    ConceptDataModule(dataset, max_samples=50, seed=1)
+    with pytest.raises(ValueError, match="already subsampled"):
+        ConceptDataModule(dataset, max_samples=second, seed=2)
+    ConceptDataModule(dataset, seed=2)  # without max_samples, it is used as it is
 
 
 if __name__ == '__main__':

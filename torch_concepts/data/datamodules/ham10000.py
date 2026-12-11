@@ -78,15 +78,15 @@ class HAM10000DataModule(ConceptDataModule):
     --------
     >>> from torch_concepts.data import HAM10000DataModule
     >>>
-    >>> dm = HAM10000DataModule(root="./data/ham10000", batch_size=64, seed=42)
-    >>> dm.setup()
-    >>> train_loader = dm.train_dataloader()
+    >>> dm = HAM10000DataModule(root="./data/ham10000", batch_size=64, seed=42)  # doctest: +SKIP
+    >>> dm.setup()  # doctest: +SKIP
+    >>> train_loader = dm.train_dataloader()  # doctest: +SKIP
 
     Opt out of lesion grouping:
 
     >>> from torch_concepts.data.splitters import RandomSplitter
     >>>
-    >>> dm = HAM10000DataModule(splitter=RandomSplitter(test_size=0.2, seed=42))
+    >>> dm = HAM10000DataModule(splitter=RandomSplitter(test_size=0.2, seed=42))  # doctest: +SKIP
 
     See Also
     --------

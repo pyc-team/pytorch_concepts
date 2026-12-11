@@ -493,9 +493,9 @@ class TextBackbone(Backbone):
     --------
     >>> from torch_concepts import TextBackbone
     >>>
-    >>> backbone = TextBackbone('sentence-transformers/all-MiniLM-L6-v2',
+    >>> backbone = TextBackbone('sentence-transformers/all-MiniLM-L6-v2',  # doctest: +SKIP
     ...                         device='cpu')
-    >>> backbone(["a smiling person", "a person wearing a hat"]).shape
+    >>> backbone(["a smiling person", "a person wearing a hat"]).shape  # doctest: +SKIP
     torch.Size([2, 384])
     """
 

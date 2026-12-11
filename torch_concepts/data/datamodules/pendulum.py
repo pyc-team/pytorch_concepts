@@ -42,7 +42,6 @@ class PendulumDataModule(ConceptDataModule):
     >>> from torch_concepts.data import PendulumDataModule
     >>>
     >>> dm = PendulumDataModule(
-    ...     root='./data/pendulum',
     ...     n_theta=10, n_phi=10,
     ...     batch_size=32, seed=42,
     ... )

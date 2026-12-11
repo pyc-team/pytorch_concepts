@@ -39,9 +39,9 @@ class PneumothoraxDataModule(ConceptDataModule):
     Examples
     --------
     >>> from torch_concepts.data import PneumothoraxDataModule
-    >>> dm = PneumothoraxDataModule(root="./data/pneumothorax", batch_size=8, seed=42)
-    >>> dm.setup()
-    >>> train_loader = dm.train_dataloader()
+    >>> dm = PneumothoraxDataModule(root="./data/pneumothorax", batch_size=8, seed=42)  # doctest: +SKIP
+    >>> dm.setup()  # doctest: +SKIP
+    >>> train_loader = dm.train_dataloader()  # doctest: +SKIP
     """
 
     def __init__(

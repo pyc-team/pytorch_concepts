@@ -1,15 +1,22 @@
-"""Tests for data I/O utilities."""
+"""Tests for data I/O utilities.
+
+Downloads are served by a local HTTP server on 127.0.0.1 (see ``server``), so
+the real urllib / wget code runs without reaching the network.
+"""
+import http.server
+import io
 import os
+import shutil
 import subprocess
-import tempfile
-import pickle
+import tarfile
+import threading
 import urllib.error
 import zipfile
-import tarfile
-from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
+from torch_concepts.data import io as data_io
 from torch_concepts.data.io import (
     extract_zip,
     extract_tar,
@@ -22,232 +29,338 @@ from torch_concepts.data.io import (
     DownloadProgressBar,
 )
 
+# Binary, and not a multiple of the 1 MiB read size nor of any block size.
+PAYLOAD = bytes(range(256)) * 40 + b"tail"
 
-def _run_or_skip(func, *args, **kwargs):
-    """Run a real network download, skipping the test on transient network
-    failures (offline CI, GitHub rate-limits / HTTP 429) so they don't turn a
-    green suite red. A genuine bug in the download code raises a different
-    exception and still fails."""
-    try:
-        return func(*args, **kwargs)
-    except (urllib.error.URLError, subprocess.CalledProcessError, ConnectionError) as e:
-        pytest.skip(f"network unavailable for live-download test: {e}")
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    """Serves ``server.files`` with ``Range`` support. ``server.mode`` makes it
+    misbehave like real servers do: ``'ignore_range'`` (200 + full body),
+    ``'no_length'`` (no Content-Length) or ``'truncated'`` (the connection drops
+    halfway through the advertised length)."""
+
+    def do_GET(self):
+        srv = self.server
+        srv.requests.append(dict(self.headers))
+        body = srv.files.get(urlsplit(self.path).path)
+        if body is None:
+            return self.send_error(404)
+        requested = self.headers.get("Range")
+        if requested and srv.mode != "ignore_range":
+            start = int(requested.removeprefix("bytes=").split("-")[0])
+            if start >= len(body):
+                return self.send_error(416)
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{len(body) - 1}/{len(body)}")
+            body = body[start:]
+        else:
+            self.send_response(200)
+        if srv.mode != "no_length":
+            self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body[: len(body) // 2] if srv.mode == "truncated" else body)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def server():
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    srv.files, srv.requests, srv.mode = {"/data/file.bin": PAYLOAD}, [], "normal"
+    srv.url = f"http://127.0.0.1:{srv.server_address[1]}"
+    threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True).start()
+    yield srv
+    srv.shutdown()
+    srv.server_close()
 
 
 class TestPickle:
     """Test pickle save/load functionality."""
-    
-    def test_save_and_load_pickle(self):
-        """Test saving and loading a pickle file."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            data = {"key": "value", "number": 42, "list": [1, 2, 3]}
-            filepath = os.path.join(tmpdir, "test.pkl")
-            
-            # Save
-            saved_path = save_pickle(data, filepath)
-            assert os.path.exists(saved_path)
-            assert saved_path == os.path.abspath(filepath)
-            
-            # Load
-            loaded_data = load_pickle(saved_path)
-            assert loaded_data == data
-    
-    def test_save_pickle_creates_directory(self):
-        """Test that save_pickle creates missing directories."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            data = [1, 2, 3]
-            filepath = os.path.join(tmpdir, "subdir", "nested", "test.pkl")
-            
-            saved_path = save_pickle(data, filepath)
-            assert os.path.exists(saved_path)
-            assert load_pickle(saved_path) == data
+
+    def test_save_and_load_pickle(self, tmp_path):
+        data = {"key": "value", "number": 42, "list": [1, 2, 3]}
+        filepath = tmp_path / "test.pkl"
+        saved_path = save_pickle(data, str(filepath))
+        assert saved_path == os.path.abspath(filepath)
+        assert load_pickle(saved_path) == data
+
+    def test_save_pickle_creates_directory(self, tmp_path):
+        filepath = tmp_path / "subdir" / "nested" / "test.pkl"
+        saved_path = save_pickle([1, 2, 3], str(filepath))
+        assert load_pickle(saved_path) == [1, 2, 3]
 
 
-class TestExtractZip:
-    """Test zip extraction functionality."""
-    
-    def test_extract_zip(self):
-        """Test extracting a zip archive."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            # Create a test zip file
-            zip_path = os.path.join(tmpdir, "test.zip")
-            extract_dir = os.path.join(tmpdir, "extracted")
-            
-            with zipfile.ZipFile(zip_path, 'w') as zf:
-                zf.writestr("file1.txt", "content1")
-                zf.writestr("dir/file2.txt", "content2")
-            
-            # Extract
-            extract_zip(zip_path, extract_dir)
-            
-            # Verify
-            assert os.path.exists(os.path.join(extract_dir, "file1.txt"))
-            assert os.path.exists(os.path.join(extract_dir, "dir", "file2.txt"))
-            
-            with open(os.path.join(extract_dir, "file1.txt")) as f:
-                assert f.read() == "content1"
+# ---------------------------------------------------------------------------
+# Archives
+# ---------------------------------------------------------------------------
+
+def _make_zip(path, members):
+    with zipfile.ZipFile(path, "w") as zf:  # stored: the payload is findable in the bytes
+        for name, data in members.items():
+            zf.writestr(name, data)
 
 
-class TestExtractTar:
-    """Test tar extraction functionality."""
-    
-    def test_extract_tar(self):
-        """Test extracting a tar archive."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            # Create a test tar file
-            tar_path = os.path.join(tmpdir, "test.tar")
-            extract_dir = os.path.join(tmpdir, "extracted")
-            
-            # Create some test files
-            test_file1 = os.path.join(tmpdir, "file1.txt")
-            test_file2 = os.path.join(tmpdir, "file2.txt")
-            with open(test_file1, 'w') as f:
-                f.write("content1")
-            with open(test_file2, 'w') as f:
-                f.write("content2")
-            
-            # Create tar
-            with tarfile.open(tar_path, 'w') as tar:
-                tar.add(test_file1, arcname="file1.txt")
-                tar.add(test_file2, arcname="dir/file2.txt")
-            
-            # Extract
-            extract_tar(tar_path, extract_dir, verbose=False)
-            
-            # Verify
-            assert os.path.exists(os.path.join(extract_dir, "file1.txt"))
-            assert os.path.exists(os.path.join(extract_dir, "dir", "file2.txt"))
-            
-            with open(os.path.join(extract_dir, "file1.txt")) as f:
-                assert f.read() == "content1"
+def _make_tar(path, members, mode="w"):
+    with tarfile.open(path, mode) as tf:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
 
+
+MEMBERS = {"file1.txt": b"content1", "dir/sub/file2.bin": PAYLOAD}
+
+
+def _assert_extracted(folder):
+    for name, data in MEMBERS.items():
+        assert (folder / name).read_bytes() == data
+
+
+class TestExtract:
+
+    def test_extract_zip(self, tmp_path):
+        _make_zip(tmp_path / "a.zip", MEMBERS)
+        extract_zip(str(tmp_path / "a.zip"), str(tmp_path / "out"))
+        _assert_extracted(tmp_path / "out")
+
+    @pytest.mark.parametrize("mode", ["w", "w:gz", "w:bz2", "w:xz"])
+    def test_extract_tar_detects_compression(self, tmp_path, mode):
+        _make_tar(tmp_path / "a.tar", MEMBERS, mode)
+        extract_tar(str(tmp_path / "a.tar"), str(tmp_path / "out"), verbose=False)
+        _assert_extracted(tmp_path / "out")
+
+    @pytest.mark.parametrize("kind", ["zip", "tar"])
+    def test_extraction_replaces_stale_files(self, tmp_path, kind):
+        """Re-extracting over an earlier, partial extraction must not keep the old bytes."""
+        out = tmp_path / "out"
+        (out / "dir" / "sub").mkdir(parents=True)
+        (out / "dir" / "sub" / "file2.bin").write_bytes(b"stale")
+        archive = tmp_path / f"a.{kind}"
+        if kind == "zip":
+            _make_zip(archive, MEMBERS)
+            extract_zip(str(archive), str(out))
+        else:
+            _make_tar(archive, MEMBERS)
+            extract_tar(str(archive), str(out), verbose=False)
+        _assert_extracted(out)
+
+    @pytest.mark.parametrize("kind", [
+        "zip",
+        "tar",
+    ])
+    def test_member_cannot_escape_destination(self, tmp_path, kind):
+        archive, out = tmp_path / f"evil.{kind}", tmp_path / "out"
+        out.mkdir()  # datasets extract into their existing root folder
+        members = {"../escaped.txt": b"pwned", "ok.txt": b"ok"}
+        try:
+            if kind == "zip":
+                _make_zip(archive, members)
+                extract_zip(str(archive), str(out))
+            else:
+                _make_tar(archive, members)
+                extract_tar(str(archive), str(out), verbose=False)
+        except Exception:
+            pass  # refusing the archive is fine; writing outside `out` is not
+        assert not (tmp_path / "escaped.txt").exists()
+
+    @staticmethod
+    def _truncated(path, data):
+        path.write_bytes(data[: len(data) // 2])
+
+    @pytest.mark.parametrize("corruption", ["truncated", "bad_crc", "not_a_zip"])
+    def test_corrupted_zip_is_invalid_and_refused(self, tmp_path, corruption):
+        path = tmp_path / "a.zip"
+        _make_zip(path, MEMBERS)
+        data = bytearray(path.read_bytes())
+        if corruption == "truncated":
+            self._truncated(path, data)
+        elif corruption == "bad_crc":  # structurally valid, wrong content
+            data[data.find(b"content1")] ^= 0xFF
+            path.write_bytes(bytes(data))
+        else:
+            path.write_bytes(b"this is not a zip file at all")
+        assert zip_is_valid(str(path)) is False
+        with pytest.raises(zipfile.BadZipFile):
+            extract_zip(str(path), str(tmp_path / "out"))
+
+    def test_valid_zip(self, tmp_path):
+        _make_zip(tmp_path / "a.zip", MEMBERS)
+        assert zip_is_valid(str(tmp_path / "a.zip")) is True
+
+    @pytest.mark.parametrize("mode", ["w", "w:gz"])
+    def test_truncated_tar_raises(self, tmp_path, mode):
+        path = tmp_path / "a.tar"
+        _make_tar(path, MEMBERS, mode)
+        self._truncated(path, path.read_bytes())
+        with pytest.raises((tarfile.ReadError, EOFError)):
+            extract_tar(str(path), str(tmp_path / "out"), verbose=False)
+
+
+# ---------------------------------------------------------------------------
+# download_url
+# ---------------------------------------------------------------------------
 
 class TestDownloadUrl:
-    """Test URL download functionality."""
-    
-    def test_download_creates_file(self):
-        """Test downloading a file from a URL."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            # Use a small test file from GitHub
-            url = "https://raw.githubusercontent.com/pytorch/pytorch/main/README.md"
 
-            # Download
-            path = _run_or_skip(download_url, url, tmpdir, verbose=False)
+    def test_download_creates_file(self, server, tmp_path):
+        """The name is taken from the URL path, without its query string."""
+        path = download_url(f"{server.url}/data/file.bin?token=abc", str(tmp_path), verbose=False)
+        assert path == str(tmp_path / "file.bin")
+        assert (tmp_path / "file.bin").read_bytes() == PAYLOAD
 
-            # Verify
-            assert os.path.exists(path)
-            assert os.path.basename(path) == "README.md"
-            assert os.path.getsize(path) > 0
-    
-    def test_download_uses_existing_file(self):
-        """Test that download_url skips download if file exists."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            # Create an existing file
-            filepath = os.path.join(tmpdir, "existing.txt")
-            with open(filepath, 'w') as f:
-                f.write("existing content")
-            
-            # Try to download (should use existing)
-            url = "https://example.com/file.txt"
-            path = download_url(url, tmpdir, filename="existing.txt", verbose=False)
-            
-            # Verify it's the same file
-            assert path == filepath
-            with open(path) as f:
-                assert f.read() == "existing content"
-    
-    def test_download_custom_filename(self):
-        """Test downloading with a custom filename."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            url = "https://raw.githubusercontent.com/pytorch/pytorch/main/README.md"
-            custom_name = "custom_readme.md"
+    def test_download_custom_filename(self, server, tmp_path):
+        folder = tmp_path / "not" / "yet" / "there"
+        path = download_url(f"{server.url}/data/file.bin", str(folder),
+                            filename="custom.bin", verbose=False)
+        assert path == str(folder / "custom.bin")
+        assert (folder / "custom.bin").read_bytes() == PAYLOAD
 
-            # Download with custom name
-            path = _run_or_skip(download_url, url, tmpdir, filename=custom_name, verbose=False)
+    def test_download_uses_existing_file(self, server, tmp_path):
+        (tmp_path / "file.bin").write_bytes(b"existing content")
+        path = download_url(f"{server.url}/data/file.bin", str(tmp_path), verbose=False)
+        assert (tmp_path / "file.bin").read_bytes() == b"existing content"
+        assert path == str(tmp_path / "file.bin")
+        assert server.requests == []  # the server was never asked
 
-            # Verify
-            assert os.path.exists(path)
-            assert os.path.basename(path) == custom_name
+    def test_headers_are_sent(self, server, tmp_path):
+        headers = {"Authorization": "Bearer t0k3n", "User-Agent": "pyc-tests"}
+        download_url(f"{server.url}/data/file.bin", str(tmp_path), headers=headers, verbose=False)
+        assert {k: server.requests[0][k] for k in headers} == headers
 
+    def test_response_without_content_length(self, server, tmp_path):
+        server.mode = "no_length"
+        download_url(f"{server.url}/data/file.bin", str(tmp_path), verbose=True)
+        assert (tmp_path / "file.bin").read_bytes() == PAYLOAD
 
-class TestZipIsValid:
-    """Test zip file validation."""
+    def test_http_error_leaves_no_file(self, server, tmp_path):
+        with pytest.raises(urllib.error.HTTPError) as error:
+            download_url(f"{server.url}/data/missing.bin", str(tmp_path), verbose=False)
+        assert error.value.code == 404
+        assert not (tmp_path / "missing.bin").exists()
 
-    def test_valid_zip(self):
-        """zip_is_valid returns True for a well-formed zip."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            zip_path = os.path.join(tmpdir, "good.zip")
-            with zipfile.ZipFile(zip_path, 'w') as zf:
-                zf.writestr("hello.txt", "hello world")
-            assert zip_is_valid(zip_path) is True
-
-    def test_invalid_zip_bad_file(self):
-        """zip_is_valid returns False for a file that is not a zip."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            bad_path = os.path.join(tmpdir, "bad.zip")
-            with open(bad_path, 'wb') as f:
-                f.write(b"this is not a zip file at all")
-            assert zip_is_valid(bad_path) is False
-
-    def test_invalid_zip_truncated(self):
-        """zip_is_valid returns False for a truncated/corrupt zip."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            zip_path = os.path.join(tmpdir, "truncated.zip")
-            with zipfile.ZipFile(zip_path, 'w') as zf:
-                zf.writestr("data.txt", "some data")
-            # Corrupt it by truncating
-            with open(zip_path, 'r+b') as f:
-                f.truncate(10)
-            assert zip_is_valid(zip_path) is False
+    def test_truncated_response_is_not_kept(self, server, tmp_path):
+        server.mode = "truncated"
+        try:
+            download_url(f"{server.url}/data/file.bin", str(tmp_path), verbose=False)
+        except Exception:
+            pass  # raising is fine
+        target = tmp_path / "file.bin"
+        assert not target.exists() or target.read_bytes() == PAYLOAD
 
 
-class TestWgetAvailable:
-    """Test wget availability detection."""
+# ---------------------------------------------------------------------------
+# download_url_wget
+# ---------------------------------------------------------------------------
 
-    def test_returns_bool(self):
-        """wget_available always returns a bool."""
-        result = wget_available()
-        assert isinstance(result, bool)
+@pytest.fixture
+def no_wget(monkeypatch):
+    """Force the pure-Python fallback, whatever is installed."""
+    monkeypatch.setattr(data_io, "wget_available", lambda: False)
 
 
 class TestDownloadUrlWget:
-    """Test download_url_wget."""
+    """The pure-Python fallback (Range-based resume) and the wget command."""
 
-    def test_download_creates_file(self):
-        """download_url_wget downloads a small file successfully."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            url = "https://raw.githubusercontent.com/pytorch/pytorch/main/README.md"
-            dest = os.path.join(tmpdir, "README.md")
-            _run_or_skip(download_url_wget, url, dest)
-            assert os.path.exists(dest)
-            assert os.path.getsize(dest) > 0
+    def test_download_creates_file(self, server, tmp_path, no_wget):
+        dest = tmp_path / "file.bin"
+        download_url_wget(f"{server.url}/data/file.bin", str(dest))
+        assert dest.read_bytes() == PAYLOAD
+        assert server.requests[0]["Range"] == "bytes=0-"
 
-    def test_download_resume(self):
-        """download_url_wget does not overwrite a pre-existing file of the same name."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            url = "https://raw.githubusercontent.com/pytorch/pytorch/main/README.md"
-            dest = os.path.join(tmpdir, "README.md")
-            # First download
-            _run_or_skip(download_url_wget, url, dest)
-            size_first = os.path.getsize(dest)
-            # Second download (resume / skip)
-            _run_or_skip(download_url_wget, url, dest)
-            size_second = os.path.getsize(dest)
-            assert size_second >= size_first
+    def test_download_resume(self, server, tmp_path, no_wget):
+        """A partial file is completed from where it stopped, not restarted."""
+        dest = tmp_path / "file.bin"
+        dest.write_bytes(PAYLOAD[:1000])
+        download_url_wget(f"{server.url}/data/file.bin", str(dest))
+        assert dest.read_bytes() == PAYLOAD
+        assert server.requests[0]["Range"] == "bytes=1000-"
+
+    def test_complete_file_is_left_alone(self, server, tmp_path, no_wget):
+        """The server answers 416 to a range past the end: nothing to fetch."""
+        dest = tmp_path / "file.bin"
+        dest.write_bytes(PAYLOAD)
+        download_url_wget(f"{server.url}/data/file.bin", str(dest))
+        assert dest.read_bytes() == PAYLOAD
+
+    def test_headers_are_sent_with_the_range(self, server, tmp_path, no_wget):
+        download_url_wget(f"{server.url}/data/file.bin", str(tmp_path / "f"),
+                          headers={"X-Token": "abc"})
+        assert server.requests[0]["X-Token"] == "abc"
+        assert server.requests[0]["Range"] == "bytes=0-"
+
+    def test_http_error_propagates(self, server, tmp_path, no_wget):
+        with pytest.raises(urllib.error.HTTPError):
+            download_url_wget(f"{server.url}/data/missing.bin", str(tmp_path / "f"))
+        assert not (tmp_path / "f").exists()
+
+    def test_server_ignoring_range_does_not_corrupt(self, server, tmp_path, no_wget):
+        server.mode = "ignore_range"
+        dest = tmp_path / "file.bin"
+        dest.write_bytes(PAYLOAD[:1000])
+        download_url_wget(f"{server.url}/data/file.bin", str(dest))
+        assert dest.read_bytes() == PAYLOAD
+
+    def test_response_without_content_length(self, server, tmp_path, no_wget):
+        server.mode = "no_length"
+        dest = tmp_path / "file.bin"
+        download_url_wget(f"{server.url}/data/file.bin", str(dest))
+        assert dest.read_bytes() == PAYLOAD
+
+    def test_wget_command_resumes_and_carries_headers(self, tmp_path, monkeypatch):
+        calls = []
+        monkeypatch.setattr(data_io, "wget_available", lambda: True)
+        monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)))
+        dest, url = str(tmp_path / "f.bin"), "http://127.0.0.1:1/f.bin"
+        download_url_wget(url, dest, headers={"User-Agent": "pyc", "X-Token": "abc"})
+
+        (cmd, kwargs), = calls
+        assert cmd[0] == "wget" and "--continue" in cmd
+        assert cmd[-3:] == ["-O", dest, url]
+        options = list(zip(cmd, cmd[1:]))
+        assert ("--user-agent", "pyc") in options
+        assert ("--header", "X-Token: abc") in options
+        assert not any(v.lower().startswith("user-agent") for k, v in options if k == "--header")
+        assert kwargs.get("check") is True  # a failed download must raise
+
+    @pytest.mark.skipif(shutil.which("wget") is None, reason="wget not installed")
+    def test_real_wget_resumes_and_sends_headers(self, server, tmp_path):
+        dest = tmp_path / "file.bin"
+        dest.write_bytes(PAYLOAD[:1000])
+        download_url_wget(f"{server.url}/data/file.bin", str(dest),
+                          headers={"User-Agent": "pyc-tests", "X-Token": "abc"})
+        assert dest.read_bytes() == PAYLOAD
+        assert server.requests[-1]["Range"] == "bytes=1000-"
+        assert server.requests[-1]["User-Agent"] == "pyc-tests"
+        assert server.requests[-1]["X-Token"] == "abc"
+
+
+class TestWgetAvailable:
+
+    def test_follows_path(self, tmp_path, monkeypatch):
+        empty, with_wget = tmp_path / "empty", tmp_path / "bin"
+        empty.mkdir()
+        with_wget.mkdir()
+        (with_wget / "wget").write_text("#!/bin/sh\n")
+        (with_wget / "wget").chmod(0o755)
+        monkeypatch.setenv("PATH", str(empty))
+        assert wget_available() is False
+        monkeypatch.setenv("PATH", str(with_wget))
+        assert wget_available() is True
 
 
 class TestDownloadProgressBar:
     """Test DownloadProgressBar.update_to."""
 
     def test_update_to_sets_total(self):
-        """update_to sets self.total when tsize is provided."""
-        with DownloadProgressBar(unit='B', unit_scale=True, miniters=1,
-                                 desc="test", disable=True) as bar:
+        with DownloadProgressBar(unit='B', file=io.StringIO()) as bar:
             bar.update_to(b=1, bsize=1, tsize=1024)
             assert bar.total == 1024
 
-    def test_update_to_without_tsize(self):
-        """update_to works without tsize (no total set)."""
-        with DownloadProgressBar(unit='B', unit_scale=True, miniters=1,
-                                 desc="test", disable=True) as bar:
-            bar.update_to(b=2, bsize=512)  # should not raise
+    def test_update_to_takes_cumulative_block_counts(self):
+        """``b`` counts all blocks so far (urlretrieve's reporthook): the bar
+        moves to ``b * bsize``, it does not add it."""
+        with DownloadProgressBar(unit='B', file=io.StringIO()) as bar:
+            bar.update_to(b=1, bsize=512)
+            bar.update_to(b=3, bsize=512)
+            assert bar.n == 3 * 512

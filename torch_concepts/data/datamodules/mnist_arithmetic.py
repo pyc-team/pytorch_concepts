@@ -51,9 +51,9 @@ class MNISTArithmeticDataModule(ConceptDataModule):
     --------
     >>> from torch_concepts.data import MNISTArithmeticDataModule
     >>>
-    >>> dm = MNISTArithmeticDataModule(batch_size=64, max_samples=2000)
-    >>> dm.setup()
-    >>> train_loader = dm.train_dataloader()
+    >>> dm = MNISTArithmeticDataModule(batch_size=64, max_samples=2000)  # doctest: +SKIP
+    >>> dm.setup()                                                       # doctest: +SKIP
+    >>> train_loader = dm.train_dataloader()                             # doctest: +SKIP
     """
 
     def __init__(

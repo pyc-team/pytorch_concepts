@@ -61,14 +61,14 @@ class CelebADataModule(ConceptDataModule):
     >>> from torch_concepts import ImageBackbone
     >>> from torch_concepts.data import CelebADataModule
     >>>
-    >>> dm = CelebADataModule(
+    >>> dm = CelebADataModule(                               # doctest: +SKIP
     ...     seed=42,
     ...     root='./data/celeba',
     ...     batch_size=64
     ... )
-    >>> dm.precompute_embeddings(ImageBackbone("resnet50"))  # optional
-    >>> dm.setup()
-    >>> train_loader = dm.train_dataloader()
+    >>> dm.precompute_embeddings(ImageBackbone("resnet50"))  # optional  # doctest: +SKIP
+    >>> dm.setup()                                           # doctest: +SKIP
+    >>> train_loader = dm.train_dataloader()                 # doctest: +SKIP
 
 
     See Also
