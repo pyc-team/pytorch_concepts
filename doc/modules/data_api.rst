@@ -45,6 +45,7 @@ Datasets
    MNISTEvenOddDataset
    MNISTAdditionDataset
    ColorMNISTDataset
+   ColorFashionMNISTDataset
    MNISTArithmeticDataset
    DSpritesRegressionDataset
    AWA2Dataset
@@ -67,6 +68,7 @@ Data Modules
    CelebADataModule
    PendulumDataModule
    ColorMNISTDataModule
+   ColorFashionMNISTDataModule
    MNISTArithmeticDataModule
    DSpritesRegressionDataModule
    AWA2DataModule
@@ -86,7 +88,6 @@ Splitters
    :nosignatures:
 
    RandomSplitter
-   ColoringSplitter
    NativeSplitter
    CustomSplitter
    FixedIndicesSplitter
