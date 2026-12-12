@@ -39,6 +39,7 @@ from .modules.low.encoders.cav import CAVEmbeddingToConcept
 from .modules.low.predictors.call import CallableConceptToConcept
 from .modules.low.predictors.hypernet import HyperlinearConceptEmbeddingToConcept
 from .modules.low.predictors.linear import LinearConceptToConcept
+from .modules.low.predictors.sparse import SparseLinearConceptToConcept
 from .modules.low.predictors.mlp import MLPConceptToConcept
 from .modules.low.predictors.rule import (
     RuleConceptEmbeddingToConcept,
@@ -57,7 +58,7 @@ from .modules.low.graph.wanda import WANDAGraphLearner
 # Loss functions
 from .modules.loss import PyCLoss, ConceptLoss, ConceptSubset, WeightedConceptLoss, \
     DepthWeightedConceptLoss, L1LogitRegularizer, CompositeLoss, \
-    MSEReconstructionLoss, KLDivergenceLoss, OrthogonalityLoss, NLLProbLoss
+    MSEReconstructionLoss, KLDivergenceLoss, OrthogonalityLoss, NLLProbLoss, CosineCubedLoss
 
 # Training callbacks
 from .modules.callbacks import LossWeightWarmup
@@ -164,6 +165,7 @@ __all__ = [
 
     # Predictor classes
     "LinearConceptToConcept",
+    "SparseLinearConceptToConcept",
     "MLPConceptToConcept",
     "CallableConceptToConcept",
     "HyperlinearConceptEmbeddingToConcept",
@@ -196,6 +198,7 @@ __all__ = [
     "KLDivergenceLoss",
     "OrthogonalityLoss",
     "NLLProbLoss",
+    "CosineCubedLoss",
     "CMRTaskLoss",
 
     # Training callbacks
