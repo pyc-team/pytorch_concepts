@@ -493,6 +493,8 @@ class AnnotatedTensor:
         (:attr:`_AXIS_MOVERS`) keeps the annotation only if the annotated axis
         did not move (see :meth:`_wrap_moved`).
         """
+        if name == '_data':  # not set yet, e.g. while unpickling
+            raise AttributeError(name)
         attr = getattr(self._data, name)
         if callable(attr):
             if name in self._AXIS_MOVERS:

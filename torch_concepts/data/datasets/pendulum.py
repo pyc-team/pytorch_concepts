@@ -10,6 +10,7 @@ from tqdm import tqdm
 
 from ..base.dataset import ConceptDataset
 from ...annotations import Annotations
+from ...env import DATA_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -24,14 +25,13 @@ def _projection(phi, x_0, y_0, base=-0.5):
     return shade
 
 
-def _generate_pendulum_data(root_dir, n_theta=100, n_phi=1000, seed=42):
+def _generate_pendulum_data(root_dir, n_theta=100, n_phi=1000):
     """Generate pendulum images and metadata.
 
     Args:
         root_dir: Directory to save images and metadata.
         n_theta: Number of theta angle steps.
         n_phi: Number of phi angle steps.
-        seed: Random seed (used for train/val/test split cycling).
 
     Returns:
         Tuple of (all_filenames, all_concepts, all_tasks) as lists.
@@ -113,13 +113,11 @@ class PendulumDataset(ConceptDataset):
     ----------
     root : str, optional
         Root directory to store/load the dataset. If None, defaults to
-        ``'./data/pendulum'``.
+        ``~/.cache/pyc/pendulum`` (or ``$PYC_CACHE/pendulum``).
     n_theta : int, optional
         Number of theta angle steps for generation. Default: 100
     n_phi : int, optional
         Number of phi angle steps for generation. Default: 1000
-    seed : int, optional
-        Random seed for reproducibility. Default: 42
     concept_subset : list of str, optional
         Subset of concept names to use. Default: None (all concepts).
 
@@ -133,28 +131,28 @@ class PendulumDataset(ConceptDataset):
     Examples
     --------
     >>> from torch_concepts.data import PendulumDataset
-    >>> dataset = PendulumDataset(root='./data/pendulum', n_theta=10, n_phi=10)
+    >>> dataset = PendulumDataset(n_theta=10, n_phi=10)
     >>> sample = dataset[0]
     >>> x = sample['inputs']['x']  # image tensor (C, H, W)
     >>> c = sample['concepts']['c']  # [theta, phi, pendulum_x]
     """
+
+    cache_keys = ("n_theta", "n_phi")
 
     def __init__(
         self,
         root: str = None,
         n_theta: int = 100,
         n_phi: int = 1000,
-        seed: int = 42,
         concept_subset: Optional[list] = None,
         label_descriptions: Optional[dict] = None,
     ):
         self.n_theta = n_theta
         self.n_phi = n_phi
-        self.seed = seed
         self.label_descriptions = label_descriptions
 
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', 'pendulum')
+            root = os.path.join(DATA_ROOT, 'pendulum')
 
         self.root = root
 
@@ -190,7 +188,7 @@ class PendulumDataset(ConceptDataset):
         logger.info(f"Generating pendulum dataset (n_theta={self.n_theta}, n_phi={self.n_phi})")
 
         filenames, concepts_list, tasks_list = _generate_pendulum_data(
-            self.root_dir, self.n_theta, self.n_phi, self.seed
+            self.processed_dir, self.n_theta, self.n_phi
         )
 
         # Combine concepts and tasks: [theta, phi, pendulum_x]
@@ -239,7 +237,7 @@ class PendulumDataset(ConceptDataset):
         if self.embs_precomputed:
             return sample
         filename = self.input_data[item]
-        img_path = os.path.join(self.root_dir, "images", filename)
+        img_path = os.path.join(self.processed_dir, "images", filename)
         img = Image.open(img_path).convert('RGB')
         sample['inputs']['x'] = (
             torch.from_numpy(np.array(img)).permute(2, 0, 1).float() / 255.0

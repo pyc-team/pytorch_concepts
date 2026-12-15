@@ -1,8 +1,17 @@
+import os
 import unittest
-import torch
-import pandas as pd
+from unittest.mock import MagicMock
 
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+import torch.nn.functional as F
+
+from torch_concepts import AnnotatedTensor
 from torch_concepts.data.base.dataset import ConceptDataset
+from torch_concepts.data.datasets.toy import ToyDataset
+from torch_concepts.data.scalers import StandardScaler
 from torch_concepts.annotations import Annotations
 
 
@@ -350,6 +359,272 @@ class TestLeadingAxes(unittest.TestCase):
         on_axis_1 = AnnotatedTensor(self.C.transpose(1, 2), self.annotations, axis=1)   # (n, concepts, steps)
         with self.assertRaises(ValueError):
             ConceptDataset(self.X, concepts=on_axis_1)
+
+
+# Construction from every container ##########################################
+
+# Declared continuous first, so that grouping by type moves it after 'flag'.
+LEVEL_FLAG = Annotations(labels=['level', 'flag'], cardinalities=[1, 1], types=['continuous', 'binary'])
+
+
+def _numbered(n=10):
+    """Rows that carry their index: input i is [i, i] and concept 'level' is i,
+    so any misalignment between inputs and concepts shows."""
+    i = torch.arange(n, dtype=torch.float32)
+    return ConceptDataset(torch.stack([i, i], 1), torch.stack([i, i % 2], 1), annotations=LEVEL_FLAG)
+
+
+def _container(kind, values, labels):
+    if kind == 'numpy':
+        return values.numpy()
+    if kind == 'pandas':
+        return pd.DataFrame(values.numpy(), columns=labels)
+    if kind == 'annotated':
+        return AnnotatedTensor(values, LEVEL_FLAG, axis=-1)
+    return values
+
+
+KINDS = ['tensor', 'numpy', 'pandas', 'annotated']
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_values_follow_their_label_whatever_the_container(kind):
+    level, flag = torch.arange(6) * 1.5, (torch.arange(6) % 2).float()
+    inputs = _container('tensor' if kind == 'annotated' else kind, torch.randn(6, 3).double(), list('abc'))
+    dataset = ConceptDataset(inputs, _container(kind, torch.stack([level, flag], 1).double(), ['level', 'flag']),
+                             annotations=None if kind == 'annotated' else LEVEL_FLAG)
+
+    assert dataset.concept_names == ['flag', 'level']
+    assert dataset.input_data.dtype == dataset.concepts.tensor.dtype == torch.float32
+    assert dataset.concepts[['level']].tensor[:, 0].tolist() == level.tolist()
+    assert dataset.concepts[['flag']].tensor[:, 0].tolist() == flag.tolist()
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_concepts_need_one_row_per_input(kind):
+    concepts = _container(kind, torch.zeros(5, 2), ['level', 'flag'])
+    with pytest.raises(RuntimeError, match="5 samples but input_data has 6"):
+        ConceptDataset(torch.randn(6, 3), concepts, annotations=None if kind == 'annotated' else LEVEL_FLAG)
+
+
+def test_dataframe_columns_are_matched_by_name_not_position():
+    frame = pd.DataFrame({'flag': [0, 1, 1], 'unused': [7, 7, 7], 'level': [0.5, 1.5, 2.5]})
+    dataset = ConceptDataset(torch.randn(3, 2), frame, annotations=LEVEL_FLAG)
+
+    assert dataset.concepts[['level']].tensor[:, 0].tolist() == [0.5, 1.5, 2.5]
+    assert dataset.concepts[['flag']].tensor[:, 0].tolist() == [0, 1, 1]
+    with pytest.raises(ValueError, match=r"missing required labels: \['level'\]"):
+        ConceptDataset(torch.randn(3, 2), frame.drop(columns='level'), annotations=LEVEL_FLAG)
+
+
+@pytest.mark.parametrize('concepts', [[[0.0, 1.0]] * 4, {'level': [0.0] * 4, 'flag': [0] * 4}], ids=['list', 'dict'])
+def test_unsupported_concept_containers_are_rejected(concepts):
+    with pytest.raises(TypeError, match="concepts must be"):
+        ConceptDataset(torch.randn(4, 2), concepts, annotations=LEVEL_FLAG)
+
+
+def test_categorical_values_must_be_class_indices_not_one_hot():
+    annotations = Annotations(labels=['shape', 'flag'], cardinalities=[3, 1])
+    one_hot = torch.cat([F.one_hot(torch.tensor([0, 2, 1, 0]), 3), torch.zeros(4, 1, dtype=torch.long)], 1).float()
+
+    with pytest.raises(ValueError, match="one column per concept"):
+        ConceptDataset(torch.randn(4, 2), one_hot, annotations=annotations)
+    with pytest.raises(ValueError, match="class indices"):
+        ConceptDataset(torch.randn(4, 2), concepts=AnnotatedTensor(one_hot, annotations, axis=-1))
+
+
+def test_annotations_come_either_with_plain_values_or_inside_an_annotated_tensor():
+    with pytest.raises(ValueError, match="requires native concept values"):
+        ConceptDataset(torch.randn(4, 2), annotations=LEVEL_FLAG)
+    with pytest.raises(ValueError, match="Do not provide annotations"):
+        ConceptDataset(torch.randn(4, 2), AnnotatedTensor(torch.zeros(4, 2), LEVEL_FLAG, axis=-1),
+                       annotations=LEVEL_FLAG)
+
+
+@pytest.mark.parametrize('labels', [None, ['a', 'b', 'c']], ids=['no annotations', 'labels only'])
+def test_concepts_without_states_or_cardinalities_are_binary(labels):
+    with pytest.warns(UserWarning, match="binary"):
+        annotations = Annotations(labels=labels) if labels else None
+        dataset = ConceptDataset(torch.randn(4, 2), torch.tensor([[1.0, 0.0, 1.0]] * 4), annotations=annotations)
+
+    assert dataset.concept_names == (labels or ['concept_0', 'concept_1', 'concept_2'])
+    assert dataset.annotations.types == ['binary'] * 3
+    assert dataset.collate([dataset[0], dataset[1]])['concepts']['c'].annotations.labels == dataset.concept_names
+
+
+# Datasets without concepts ##################################################
+
+def test_dataset_without_concepts_serves_and_collates_inputs_only():
+    dataset = ConceptDataset(torch.randn(5, 3))
+
+    assert not (dataset.has_concepts or dataset.has_native_concepts or dataset.has_generated_concepts)
+    assert (dataset.concept_names, dataset.n_concepts, dataset.annotations) == ([], 0, None)
+    assert dataset.shape == (5, 3)
+    batch = dataset.collate([dataset[i] for i in range(3)])
+    assert batch['inputs']['x'].shape == (3, 3)
+    assert batch['concepts'] == {'c': None, 'native': None, 'generated': {}}
+
+
+@pytest.mark.parametrize('build', [
+    lambda X: ConceptDataset(X, concept_names_subset=['level']),
+    lambda X: ConceptDataset(X, graph=pd.DataFrame([[0]], index=['level'], columns=['level'])),
+    lambda X: ConceptDataset(X).set_concepts(AnnotatedTensor(torch.zeros(5, 2), LEVEL_FLAG, axis=-1)),
+], ids=['subset', 'graph', 'set_concepts'])
+def test_concept_options_need_native_concepts(build):
+    with pytest.raises(ValueError, match="native concept annotations"):
+        build(torch.randn(5, 3))
+
+
+def test_samples_with_and_without_concepts_do_not_collate():
+    labelled, unlabelled = _numbered(4), ConceptDataset(torch.randn(4, 2))
+    with pytest.raises(ValueError, match="only some samples"):
+        labelled.collate([labelled[0], unlabelled[0]])
+
+
+# set_concepts and graphs ####################################################
+
+def test_set_concepts_matches_columns_by_label():
+    dataset = _numbered(4)
+    wider = Annotations(labels=['other', 'level', 'flag'], cardinalities=[1, 1, 1],
+                        types=['binary', 'continuous', 'binary'])
+    dataset.set_concepts(AnnotatedTensor(torch.tensor([[0.0, 9.0, 1.0]] * 4), wider, axis=-1))
+
+    assert dataset.concept_names == dataset.annotations.labels == ['flag', 'level']   # the schema stays
+    assert dataset.concepts.tensor.tolist() == [[1.0, 9.0]] * 4
+
+
+@pytest.mark.parametrize('values, error', [
+    (lambda: torch.zeros(4, 2), TypeError),
+    (lambda: AnnotatedTensor(torch.zeros(4, 1), LEVEL_FLAG.subset(['level']), axis=-1), ValueError),
+    (lambda: AnnotatedTensor(torch.zeros(3, 2), LEVEL_FLAG, axis=-1), RuntimeError),
+], ids=['plain tensor', 'missing label', 'other rows'])
+def test_set_concepts_rejects_values_it_cannot_align(values, error):
+    with pytest.raises(error):
+        _numbered(4).set_concepts(values())
+
+
+def test_graph_is_aligned_to_the_concepts_by_name():
+    annotations = Annotations(labels=['shape', 'flag'], cardinalities=[3, 1])   # grouped as flag, shape
+    names = ['hidden', 'shape', 'flag']
+    graph = pd.DataFrame(0, index=names, columns=names)
+    graph.loc['shape', 'flag'] = graph.loc['hidden', 'shape'] = 1
+    dataset = ConceptDataset(torch.randn(4, 2), torch.tensor([[0, 1], [2, 0], [1, 1], [0, 0]]),
+                             annotations=annotations, graph=graph)
+
+    assert list(dataset.graph.node_names) == ['flag', 'shape']
+    assert dataset.graph.get_successors('shape') == ['flag']
+    assert dataset.graph.data.sum() == 1   # the edge from outside the concepts is dropped
+
+
+@pytest.mark.parametrize('graph, error', [
+    (pd.DataFrame([[0]], index=['level'], columns=['level']), KeyError),   # no node for 'flag'
+    ([('level', 'flag')], TypeError),                                      # an edge list
+], ids=['missing concept', 'edge list'])
+def test_graph_that_does_not_describe_the_concepts_is_rejected(graph, error):
+    with pytest.raises(error):
+        ConceptDataset(torch.randn(4, 2), torch.zeros(4, 2), annotations=LEVEL_FLAG, graph=graph)
+
+
+# Rows and embeddings ########################################################
+
+@pytest.mark.parametrize('rows', [[7, 2, 2, 0], np.array([7, 2, 2, 0]), torch.tensor([7, 2, 2, 0])],
+                         ids=['list', 'numpy', 'tensor'])
+def test_row_subset_keeps_inputs_and_concepts_aligned(rows):
+    dataset = _numbered(10)
+    dataset._subset_rows(rows)
+
+    assert dataset.concepts is dataset.native_concepts
+    batch = dataset.collate([dataset[i] for i in range(len(dataset))])
+    assert batch['inputs']['x'][:, 0].tolist() == [7, 2, 2, 0]
+    assert batch['concepts']['c'][['level']].tensor[:, 0].tolist() == [7, 2, 2, 0]
+
+
+def test_row_subset_refuses_sources_of_another_length():
+    dataset = _numbered(10)
+    dataset.input_data = dataset.input_data[:8]   # e.g. embeddings of other rows
+    with pytest.raises(RuntimeError, match="has 10 rows, but input_data has 8"):
+        dataset._subset_rows([0])
+
+
+class _FirstFeature(torch.nn.Module):
+    """A stand-in backbone: twice the first feature, so an embedding names its row."""
+    filename = 'first.pt'
+
+    def __init__(self, source='torchvision'):
+        super().__init__()
+        self.source, self.seen = source, set()
+
+    def forward(self, x):
+        self.seen.add(type(x))
+        return 2 * (torch.stack(x) if isinstance(x, list) else x)[:, :1]
+
+
+@pytest.mark.parametrize('source, batch_type', [('torchvision', torch.Tensor), ('huggingface', list)])
+def test_embeddings_are_computed_in_row_order(source, batch_type):
+    dataset, backbone = _numbered(10), _FirstFeature(source)
+    dataset.precompute_embeddings(backbone, batch_size=4, cache=False)
+
+    assert backbone.seen == {batch_type}   # a Hugging Face processor takes a list of raw inputs
+    assert dataset.embs_precomputed
+    assert dataset.input_data[:, 0].tolist() == [2.0 * i for i in range(10)]
+    assert dataset[3]['inputs']['x'].tolist() == [6.0]
+
+
+def test_embeddings_of_a_dataset_without_cache_keys_sit_directly_in_the_cache_folder(tmp_path):
+    first = _numbered(10)
+    first.precompute_embeddings(_FirstFeature(), cache_dir=str(tmp_path))
+    assert os.listdir(tmp_path) == ['first_n10.pt']   # no configuration folder, no catalogue
+
+    again = _numbered(10)
+    again._compute_embeddings = MagicMock(side_effect=AssertionError("must load the cache"))
+    again.precompute_embeddings(_FirstFeature(), cache_dir=str(tmp_path))
+    assert torch.equal(again.input_data, first.input_data)
+
+
+def test_batches_carry_the_fitted_scalers():
+    dataset = _numbered(4)
+    assert 'scalers' not in dataset.collate([dataset[0]])
+
+    scaler = StandardScaler().fit(dataset.input_data)
+    dataset.add_scaler('input', scaler)
+    assert dataset.collate([dataset[0], dataset[1]])['scalers'] is dataset.scalers
+    with pytest.raises(KeyError, match='targets'):
+        dataset.add_scaler('targets', scaler)
+
+
+# Cache keys #################################################################
+
+def test_numpy_scalars_key_the_same_cache_as_python_numbers(tmp_path):
+    from_config = ToyDataset('xor', root=str(tmp_path), n_gen=np.int64(20), seed=np.int64(1))
+    in_code = ToyDataset('xor', root=str(tmp_path), n_gen=20, seed=1)
+
+    assert from_config.build_config == in_code.build_config == {'dataset': 'xor', 'seed': 1, 'n_gen': 20}
+    assert from_config.processed_dir == in_code.processed_dir
+
+
+def test_argument_without_a_stable_text_form_cannot_key_a_cache(tmp_path):
+    with pytest.raises(TypeError, match="argument 'seed'"):
+        ToyDataset('xor', root=str(tmp_path), seed=object())
+
+
+def test_subclass_without_its_own_constructor_keys_its_own_cache(tmp_path):
+    class Xor(ToyDataset):
+        pass
+
+    subclass = Xor('xor', root=str(tmp_path), n_gen=20, seed=1)
+    parent = ToyDataset('xor', root=str(tmp_path), n_gen=20, seed=1)
+    assert subclass.build_config == parent.build_config
+    assert subclass.config_id != parent.config_id   # the class is part of the key
+    assert torch.equal(subclass.input_data, parent.input_data)
+
+
+def test_argument_both_keyed_and_ignored_warns_at_definition():
+    with pytest.warns(UserWarning, match=r"\['seed'\] both in cache_keys and cache_ignore"):
+        class Both(ConceptDataset):
+            cache_keys = cache_ignore = ('seed',)
+
+            def __init__(self, root, seed):
+                pass
 
 
 if __name__ == '__main__':

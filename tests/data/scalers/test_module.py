@@ -12,6 +12,7 @@ import pytest
 import torch
 
 from torch_concepts.annotations import Annotations
+from torch_concepts.data.base.scaler import Scaler
 from torch_concepts.data.scalers import ScalerModule, StandardScaler
 
 
@@ -276,3 +277,51 @@ class TestModuleIntegration:
     def test_repr(self, fitted):
         assert 'small' in repr(fitted)
         assert 'ScalerModule' in repr(fitted)
+
+
+class _MinMaxScaler(Scaler):
+    """A second Scaler class, so the per-concept scalers cannot be fused."""
+
+    def fit(self, x, dim=0):
+        self.low, self.high = x.min(dim, keepdim=True)[0], x.max(dim, keepdim=True)[0]
+        return self
+
+    def transform(self, x):
+        return (x - self.low) / (self.high - self.low)
+
+    def inverse_transform(self, x):
+        return x * (self.high - self.low) + self.low
+
+
+class TestFallbackAndPassThrough:
+
+    @pytest.mark.parametrize("mismatch", ["class", "attributes"])
+    def test_unfusable_scalers_still_scale_each_column_with_its_own(self, concepts, mismatch):
+        small, large = concepts[:, 2:3], concepts[:, 3:4]
+        second = _MinMaxScaler() if mismatch == "class" else StandardScaler()
+        second.fit(large)
+        if mismatch == "attributes":
+            second.note = "fitted elsewhere"  # same class, one more attribute
+        module = ScalerModule(concept_scalers={'small': StandardScaler().fit(small), 'large': second})
+
+        assert module._fused_for(('small', 'large')) is None
+        x = concepts[:, [2, 3]]
+        out = module.transform_concepts(x, ['small', 'large'])
+        torch.testing.assert_close(out[:, :1], module.concept_scalers['small'].transform(small))
+        torch.testing.assert_close(out[:, 1:], second.transform(large))
+        torch.testing.assert_close(module.inverse_concepts(out, ['small', 'large']), x)
+
+    def test_input_passes_through_without_an_input_scaler(self, fitted):
+        x = torch.randn(4, 5)
+        assert fitted.transform_input(x) is x
+        assert fitted.inverse_input(x) is x
+
+    def test_load_state_dict_reaches_already_used_labels(self, annotations, concepts, fitted):
+        labels = ['small', 'large']
+        x = concepts[:, [2, 3]]
+        other = ScalerModule.fit(annotations=annotations, concepts=concepts * 10,
+                                 concept_scaler=StandardScaler())
+        fitted.transform_concepts(x, labels)  # e.g. a sanity-check step before a checkpoint load
+        fitted.load_state_dict(other.state_dict())
+        torch.testing.assert_close(fitted.transform_concepts(x, labels),
+                                   other.transform_concepts(x, labels))

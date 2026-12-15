@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 from ..base import ConceptDataset
 from ..preprocessing.autoencoder import extract_embs_from_autoencoder
 from ..io import download_url
+from ...env import DATA_ROOT
 
 BUILTIN_DAGS = ['asia', 'alarm', 'andes', 'sachs', 'water']
 
@@ -36,6 +37,8 @@ class BnLearnDataset(ConceptDataset):
     between traveling to Asia, smoking habits, and various lung diseases.
     """
 
+    cache_keys = ("name", "seed", "n_gen", "autoencoder_kwargs")
+
     def __init__(
             self,
             name: str, # name of the bnlearn DAG
@@ -51,7 +54,7 @@ class BnLearnDataset(ConceptDataset):
 
         # If root is not provided, create a local folder automatically
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', self.name)
+            root = os.path.join(DATA_ROOT, self.name)
             
         self.root = root
         self.n_gen = n_gen
@@ -72,6 +75,7 @@ class BnLearnDataset(ConceptDataset):
             annotations=annotations,
             graph=graph,
             concept_names_subset=concept_subset, # subset of concept names
+            name=self.name,
         )
         
     @property
@@ -126,8 +130,9 @@ class BnLearnDataset(ConceptDataset):
         # extract embeddings from latent autoencoder state
         concepts = df.copy()
         embeddings = extract_embs_from_autoencoder(
-            df, 
-            self.autoencoder_kwargs if self.autoencoder_kwargs is not None else {}
+            df,
+            self.autoencoder_kwargs if self.autoencoder_kwargs is not None else {},
+            seed=self.seed,
         )
 
         # get concept annotations

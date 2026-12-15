@@ -764,12 +764,13 @@ class ConceptGenerationPipeline:
             Unique names in the same order as ``components``.
         """
         names: list[str] = []
-        used: dict[str, int] = {}
         for component in components:
             base = getattr(component, "name", None) or component.__class__.__name__
-            count = used.get(base, 0)
-            used[base] = count + 1
-            names.append(base if count == 0 else f"{base}_{count}")
+            name, count = base, 0
+            while name in names:  # also clear of explicit names such as "Base_1"
+                count += 1
+                name = f"{base}_{count}"
+            names.append(name)
         return names
 
     @staticmethod

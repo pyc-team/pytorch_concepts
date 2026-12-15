@@ -26,13 +26,46 @@ from torch_concepts.backbone import (
     BackboneSpec,
     _is_huggingface_model,
     _resolve_device,
-    _load_torchvision_model,
 )
 
 
 # =============================================================================
 # Fixtures
 # =============================================================================
+
+@pytest.fixture(autouse=True)
+def _offline_torchvision(monkeypatch):
+    """Torchvision backbones get seeded random weights instead of the pretrained
+    ones, which would be downloaded on a machine without the torch hub cache
+    (CI). The architectures, the family builders and the preprocessing
+    transforms are the real ones, so shapes and behaviour are unchanged."""
+    import torchvision.models
+
+    real_get_model = torchvision.models.get_model
+
+    def get_model(name, weights=None, **kwargs):
+        with torch.random.fork_rng():
+            torch.manual_seed(0)  # the same weights for every instance of a model
+            return real_get_model(name, weights=None, **kwargs)
+
+    monkeypatch.setattr(torchvision.models, "get_model", get_model)
+
+
+@pytest.fixture(scope="module")
+def tiny_dinov2(tmp_path_factory):
+    """A randomly initialised two-layer DINOv2 and its image processor, saved
+    like a Hub checkpoint; its path loads through the real HuggingFace source."""
+    from transformers import BitImageProcessor, Dinov2Config, Dinov2Model
+
+    path = tmp_path_factory.mktemp("hub") / "tiny-dinov2"
+    torch.manual_seed(0)
+    config = Dinov2Config(hidden_size=32, num_hidden_layers=2, num_attention_heads=2,
+                          mlp_ratio=2, image_size=32, patch_size=8)
+    Dinov2Model(config).save_pretrained(path)
+    BitImageProcessor(size={"shortest_edge": 32},
+                      crop_size={"height": 32, "width": 32}).save_pretrained(path)
+    return path.as_posix()  # has a '/', as a Hub name does
+
 
 @pytest.fixture
 def dummy_pil_images():
@@ -277,13 +310,12 @@ class TestBackboneProperties:
         backbone = ImageBackbone('resnet50', device='cpu')
         assert backbone.filename == 'bkb_embs_resnet50.pt'
     
-    def test_filename_property_huggingface_format(self):
-        """Test filename generation handles slashes correctly."""
-        # We can't easily test HuggingFace initialization without downloading,
-        # but we can test the filename generation logic
-        name = 'facebook/dinov2-base'
-        expected = f"bkb_embs_{name.replace('/', '-')}.pt"
-        assert expected == 'bkb_embs_facebook-dinov2-base.pt'
+    def test_filename_of_a_name_with_slashes_is_one_file(self, tiny_dinov2):
+        """A Hub-style name ('org/model', or a path) must give one file name,
+        not a path into sub-folders of the cache directory."""
+        backbone = ImageBackbone(tiny_dinov2, device='cpu')
+        assert '/' not in backbone.filename
+        assert backbone.filename.endswith('tiny-dinov2.pt')
 
 
 # =============================================================================
@@ -473,15 +505,15 @@ class TestBackboneFreeze:
 
 
 # =============================================================================
-# Test HuggingFace Backbone (Slow tests - marked for optional skip)
+# Test HuggingFace Backbone (mocked transformers, and a tiny real model)
 # =============================================================================
 
 class TestBackboneHuggingFaceMocked:
     """HuggingFace code paths exercised offline via a mocked ``transformers``.
 
     These cover the HF branches of ``_load_huggingface_model``, ``_load_model``
-    and ``forward`` without any Hub download, so they run in CI (unlike the
-    ``@pytest.mark.slow`` tests below).
+    and ``forward`` without any Hub download; ``TestBackboneHuggingFace``
+    below runs the real ``transformers`` on a tiny local model.
     """
 
     @pytest.fixture
@@ -651,37 +683,45 @@ class TestTextBackboneMocked:
         tb.train()
         assert not tb.training  # frozen stays in eval
 
+    def test_cache_filename_depends_on_pooling(self, fake_transformers):
+        """Poolings give different embeddings, so they must not share a cache file."""
+        names = {p: TextBackbone("org/model", device='cpu', pooling=p).filename
+                 for p in ("mean", "cls", "none")}
+        assert len(set(names.values())) == 3
+        assert all('/' not in n and n.endswith('.pt') for n in names.values())
 
-@pytest.mark.slow
+
 class TestBackboneHuggingFace:
-    """Tests for Backbone with HuggingFace models.
-    
-    These tests require downloading HuggingFace models and are marked as slow.
-    Run with: pytest -m slow
-    """
-    
-    def test_init_dinov2(self):
-        """Test initialization with DINOv2 model."""
-        backbone = ImageBackbone('facebook/dinov2-base', device='cpu')
-        assert backbone.name == 'facebook/dinov2-base'
-        assert backbone.source == 'huggingface'
-    
-    def test_forward_dinov2(self, dummy_pil_images):
-        """Test forward pass with DINOv2."""
-        backbone = ImageBackbone('facebook/dinov2-base', device='cpu')
-        embeddings = backbone(dummy_pil_images)
-        
-        assert isinstance(embeddings, torch.Tensor)
-        assert embeddings.shape[0] == 2
-        assert embeddings.shape[1] == 768  # DINOv2-base CLS token dim
-    
-    def test_repr_huggingface(self):
-        """Test repr for HuggingFace model."""
-        backbone = ImageBackbone('facebook/dinov2-base', device='cpu')
-        repr_str = repr(backbone)
+    """The real HuggingFace image source, on a tiny DINOv2 loaded from disk."""
 
+    def test_init_dinov2(self, tiny_dinov2):
+        backbone = ImageBackbone(tiny_dinov2, device='cpu')
+        assert backbone.name == tiny_dinov2
+        assert backbone.source == 'huggingface'  # auto: the name has a '/'
+        assert backbone.out_features == 32      # read from the model config
+        assert backbone.frozen and not backbone.training
+        assert all(not p.requires_grad for p in backbone.parameters())
+
+    def test_forward_dinov2(self, tiny_dinov2, dummy_pil_images):
+        """The embedding is the CLS token of the last hidden state, one per image."""
+        from transformers import AutoImageProcessor, AutoModel
+
+        backbone = ImageBackbone(tiny_dinov2, device='cpu')
+        embeddings = backbone(dummy_pil_images)
+
+        model = AutoModel.from_pretrained(tiny_dinov2).eval()
+        inputs = AutoImageProcessor.from_pretrained(tiny_dinov2)(
+            images=dummy_pil_images, return_tensors="pt")
+        with torch.no_grad():
+            expected = model(**inputs).last_hidden_state[:, 0, :]
+        assert embeddings.shape == (2, 32)
+        torch.testing.assert_close(embeddings, expected)
+        assert not torch.allclose(embeddings[0], embeddings[1])  # per image, not shared
+
+    def test_repr_huggingface(self, tiny_dinov2):
+        repr_str = repr(ImageBackbone(tiny_dinov2, device='cpu'))
         assert 'source=huggingface' in repr_str
-        assert 'facebook/dinov2-base' in repr_str
+        assert tiny_dinov2 in repr_str
 
 
 if __name__ == '__main__':

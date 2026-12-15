@@ -93,9 +93,13 @@ class StandardScaler(Scaler):
         """
         reduction_axis: int | tuple[int, ...] = self.axis if dim is None else dim
         self.mean: Tensor = x.mean(dim=reduction_axis, keepdim=True)
-        self.std: Tensor = x.std(dim=reduction_axis, keepdim=True)
+        # A single row has no unbiased std (NaN): it gets scale 1, as a constant does.
+        self.std: Tensor = x.std(dim=reduction_axis, keepdim=True).nan_to_num(0.0)
 
-        self.std = zeros_to_one_(self.std)
+        # A constant column's std is the mean's rounding error (~1e-3 at 12345.678 in
+        # float32), not 0: found by its values being equal, it gets scale 1 too.
+        constant = x.amax(dim=reduction_axis, keepdim=True) == x.amin(dim=reduction_axis, keepdim=True)
+        self.std = zeros_to_one_(self.std).masked_fill(constant, 1.0)
         return self
 
     def fit_transform(self, x: Tensor, dim: int | None = None) -> Tensor:

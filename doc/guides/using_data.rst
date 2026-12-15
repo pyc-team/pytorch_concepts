@@ -20,7 +20,8 @@ Expand each block below for an explanation and an example.
     :icon: database
 
     A dataset is downloaded or generated on first use into the folder given as ``root``, and
-    loaded from there afterwards.
+    loaded from there afterwards. Data built with other arguments, e.g. another ``seed``, is
+    kept apart from it.
 
     .. code-block:: python
 
@@ -79,7 +80,8 @@ Expand each block below for an explanation and an example.
     ``setup()`` splits the dataset into ``datamodule.trainset``, ``valset`` and ``testset``.
     ``max_samples`` keeps a random subset of the dataset, which is handy for quick
     experiments, and ``seed`` makes the subset and the split reproducible. A Lightning
-    ``Trainer`` calls ``setup()`` itself.
+    ``Trainer`` calls ``setup()`` itself. The subset replaces the dataset's samples, so give
+    each datamodule a dataset of its own: a dataset already subsampled raises an error.
 
     .. code-block:: python
 
@@ -135,6 +137,16 @@ Expand each block below for an explanation and an example.
     - ``~/.cache/pyc`` by default;
     - ``$XDG_CACHE_HOME/pyc`` if ``XDG_CACHE_HOME`` is set;
     - the folder in ``PYC_CACHE``, which overrides both.
+
+    In its ``root``, a dataset keeps its downloads and one folder per configuration, i.e.
+    per value of the arguments that change the data. ``catalogue.json`` lists them:
+
+    .. code-block:: text
+
+       ~/.cache/pyc/xor/
+           catalogue.json   {"c280f1e705": {"class": "ToyDataset",
+                                            "args": {"dataset": "xor", "n_gen": 1000, "seed": 42}}}
+           c280f1e705/      the data built with these arguments, and its cached embeddings
 
     The same module reads credentials from the environment: a Hugging Face token from
     ``HF_TOKEN`` (for gated models and datasets), and ``OPENAI_API_KEY`` for OpenAI models

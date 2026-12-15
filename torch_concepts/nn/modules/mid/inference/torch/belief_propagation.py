@@ -140,7 +140,7 @@ class BeliefPropagation(TorchBaseInference):
         query carries a value, its probability in ``out.probabilities``)."""
         
         query = self._normalize_query(query)
-        self._validate_containers(query, evidence)
+        query, evidence = self._validate_containers(query, evidence)
         query_names = list(query)
 
         # One variable per query: a plate counts once per member, since BP

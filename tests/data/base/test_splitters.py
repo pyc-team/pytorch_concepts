@@ -2,143 +2,20 @@
 Extended tests for torch_concepts.data.splitters to increase coverage.
 """
 from functools import partial
+from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 import torch
 import numpy as np
 
-
-class TestRandomSplitterExtended:
-    """Extended tests for RandomSplitter."""
-
-    def test_random_splitter_fit_method(self):
-        """Test RandomSplitter.fit() method with ConceptDataset."""
-        from torch_concepts.data.splitters.random import RandomSplitter
-        from torch_concepts.data.datasets.toy import ToyDataset
-
-        dataset = ToyDataset("xor", n_gen=100)
-        splitter = RandomSplitter(val_size=0.2, test_size=0.1)
-
-        # Fit should set train/val/test indices
-        splitter.fit(dataset)
-
-        assert hasattr(splitter, "train_idxs")
-        assert hasattr(splitter, "val_idxs")
-        assert hasattr(splitter, "test_idxs")
-
-        # Check all indices are used exactly once
-        all_indices = np.concatenate(
-            [splitter.train_idxs, splitter.val_idxs, splitter.test_idxs]
-        )
-        assert len(all_indices) == 100
-        assert len(np.unique(all_indices)) == 100
-
-    def test_random_splitter_invalid_split_sizes(self):
-        """Test RandomSplitter raises ValueError when splits exceed dataset size."""
-        from torch_concepts.data.splitters.random import RandomSplitter
-        from torch_concepts.data.datasets.toy import ToyDataset
-
-        dataset = ToyDataset("xor", n_gen=100)
-        splitter = RandomSplitter(val_size=0.6, test_size=0.6)  # Sum > 1.0
-
-        with pytest.raises(ValueError, match="Split sizes sum to"):
-            splitter.fit(dataset)
-
-    def test_random_splitter_fractional_sizes(self):
-        """Test RandomSplitter with fractional split sizes."""
-        from torch_concepts.data.splitters.random import RandomSplitter
-        from torch_concepts.data.datasets.toy import ToyDataset
-
-        dataset = ToyDataset("xor", n_gen=100)
-        splitter = RandomSplitter(val_size=0.15, test_size=0.25)
-
-        splitter.fit(dataset)
-
-        # Check approximate sizes (15% val, 25% test, 60% train)
-        assert len(splitter.val_idxs) == 15
-        assert len(splitter.test_idxs) == 25
-        assert len(splitter.train_idxs) == 60
-
-    def test_random_splitter_absolute_sizes(self):
-        """Test RandomSplitter with absolute split sizes."""
-        from torch_concepts.data.splitters.random import RandomSplitter
-        from torch_concepts.data.datasets.toy import ToyDataset
-
-        dataset = ToyDataset("xor", n_gen=100)
-        splitter = RandomSplitter(val_size=10, test_size=20)
-
-        splitter.fit(dataset)
-
-        assert len(splitter.val_idxs) == 10
-        assert len(splitter.test_idxs) == 20
-        assert len(splitter.train_idxs) == 70
-
-    def test_random_splitter_no_validation(self):
-        """Test RandomSplitter with zero validation size."""
-        from torch_concepts.data.splitters.random import RandomSplitter
-        from torch_concepts.data.datasets.toy import ToyDataset
-
-        dataset = ToyDataset("xor", n_gen=100)
-        splitter = RandomSplitter(val_size=0, test_size=0.2)
-
-        splitter.fit(dataset)
-
-        assert len(splitter.val_idxs) == 0
-        assert len(splitter.test_idxs) == 20
-        assert len(splitter.train_idxs) == 80
-
-    def test_random_splitter_basic(self):
-        """Test RandomSplitter with basic settings using a dataset."""
-        from torch_concepts.data.splitters.random import RandomSplitter
-        from torch_concepts.data.datasets.toy import ToyDataset
-
-        splitter = RandomSplitter(val_size=0.2, test_size=0.1)
-
-        dataset = ToyDataset("xor", n_gen=100)
-        splitter.fit(dataset)
-
-        # Check that all indices are used exactly once
-        all_indices = np.concatenate([splitter.train_idxs, splitter.val_idxs, splitter.test_idxs])
-        assert len(all_indices) == 100
-        assert len(np.unique(all_indices)) == 100
-
-    def test_random_splitter_no_test(self):
-        """Test RandomSplitter with no test set."""
-        from torch_concepts.data.splitters.random import RandomSplitter
-        from torch_concepts.data.datasets.toy import ToyDataset
-
-        splitter = RandomSplitter(val_size=0.2, test_size=0.0)
-
-        dataset = ToyDataset("xor", n_gen=100)
-        splitter.fit(dataset)
-
-        assert len(splitter.train_idxs) == 80
-        assert len(splitter.val_idxs) == 20
-        assert len(splitter.test_idxs) == 0
-
-    def test_random_splitter_reproducible(self):
-        """Test RandomSplitter reproducibility via its ``seed`` argument."""
-        from torch_concepts.data.splitters.random import RandomSplitter
-        from torch_concepts.data.datasets.toy import ToyDataset
-
-        splitter1 = RandomSplitter(val_size=0.2, test_size=0.1, seed=42)
-        dataset1 = ToyDataset("xor", n_gen=100)
-        splitter1.fit(dataset1)
-        train1 = splitter1.train_idxs
-        val1 = splitter1.val_idxs
-        test1 = splitter1.test_idxs
-
-        # Same seed -> same split
-        splitter2 = RandomSplitter(val_size=0.2, test_size=0.1, seed=42)
-        dataset2 = ToyDataset("xor", n_gen=100)
-        splitter2.fit(dataset2)
-        train2 = splitter2.train_idxs
-        val2 = splitter2.val_idxs
-        test2 = splitter2.test_idxs
-
-        assert np.array_equal(train1, train2)
-        assert np.array_equal(val1, val2)
-        assert np.array_equal(test1, test2)
+from torch_concepts.data.base import DynamicConceptDataset
+from torch_concepts.data.base.datamodule import ConceptDataModule
+from torch_concepts.data.base.dataset import ConceptDataset
+from torch_concepts.data.datasets.toy import ToyDataset
+from torch_concepts.data.splitters import (
+    InductiveSplitter, NativeSplitter, RandomSplitter, TransductiveSplitter,
+)
 
 
 class _LenDataset:
@@ -149,6 +26,47 @@ class _LenDataset:
 
     def __len__(self):
         return self.n
+
+
+def _assert_partition(splitter, n):
+    """The three splits are lists of Python ints (what ``ConceptDataModule``
+    accepts) that together hold every index of ``range(n)`` exactly once."""
+    splits = [splitter.train_idxs, splitter.val_idxs, splitter.test_idxs]
+    assert all(isinstance(s, list) and all(type(i) is int for i in s) for s in splits)
+    assert sorted(i for s in splits for i in s) == list(range(n))
+
+
+class TestRandomSplitterExtended:
+    """Sizes, partition and errors of RandomSplitter."""
+
+    @pytest.mark.parametrize("n, val_size, test_size, sizes", [
+        (100, 0.1, 0.2, (70, 10, 20)),
+        (100, 10, 20, (70, 10, 20)),   # absolute counts
+        (100, 0, 0.2, (80, 0, 20)),
+        (100, 0.2, 0.0, (80, 20, 0)),
+        (10, 0.0, 1.0, (0, 0, 10)),    # everything to test
+        (10, 3, 0.5, (2, 3, 5)),       # an int and a float
+        (7, 0.5, 0.5, (1, 3, 3)),      # fractions round down; the rest is train
+        (3, 1, 1, (1, 1, 1)),
+        (1, 0.1, 0.2, (1, 0, 0)),      # tiny: the fractions round to nothing
+        (0, 0.1, 0.2, (0, 0, 0)),      # empty
+    ])
+    def test_sizes_and_partition(self, n, val_size, test_size, sizes):
+        splitter = RandomSplitter(val_size=val_size, test_size=test_size, seed=0)
+        splitter.fit(_LenDataset(n))
+        assert (splitter.train_len, splitter.val_len, splitter.test_len) == sizes
+        _assert_partition(splitter, n)
+
+    @pytest.mark.parametrize("val_size, test_size", [(0.6, 0.6), (6, 5), (11, 0), (0.7, 4)])
+    def test_sizes_beyond_the_dataset_raise(self, val_size, test_size):
+        with pytest.raises(ValueError, match="Split sizes sum to"):
+            RandomSplitter(val_size=val_size, test_size=test_size).fit(_LenDataset(10))
+
+    def test_on_a_concept_dataset(self, tmp_path):
+        dataset = ToyDataset("xor", n_gen=100, seed=0, root=str(tmp_path))
+        splitter = RandomSplitter(val_size=0.2, test_size=0.1, seed=0)
+        splitter.fit(dataset)
+        _assert_partition(splitter, 100)
 
 
 class TestRandomSplitterSeed:
@@ -529,9 +447,81 @@ class TestFixedIndicesSplitter:
         # No ``seed`` attribute should be forced onto it by the datamodule.
         assert not hasattr(dm.splitter, "seed")
 
+    @pytest.mark.parametrize("max_samples", [1, 15, 39])
+    def test_max_samples_remaps_indices_onto_the_surviving_rows(self, tmp_path, max_samples):
+        """Subsampling renumbers the rows: each split must keep exactly its own
+        surviving rows, found by content, and nothing else."""
+        ds = ToyDataset("xor", n_gen=40, seed=0, root=str(tmp_path))
+        original = ds.input_data.clone()
+        fixed = {"train": list(range(0, 20)), "val": list(range(20, 30)), "test": list(range(30, 40))}
+        splitter = FixedIndicesSplitter(*fixed.values())
+        dm = ConceptDataModule(ds, splitter=splitter, max_samples=max_samples, seed=0)
+        dm.setup()
+
+        # Original row of each surviving row (the toy inputs are distinct floats).
+        source = [int((original == row).all(1).nonzero()) for row in dm.dataset.input_data]
+        for split, old in fixed.items():
+            kept = {source[i] for i in splitter.indices[split]}
+            assert kept == set(old) & set(source), split
+        _assert_partition(splitter, max_samples)
+
+
+class TestNativeSplitter:
+    """NativeSplitter reads the split the dataset authors shipped (CelebA, CUB)."""
+
+    @staticmethod
+    def _dataset(folder, labels):
+        """Processed files with a ``split_mapping.h5`` among them, written as
+        CelebA and CUB write theirs."""
+        mapping = folder / "split_mapping.h5"
+        pd.Series(labels).to_hdf(mapping, key="split_mapping")
+        return SimpleNamespace(processed_paths=[str(folder / "inputs.pt"), str(mapping)])
+
+    def test_reads_the_mapping_and_normalises_labels(self, tmp_path):
+        labels = ["train", "Training", "valid", "test", "VALIDATION", "val", "Test", "train"]
+        splitter = NativeSplitter()
+        splitter.fit(self._dataset(tmp_path, labels))
+        assert splitter.fitted
+        assert (splitter.train_idxs, splitter.val_idxs, splitter.test_idxs) == (
+            [0, 1, 7], [2, 4, 5], [3, 6])
+        _assert_partition(splitter, len(labels))
+        assert repr(splitter) == "NativeSplitter(train_size=3, val_size=3, test_size=2)"
+
+    @pytest.mark.parametrize("make", [
+        pytest.param(lambda tmp: ToyDataset("xor", n_gen=10, root=str(tmp)), id="toy"),
+        pytest.param(lambda tmp: ConceptDataset(torch.randn(5, 2)), id="in-memory"),
+        pytest.param(lambda tmp: ToyDataset("xor", n_gen=10, root=str(tmp / "split_mapping_runs")),
+                     id="root-named-split_mapping"),
+    ])
+    def test_dataset_without_native_splits_raises(self, tmp_path, make):
+        with pytest.raises(ValueError, match="does not provide native splits"):
+            NativeSplitter().fit(make(tmp_path))
+
 
 class TestTransductiveSplitter:
     """Tests for TransductiveSplitter."""
+
+    @pytest.mark.parametrize("steps, window, stride, val_size, test_size", [
+        (20, 4, 1, 4, 2),
+        (40, 5, 2, 0.3, 0.2),
+        (50, 3, 3, 0.1, 0.3),
+        (25, 4, 1, 0, 3),     # no validation
+        (40, 6, 4, 2, 0),     # no test
+    ])
+    def test_splits_are_ordered_in_time_and_share_no_step(self, steps, window, stride, val_size, test_size):
+        dataset = DynamicConceptDataset(torch.randn(steps, 2, 1), window=window, stride=stride)
+        splitter = TransductiveSplitter(val_size=val_size, test_size=test_size)
+        splitter.fit(dataset)
+
+        covered = [
+            {t for t0 in dataset.start[splitter.indices[s]].tolist() for t in range(t0, t0 + window)}
+            for s in ("train", "val", "test")
+        ]
+        assert [bool(c) for c in covered] == [True, bool(val_size), bool(test_size)]
+        spans = [c for c in covered if c]
+        assert all(max(a) < min(b) for a, b in zip(spans, spans[1:]))  # disjoint and in order
+        assert len(set().union(*(splitter.indices[s] for s in ("train", "val", "test")))) == \
+            splitter.train_len + splitter.val_len + splitter.test_len
 
     @pytest.mark.parametrize("flatten_series", [True, False])
     def test_splits_in_time_and_drops_the_windows_across_a_cut(self, flatten_series):
@@ -618,3 +608,18 @@ class TestInductiveSplitter:
         dataset = DynamicConceptDataset(torch.randn(20, 3, 1), window=4)  # 0.2 * 3 series -> 0
         with pytest.raises(ValueError, match="test split holds no series"):
             InductiveSplitter(val_size=1, test_size=0.2).fit(dataset)
+
+    def test_seeded_split_is_reproducible_and_keeps_series_whole(self):
+        dataset = DynamicConceptDataset(torch.randn(12, 10, 1), window=4, stride=2)  # 10 series
+        splits = []
+        for seed in (1, 1, 2):
+            splitter = InductiveSplitter(val_size=0.2, test_size=0.3, seed=seed)
+            splitter.fit(dataset)
+            splits.append(splitter.indices)
+        assert splits[0] == splits[1]
+        assert splits[0] != splits[2]
+
+        series = [set(dataset.series[splitter.indices[s]].tolist()) for s in ("train", "val", "test")]
+        assert [len(s) for s in series] == [5, 2, 3]
+        assert set().union(*series) == set(range(10))  # each series in one split...
+        _assert_partition(splitter, len(dataset))      # ...with every one of its windows

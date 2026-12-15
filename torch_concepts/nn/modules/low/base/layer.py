@@ -4,13 +4,73 @@ Base layer classes for concept-based neural networks.
 This module provides abstract base classes for building concept layers,
 including encoders and predictors.
 """
-from typing import Union
+import inspect
+from functools import lru_cache
+from typing import Optional, Tuple, Union
 
 import torch
 
 from abc import ABC
 
 from torch_concepts import Annotations, AnnotatedTensor
+from torch_concepts.utils import _first_difference, _preview
+
+
+@lru_cache(maxsize=None)
+def _concepts_slot(cls) -> Tuple[Optional[int], bool]:
+    """Position of ``concepts`` among ``cls.forward``'s arguments (``None`` if absent), and
+    whether ``forward`` also takes ``embeddings``."""
+    params = [p for p in inspect.signature(cls.forward).parameters if p != "self"]
+    return (params.index("concepts") if "concepts" in params else None), "embeddings" in params
+
+
+def _same_concepts(a: Annotations, b: Annotations) -> bool:
+    """Whether two annotations describe the same concepts: labels, types and cardinalities, in
+    order. Compared as whole sequences, in C, so an equal copy (e.g. the one a DataLoader worker
+    unpickles with every batch) costs much less than resolving its names again."""
+    return a is b or (a.label_key == b.label_key and list(a.types) == list(b.types)
+                      and list(a.cardinalities) == list(b.cardinalities))
+
+
+def _concepts_by_name(layer: "ConceptLayer", args, kwargs):
+    """Forward pre-hook reading an annotated ``concepts`` input by name, as described in
+    :class:`ConceptLayer`; the layer then receives a plain tensor. The names are resolved
+    and checked once per input annotation: a later call with the same annotation, or with
+    one describing the same concepts, reuses the column selector."""
+    names = layer.in_concepts
+    if not isinstance(names, Annotations):  # e.g. pruned to a count
+        return None
+    position, paired = _concepts_slot(type(layer))
+    if "concepts" in kwargs:
+        x = kwargs["concepts"]
+    elif position is not None and len(args) > position:
+        x = args[position]
+    else:
+        return None
+    if not isinstance(x, AnnotatedTensor):
+        return None
+    ann, cached = x.annotations, layer._names_read
+    if cached is not None and _same_concepts(cached[0], ann):
+        selector = cached[1]
+    else:
+        if paired and list(ann.labels) != list(names.labels):
+            raise ValueError(
+                f"{type(layer).__name__}: the input concepts are {_preview(ann.labels)}, but the layer was "
+                f"built for {_preview(names.labels)}; they first differ at position "
+                f"{_first_difference(ann.labels, names.labels)}. It pairs them with its embeddings by "
+                "position, so it cannot realign them: pass them in the layer's order.")
+        selector, selected = ann.resolve(names.label_key)
+        for field in ("types", "cardinalities"):
+            got, expected = list(getattr(selected, field)), list(getattr(names, field))
+            if got != expected:  # same length: both list the layer's concepts
+                i = _first_difference(got, expected)
+                raise ValueError(f"{type(layer).__name__}: in the input's {field}, concept {names.labels[i]!r} "
+                                 f"is {got[i]!r}, but the layer was built for {expected[i]!r}.")
+    layer._names_read = (ann, selector)  # the latest, so that it is found by identity next time
+    concepts = x.tensor[(..., selector) if x.axis == -1 else (slice(None), selector)]
+    if "concepts" in kwargs:
+        return args, {**kwargs, "concepts": concepts}
+    return (*args[:position], concepts, *args[position + 1:]), kwargs
 
 
 class ConceptLayer(ABC, torch.nn.Module):
@@ -20,6 +80,15 @@ class ConceptLayer(ABC, torch.nn.Module):
     This class provides the foundation for all concept-based layers,
     defining the interface and basic structure for concept encoders
     and predictors.
+
+    A layer built with ``in_concepts`` as :class:`Annotations` reads an
+    :class:`AnnotatedTensor` input by name: it selects its concepts in its own
+    order (from a superset, or from columns in another order), and raises if one
+    of them comes with another type or cardinality. A plain tensor is read by
+    position. A layer that also takes ``embeddings`` raises on another order
+    instead of realigning, as it may pair them with the concepts by position.
+    This runs as a forward pre-hook, so a pre-hook of your own receives the plain
+    tensor; register it with ``prepend=True`` to receive the annotated one.
 
     Attributes:
         in_concepts (int): Number of input concept features.
@@ -79,6 +148,12 @@ class ConceptLayer(ABC, torch.nn.Module):
         self.in_embeddings_shape = in_embeddings
 
         self.out_concepts_shape = out_concepts if isinstance(out_concepts, int) else out_concepts.size
+
+        # Built with names: read an annotated input by name (see _concepts_by_name). A layer
+        # built with a count gets no hook, so it pays nothing per call.
+        if isinstance(in_concepts, Annotations):
+            self._names_read = None  # (last input annotation found to match, its column selector)
+            self.register_forward_pre_hook(_concepts_by_name, with_kwargs=True)
 
     def forward(
         self,

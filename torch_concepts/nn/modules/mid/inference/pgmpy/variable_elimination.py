@@ -96,7 +96,7 @@ class PgmpyVariableElimination(PgmpyBaseInference):
         ``P(Q=q | E)`` of the whole assignment, over one variable or several.
         """
         query = self._normalize_query(query)
-        self._validate_containers(query, evidence)
+        query, evidence = self._validate_containers(query, evidence)
         query_names = list(query)
 
         tensors = list(evidence.values()) + [v for v in query.values() if v is not None]

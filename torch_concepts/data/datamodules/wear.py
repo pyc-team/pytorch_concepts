@@ -20,7 +20,7 @@ class WearDataModule(ConceptDataModule):
     ----------
     root : str, optional
         Directory to store and load the generated data. Default: None
-        (``./data/toy_datasets/wear``).
+        (``~/.cache/pyc/wear``, or ``$PYC_CACHE/wear``).
     n_gen : int, optional
         Number of machines. Default: 1500
     n_steps : int, optional

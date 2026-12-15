@@ -33,8 +33,10 @@ class RandomSplitter(Splitter):
             non-deterministic (fresh entropy). Defaults to None.
 
     Example:
+        >>> from torch_concepts.data import ToyDataset
+        >>> dataset = ToyDataset(dataset='xor', n_gen=1000)
         >>> # 70% train, 10% val, 20% test
-        >>> splitter = RandomSplitter(val_size=0.1, test_size=0.2)
+        >>> splitter = RandomSplitter(val_size=0.1, test_size=0.2, seed=0)
         >>> splitter.fit(dataset)
         >>> print(f"Train: {splitter.train_len}, Val: {splitter.val_len}, Test: {splitter.test_len}")
         Train: 700, Val: 100, Test: 200

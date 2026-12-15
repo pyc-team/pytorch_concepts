@@ -373,6 +373,45 @@ class TestCompletenessDataset:
             CompletenessDataset(nonlinearity=1.5)
         with pytest.raises(ValueError):
             CompletenessDataset(mixing_layers=5)
+        with pytest.raises(ValueError, match="needs n_side > 0"):
+            CompletenessDataset(side_importance=0.5, n_side=0)
+        with pytest.raises(ValueError, match="given must be"):
+            CompletenessDataset(n_gen=10).bayes_accuracy("hidden")
+
+    def test_nothing_observed(self):
+        ds = CompletenessDataset(n_gen=100, n_concepts=3, observed_fraction=0.0)
+        assert ds.concept_names == ["y"] and ds.hidden_concepts.shape == (100, 3)
+        assert abs(ds.bayes_accuracy(n=2000, n_draws=50) - 0.5) < 0.05   # chance: no concept to go by
+        assert ds.bayes_accuracy("all", n=2000) == 1.0
+
+
+def _dot_laws(x, c):
+    v1, v3 = (x[:, :2] + x[:, 2:]) / 2, (x[:, :2] - x[:, 2:]) / 2   # x = [v1 + v3, v1 - v3]
+    return [(c['dotV1V2GreaterThan0'], v1.sum(1) > 0), (c['dotV3V4GreaterThan0'], -v3.sum(1) > 0),
+            (c['dotV1V3GreaterThan0'], (v1 * v3).sum(1) > 0)]
+
+
+LAWS = {  # (concept, what it must equal), from the inputs x and the concepts c
+    'xor': lambda x, c: [(c['C1'], x[:, 0] > 0.5), (c['C2'], x[:, 1] > 0.5), (c['xor'], c['C1'] ^ c['C2'])],
+    # feature 2k is h + sin(h), increasing in the hidden h, so it has the sign of h
+    'trigonometry': lambda x, c: [(c[f'C{k + 1}'], x[:, 2 * k] > 0) for k in range(3)],
+    'dot': _dot_laws,
+    'checkmark': lambda x, c: [(c['C'], ~c['B']), (c['D'], c['A'] & c['C'])]
+                              + [(c[name], x[:, k] > 0) for k, name in enumerate('ABCD')],   # x = +-1 + noise
+}
+
+
+@pytest.mark.parametrize("name", TOYDATASETS)
+def test_concepts_and_task_follow_the_generating_laws(name, tmp_path):
+    ds = ToyDataset(name, root=str(tmp_path), n_gen=500, seed=0)
+    c = {label: ds.concepts[[label]].tensor[:, 0].bool() for label in ds.concept_names}
+    for got, expected in LAWS[name](ds.input_data.double(), c):
+        assert torch.equal(got, expected)
+
+
+def test_dot_task_is_not_constant(tmp_path):
+    task = ToyDataset('dot', root=str(tmp_path), n_gen=200, seed=0).concepts[['dotV1V3GreaterThan0']].tensor
+    assert 0 < task.mean() < 1
 
 
 if __name__ == '__main__':

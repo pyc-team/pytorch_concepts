@@ -61,6 +61,7 @@ A few basic elements let you name concepts, compute them, train them and act on 
 <td valign="top">
 
 ```python
+import torch
 import torch_concepts as pyc
 
 ann = pyc.Annotations(
@@ -103,11 +104,7 @@ c.binary()   # slice by type
 <td valign="top">
 
 ```python
-from torch_concepts.nn import (
-    LinearEmbeddingToConcept,
-)
-
-layer = LinearEmbeddingToConcept(
+layer = pyc.nn.LinearEmbeddingToConcept(
     in_embeddings=16,
     out_concepts=ann,
 )
@@ -119,13 +116,10 @@ out = layer.annotate(layer(emb))
 <td valign="top">
 
 ```python
-from torch import nn
-from torch_concepts.nn import ConceptLoss
-
-loss_fn = ConceptLoss(
-    binary=nn.BCEWithLogitsLoss(),
-    categorical=nn.CrossEntropyLoss(),
-    continuous=nn.MSELoss(),
+loss_fn = pyc.nn.ConceptLoss(
+    binary=torch.nn.BCEWithLogitsLoss(),
+    categorical=torch.nn.CrossEntropyLoss(),
+    continuous=torch.nn.MSELoss(),
 )
 loss = loss_fn(out, target)
 ```
@@ -143,9 +137,7 @@ loss = loss_fn(out, target)
 <td colspan="2" valign="top">
 
 ```python
-from torch_concepts.nn import DoIntervention, intervention
-
-with intervention(layer, DoIntervention(1.0), ["red"]):
+with pyc.nn.intervention(layer, pyc.nn.DoIntervention(1.0), ["red"]):
     out = layer(emb)  # "red" is set to 1.0
 ```
 

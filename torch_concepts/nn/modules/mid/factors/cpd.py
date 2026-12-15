@@ -10,6 +10,8 @@ from typing import Callable, Dict, List, Mapping, Optional, Tuple, Union
 import torch
 import torch.nn as nn
 
+from .....annotations import Annotations
+from .....utils import _first_difference, _preview
 from ..distributions import spec_for
 from .factor import ParametricFactor, _TRUNK_KEY
 from ..variable import Variable
@@ -267,6 +269,54 @@ class ParametricCPD(ParametricFactor):
             aggregate=aggregate,
             trunk=trunk,
         )
+        self._check_concept_order(aggregate)
+
+    def _check_concept_order(self, aggregate) -> None:
+        """Raise if a module built with ``in_concepts`` as :class:`Annotations` would read the
+        parents' concepts in another layout than the one it is fed.
+
+        The parents are concatenated by position, so this is checked once, here: the
+        default aggregation feeds the concept parents in order, each member by member
+        (to a module taking ``concepts``; to any other module, all parents, which is the
+        same layout when every parent is a concept).
+
+        NOTE: A module behind a custom ``aggregate`` is not checked, as its layout is the aggregate's.
+        """
+        if self.is_root:  # its modules are called with no inputs
+            return
+        labels = None  # the parents' layout: built only if some module declares names
+        modules = {_TRUNK_KEY: self.trunk} if self.trunk is not None else self.parametrization
+        for key, module in modules.items():
+            custom = aggregate.get(key) if isinstance(aggregate, dict) else aggregate
+            if custom is not None:
+                continue
+            while isinstance(module, nn.Sequential) and len(module):
+                module = module[0]
+            names = getattr(module, "in_concepts", None)
+            if not isinstance(names, Annotations):
+                continue
+            if labels is None:  # one pass, a whole plate at a time
+                labels, widths, only_concepts = [], [], True
+                for p in self.parents:
+                    if p.variable_type != "concept":
+                        only_concepts = False
+                        continue
+                    members = p.members if p.plate is p else [p.name]
+                    labels += members
+                    widths += [p.member_size] * len(members)
+                labels = tuple(labels)
+            if not (self._is_pyc(key) or only_concepts):
+                continue
+            if names.label_key != labels or list(names.cardinalities) != widths:
+                built = list(zip(names.labels, names.cardinalities))
+                fed = list(zip(labels, widths))
+                i = _first_difference(built, fed)
+                raise ValueError(
+                    f"ParametricCPD({self.variable.name!r}): the module for {key!r} was built for "
+                    f"(concept, cardinality) {_preview(built)}, but the parents feed {_preview(fed)}, in "
+                    f"this order; they first differ at position {i}. Build the module with the parents' "
+                    "annotations, in parent order, or give the parents the member names the module uses "
+                    "(members=[...]).")
 
     @staticmethod
     def _instantiate_lazy(

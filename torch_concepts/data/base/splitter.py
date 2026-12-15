@@ -23,7 +23,8 @@ class Splitter(ABC):
         test_idxs (list): Test set indices.
         
     Example:
-        >>> class CustomSplitter(Splitter):
+        >>> from torch_concepts.data import ToyDataset
+        >>> class HeadSplitter(Splitter):
         ...     def fit(self, dataset):
         ...         n = len(dataset)
         ...         self.set_indices(
@@ -32,10 +33,11 @@ class Splitter(ABC):
         ...             test=list(range(int(0.9*n), n))
         ...         )
         ...         self._fitted = True
-        >>> 
-        >>> splitter = CustomSplitter()
-        >>> splitter.fit(my_dataset)
+        >>>
+        >>> splitter = HeadSplitter()
+        >>> splitter.fit(ToyDataset(dataset='xor', n_gen=100))
         >>> print(f"Train: {splitter.train_len}, Val: {splitter.val_len}")
+        Train: 70, Val: 20
     """
 
     def __init__(self):
@@ -91,10 +93,9 @@ class Splitter(ABC):
     def fit(self, dataset: ConceptDataset):
         """Split the dataset into train/val/test sets.
         
-        This method should set the following attributes:
-        - self.train_idxs: List of training indices
-        - self.val_idxs: List of validation indices
-        - self.test_idxs: List of test indices
+        This method should store the training, validation and test indices
+        (lists of ints) with ``self.set_indices(train=..., val=..., test=...)``
+        and set ``self._fitted = True``.
         
         Args:
             dataset: The dataset to split.

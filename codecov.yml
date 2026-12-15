@@ -35,8 +35,4 @@ ignore:
   # large Hub checkpoints; exclude it from coverage.
   - "torch_concepts/steerling/"
   - "**/steerling/**"
-  # Data loaders depend on fetching & storing external datasets (and pretrained
-  # backbones); exclude the whole data subpackage from coverage.
-  - "torch_concepts/data/"
-  - "**/data/**"
 

@@ -55,8 +55,8 @@ network = dict(
 # %%
 # The dataset
 # -----------
-# Cached under ``root``, keyed by ``n_gen`` and ``seed`` only: after editing
-# the tables, use a new ``root`` (or delete the old one).
+# Cached under ``root``, in a folder per configuration: editing the tables
+# builds the dataset anew.
 dataset = ToyDAGDataset(**network, root=str(DATA_ROOT / "car_starts"), n_gen=5000)
 print(f"inputs:        {tuple(dataset.input_data.shape)}")
 print(f"concepts:      {dataset.concept_names}")

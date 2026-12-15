@@ -43,7 +43,7 @@ the metadata CSVs and images as follows:
      images/                         # arbitrary extraction prefix
        .../StudyUID/SeriesUID/000000.dcm
        .../StudyUID/SeriesUID/000001.dcm
-     processed/                      # created by PyC; no pixel copies
+     <config_id>/processed/          # created by PyC, one per configuration; no pixel copies
        mass/train/cropped/
          concepts.h5
          annotations.pt

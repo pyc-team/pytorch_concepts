@@ -9,6 +9,7 @@ from typing import List, Optional, Union
 from tqdm import tqdm
 from torch_concepts import Annotations
 from torch_concepts.data.base import ConceptDataset
+from torch_concepts.env import DATA_ROOT
 from glob import glob
 import numpy as np
 from PIL import Image
@@ -55,6 +56,8 @@ class CelebADataset(ConceptDataset):
             ``None`` (the default) keeps the native 218x178.
     """
 
+    cache_keys = ("image_size",)
+
     def __init__(
         self,
         root: str = None, # root directory to store/load the dataset
@@ -65,7 +68,7 @@ class CelebADataset(ConceptDataset):
 
         # If root is not provided, create a local folder automatically
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', "celeba")
+            root = os.path.join(DATA_ROOT, "celeba")
 
         self.root = root
         self.image_size = int(image_size) if image_size is not None else None
@@ -189,7 +192,14 @@ class CelebADataset(ConceptDataset):
 
         # Load annotation files (torchvision style)
         _, filenames, splits_data = self._load_csv("list_eval_partition.txt")
-        attr_names, _, attr_data = self._load_csv("list_attr_celeba.txt", header=1)
+        attr_names, attr_files, attr_data = self._load_csv("list_attr_celeba.txt", header=1)
+        # Pair attributes and images by filename, not by line
+        row_of = {name: row for row, name in enumerate(attr_files)}
+        missing = [name for name in filenames if name not in row_of]
+        if missing:
+            raise RuntimeError(f"list_attr_celeba.txt has no attributes for {len(missing)} "
+                               f"samples, e.g. {missing[0]}.")
+        attr_data = attr_data[[row_of[name] for name in filenames]]
         
         # Map from {-1, 1} to {0, 1} (same as torchvision)
         attr_data = torch.div(attr_data + 1, 2, rounding_mode="floor")

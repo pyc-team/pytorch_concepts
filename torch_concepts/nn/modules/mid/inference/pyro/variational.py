@@ -260,7 +260,7 @@ class VariationalInference(PyroBaseInference):
         if evidence is None:
             evidence = {}
         query = self._normalize_query(query)
-        self._validate_containers(query, evidence)
+        query, evidence = self._validate_containers(query, evidence)
 
         leading = self._query_leading_shape(query, evidence)
         query = self._collapse_leading(query, leading)

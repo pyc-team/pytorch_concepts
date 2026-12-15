@@ -481,3 +481,104 @@ class TestToyDAGDataset:
         )
         
         assert dataset.concept_names == ['engine', 'wheels', 'car_start']
+
+
+# Generation invariants ######################################################
+
+AE = {'latent_dim': 2, 'epochs': 1}
+COPY = [[1, 0], [0, 1]]   # P(child | parent): the child takes the parent's state
+
+
+def _toy_dag(tmp_path, **kwargs):
+    kwargs.setdefault('n_gen', 200)
+    return ToyDAGDataset(root=str(tmp_path), seed=0, autoencoder_kwargs=AE, **kwargs)
+
+
+def _column(dataset, name):
+    return dataset.concepts[[name]].tensor[:, 0].long()
+
+
+@pytest.mark.parametrize('cpt', [
+    {'b': {'a=0': [1, 0], 'a=1': [0, 1]}},
+    {('a', 'b'): COPY},
+    {'a_b': np.array(COPY)},
+    {'b': np.array(COPY)},
+], ids=['parent states', 'edge tuple', 'edge string', 'child name'])
+def test_deterministic_child_copies_its_parent_in_every_table_format(cpt, tmp_path):
+    dataset = _toy_dag(tmp_path, variables=['a', 'b'], cardinalities={'a': 2, 'b': 2}, dag=[('a', 'b')],
+                       conditional_probs=cpt)
+    a, b = _column(dataset, 'a'), _column(dataset, 'b')
+    assert torch.equal(a, b) and set(a.tolist()) == {0, 1}
+
+
+def test_child_of_two_parents_follows_its_joint_table(tmp_path):
+    xor = np.zeros((2, 2, 2))   # P(c | a, b), indexed [c, a, b]
+    for a in (0, 1):
+        for b in (0, 1):
+            xor[a ^ b, a, b] = 1
+    dataset = _toy_dag(tmp_path, variables=['a', 'b', 'c'], cardinalities=dict.fromkeys('abc', 2),
+                       dag=[('a', 'c'), ('b', 'c')], conditional_probs={('c',): xor})
+    assert torch.equal(_column(dataset, 'c'), _column(dataset, 'a') ^ _column(dataset, 'b'))
+
+
+def test_categorical_states_follow_their_table(tmp_path):
+    # b has three states: a=0 sends it to state 2, a=1 to state 0 or 1
+    dataset = _toy_dag(tmp_path, variables=['a', 'b'], cardinalities={'a': 2, 'b': 3}, dag=[('a', 'b')],
+                       conditional_probs={'b': {'a=0': [0, 0, 1], 'a=1': [0.5, 0.5, 0]}})
+    a, b = _column(dataset, 'a'), _column(dataset, 'b')
+
+    assert set(b[a == 0].tolist()) == {2} and set(b[a == 1].tolist()) == {0, 1}
+    assert (dataset.annotations.concept('b').type, dataset.annotations.concept('b').cardinality) == ('categorical', 3)
+    assert dataset.annotations.concept('a').type == 'binary'
+    assert dataset.input_data.shape == (200, AE['latent_dim'])
+
+
+def test_drawn_tables_are_distributions_for_any_number_of_parents(tmp_path):
+    dataset = _toy_dag(tmp_path, variables=['a', 'b', 'c'], cardinalities={'a': 2, 'b': 3, 'c': 4},
+                       dag=[('a', 'b'), ('a', 'c'), ('b', 'c')], conditional_probs=None)
+    tables = dataset.conditional_probs
+
+    assert tables[('a', 'b')].shape == (3, 2) and tables[('c',)].shape == (4, 2, 3)
+    for table in tables.values():
+        np.testing.assert_allclose(table.sum(0), 1)
+    assert set(_column(dataset, 'c').tolist()) <= set(range(4))
+
+
+def test_latent_variable_is_hidden_but_still_drives_the_data(tmp_path):
+    dataset = _toy_dag(tmp_path, variables=['x', 'h', 'z', 'w'], cardinalities=dict.fromkeys('xhzw', 2),
+                       dag=[('x', 'h'), ('h', 'z'), ('x', 'w')], latent_variables=['h'],
+                       conditional_probs={'h': {'x=0': [1, 0], 'x=1': [0, 1]}, 'z': {'h=0': [1, 0], 'h=1': [0, 1]},
+                                          'w': {'x=0': [0.5, 0.5], 'x=1': [0.5, 0.5]}})
+
+    assert dataset.concept_names == ['x', 'z', 'w']
+    assert torch.equal(_column(dataset, 'z'), _column(dataset, 'x'))   # copied through the hidden h
+    assert list(dataset.graph.node_names) == ['x', 'z', 'w']
+    assert dataset.graph.get_successors('x') == ['w']
+
+
+@pytest.mark.parametrize('kwargs, match', [
+    (dict(latent_variables=['q']), "Latent variable 'q' not in variables"),
+    (dict(latent_variables=['b'], target_variable='b'), "cannot be a latent"),
+])
+def test_invalid_latent_configuration_is_rejected(kwargs, match, tmp_path):
+    with pytest.raises(ValueError, match=match):
+        _toy_dag(tmp_path, variables=['a', 'b'], cardinalities={'a': 2, 'b': 2}, dag=[('a', 'b')],
+                 conditional_probs=None, **kwargs)
+
+
+def test_child_of_two_parents_without_a_table_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="has 2 parents but no CPT"):
+        _toy_dag(tmp_path, variables=['a', 'b', 'c'], cardinalities=dict.fromkeys('abc', 2),
+                 dag=[('a', 'c'), ('b', 'c')], conditional_probs={'a': [0.5, 0.5]})
+
+
+def test_root_variable_follows_its_table(tmp_path):
+    dataset = _toy_dag(tmp_path, n_gen=1000, variables=['a'], cardinalities={'a': 2}, dag=[],
+                       conditional_probs={'a': [0.9, 0.1]})
+    assert abs(_column(dataset, 'a').float().mean().item() - 0.1) < 0.05
+
+
+def test_table_keyed_by_a_snake_case_variable(tmp_path):
+    dataset = _toy_dag(tmp_path, variables=['engine', 'car_start'], cardinalities={'engine': 2, 'car_start': 2},
+                       dag=[('engine', 'car_start')], conditional_probs={'car_start': np.array(COPY)})
+    assert torch.equal(_column(dataset, 'car_start'), _column(dataset, 'engine'))
