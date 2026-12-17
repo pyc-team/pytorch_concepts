@@ -13,6 +13,7 @@ from torchmetrics.classification import BinaryAccuracy, MulticlassAccuracy
 from torch_concepts.annotations import Annotations
 from torch_concepts.nn import MLP, BlackBoxModel, ConceptLoss, ConceptMetrics
 from torch_concepts.nn.modules.high.base.learner import BaseLearner
+from torch_concepts.nn.modules.mid.variable import ConceptVariable
 from torch_concepts.tensor import AnnotatedTensor
 
 
@@ -50,7 +51,7 @@ def test_task_names_accepts_a_string(ann):
 def test_pgm_holds_only_the_predicted_labels(ann):
     model = BlackBoxModel(input_size=8, annotations=ann, task_names='task')
     members = [m for v in model.pgm.variables.values()
-               if v.variable_type == 'concept' for m in v.members]
+               if isinstance(v, ConceptVariable) for m in v.members]
     assert members == ['task']
 
 

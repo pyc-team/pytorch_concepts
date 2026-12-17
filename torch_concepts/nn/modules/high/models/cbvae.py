@@ -44,7 +44,7 @@ from ...mid.inference.base import BaseInference
 from ...mid.inference.pyro.variational import VariationalInference
 from ...mid.graph.bayesian_network import BayesianNetwork
 from ...mid.factors.cpd import ParametricCPD
-from ...mid.variable import EmbeddingVariable
+from ...mid.variable import ConceptVariable, EmbeddingVariable
 from ...mid.distributions import DEFAULT_DIST_KWARGS
 from ..base.graph import DirectedGraphModel
 
@@ -382,8 +382,8 @@ class ConceptBottleneckVAE(DirectedGraphModel):
         def decoder_inputs(inputs):
             """Contexts concatenated on dim=-2 and flattened, then the concept
             scores (present only under `concepts_to_decoder`) on dim=-1."""
-            contexts = [t for v, t in inputs.items() if v.variable_type == "embedding"]
-            scores = [t for v, t in inputs.items() if v.variable_type == "concept"]
+            contexts = [t for v, t in inputs.items() if isinstance(v, EmbeddingVariable)]
+            scores = [t for v, t in inputs.items() if isinstance(v, ConceptVariable)]
             flat = torch.cat(contexts, dim=-2).flatten(start_dim=-2)
             return torch.cat([flat, *scores], dim=-1) if scores else flat
 

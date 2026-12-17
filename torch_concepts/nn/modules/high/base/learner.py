@@ -25,6 +25,7 @@ from .....tensor import AnnotatedTensor
 from ...metrics import ConceptMetrics
 from ...loss import CompositeLoss
 from ...outputs import CONTINUOUS_QUANTITIES, InferenceOutput
+from ...mid.variable import ConceptVariable
 
 
 class BaseLearner(pl.LightningModule):
@@ -287,7 +288,7 @@ class BaseLearner(pl.LightningModule):
     @cached_property
     def concept_variables(self):
         """List of concept variable names (plate names or individual concepts)."""
-        return [var.name for var in self.pgm.variables.values() if var.variable_type == 'concept']
+        return [var.name for var in self.pgm.variables.values() if isinstance(var, ConceptVariable)]
 
     def shared_step(self, batch, step):
         """Shared logic for train/val/test steps.

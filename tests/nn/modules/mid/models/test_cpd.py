@@ -592,33 +592,25 @@ class TestParametricFactorAggregate:
         out = cpd(parent_values={"x": torch.randn(B, 4)})
         assert "probs" in out
 
-    def test_split_by_type_invalid_variable_type_raises(self):
-        # factor.py lines 222-228: _split_by_type raises for invalid variable_type
+    def test_split_by_type_rejects_other_variable_classes(self):
         import torch.distributions as dist
-        from torch_concepts.nn.modules.mid.variable import ConceptVariable
+        from torch_concepts.nn.modules.mid.variable import Variable
 
-        # Create a CPD with a parent, then monkey-patch parent's variable_type
         x = _delta_var(size=4)
         c = _bernoulli_var(size=1)
 
-        # Need a pyc-style module to trigger _pyc_aggregate -> _split_by_type.
-        # We'll use an EmbeddingVariable with a modified variable_type.
-        from torch_concepts.nn.modules.mid.variable import EmbeddingVariable
-        e = EmbeddingVariable("e", distribution=dist.Normal, size=4)
-        # Monkey-patch to an invalid type so _split_by_type raises
-        e.__class__ = type("BrokenVar", (EmbeddingVariable,), {"variable_type": property(lambda self: "invalid")})
+        # Neither a ConceptVariable nor an EmbeddingVariable.
+        class OtherVariable(Variable):
+            pass
 
-        # Build CPD with embedding parent to get pyc-style aggregation
-        from torch_concepts.nn.modules.low.predictors.linear import LinearConceptToConcept
-        from torch_concepts.nn.modules.low.lazy import LazyConstructor
+        e = OtherVariable("e", distribution=dist.Normal, size=4)
         cpd = ParametricCPD(
             variable=c,
             parametrization={"probs": nn.Sequential(nn.Linear(4, 1), nn.Sigmoid())},
             parents=[x],
         )
-        # Directly call _split_by_type with the patched parent
         cpd.parents = [e]
-        with pytest.raises(ValueError, match="invalid type"):
+        with pytest.raises(ValueError, match="invalid type OtherVariable"):
             cpd._split_by_type({e: torch.randn(2, 4)})
 
 

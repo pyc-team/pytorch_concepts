@@ -14,7 +14,7 @@ from .....annotations import Annotations
 from .....utils import _first_difference, _preview
 from ..distributions import spec_for
 from .factor import ParametricFactor, _TRUNK_KEY
-from ..variable import Variable
+from ..variable import ConceptVariable, EmbeddingVariable, Variable
 
 
 class ParametricCPD(ParametricFactor):
@@ -298,7 +298,7 @@ class ParametricCPD(ParametricFactor):
             if labels is None:  # one pass, a whole plate at a time
                 labels, widths, only_concepts = [], [], True
                 for p in self.parents:
-                    if p.variable_type != "concept":
+                    if not isinstance(p, ConceptVariable):
                         only_concepts = False
                         continue
                     members = p.members if p.plate is p else [p.name]
@@ -333,8 +333,8 @@ class ParametricCPD(ParametricFactor):
         A :class:`LazyConstructor` defers module creation until the input/output
         sizes are known; those sizes come from this CPD's variables:
 
-        * ``in_concepts``   — summed size of the ``"concept"`` parents;
-        * ``in_embeddings`` — summed size of the ``"embedding"`` parents;
+        * ``in_concepts``   — summed size of the :class:`ConceptVariable` parents;
+        * ``in_embeddings`` — summed size of the :class:`EmbeddingVariable` parents;
         * ``out_concepts``  — the *per-parameter* output size for the parameter
           this module produces (``variable.param_sizes[param]``), so e.g. a
           ``MultivariateNormal``'s ``scale_tril`` module is sized to its
@@ -369,8 +369,8 @@ class ParametricCPD(ParametricFactor):
             # ``in_embeddings`` onto a standard module's ``in_features``).
             in_concepts = in_embeddings = int(trunk_out)
         else:
-            in_concepts = sum(p.size for p in parents if p.variable_type == "concept")
-            in_embeddings = sum(p.size for p in parents if p.variable_type == "embedding")
+            in_concepts = sum(p.size for p in parents if isinstance(p, ConceptVariable))
+            in_embeddings = sum(p.size for p in parents if isinstance(p, EmbeddingVariable))
         out_sizes = variable.param_sizes
 
         resolved: Dict[str, nn.Module] = {}

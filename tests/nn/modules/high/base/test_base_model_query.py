@@ -11,14 +11,13 @@ length-encoding boundaries), multiple concept variables, non-concept variables
 being excluded, cached_property caching, and both AnnotatedTensor and plain
 torch.Tensor ground_truth inputs (a regression the rewrite introduced).
 """
-from dataclasses import dataclass
-from typing import List
-
 import pytest
 import torch
 
 from torch_concepts.annotations import Annotations
+from torch_concepts.distributions import Delta
 from torch_concepts.nn.modules.high.base.model import BaseModel
+from torch_concepts.nn.modules.mid.variable import ConceptVariable, EmbeddingVariable
 from torch_concepts.tensor import AnnotatedTensor
 
 
@@ -29,12 +28,9 @@ class ConcreteModel(BaseModel):
         return self.backbone(x)
 
 
-@dataclass
-class _FakeVariable:
-    """Minimal stand-in for a PGM Variable: only the attributes _query_plan reads."""
-    name: str
-    members: List[str]
-    variable_type: str = "concept"
+def _concept_variable(name, members):
+    """A concept variable over ``members``; _query_plan reads only those two."""
+    return ConceptVariable(name, distribution=Delta, members=members)
 
 
 class _FakePGM:
@@ -58,19 +54,19 @@ class TestQueryPlan:
             labels=['c0', 'c1', 'c2'], cardinalities=[1, 1, 1],
             types=['binary'] * 3,
         )
-        model = make_model(annotations, [_FakeVariable('concepts', ['c0', 'c1', 'c2'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['c0', 'c1', 'c2'])])
         assert model._query_plan == [('concepts', [(0, 1), (1, 1), (2, 1)])]
 
     def test_cardinality_reflects_categorical_member(self):
         annotations = Annotations(labels=['color'], cardinalities=[3], types=['categorical'])
-        model = make_model(annotations, [_FakeVariable('color', ['color'])])
+        model = make_model(annotations, [_concept_variable('color', ['color'])])
         assert model._query_plan == [('color', [(0, 3)])]
 
     def test_excludes_non_concept_variables(self):
         annotations = Annotations(labels=['c0'], cardinalities=[1], types=['binary'])
         variables = [
-            _FakeVariable('concepts', ['c0'], variable_type='concept'),
-            _FakeVariable('latent', [], variable_type='embedding'),
+            _concept_variable('concepts', ['c0']),
+            EmbeddingVariable('latent', distribution=Delta),
         ]
         model = make_model(annotations, variables)
         names = [name for name, _ in model._query_plan]
@@ -78,7 +74,7 @@ class TestQueryPlan:
 
     def test_is_cached_across_accesses(self):
         annotations = Annotations(labels=['c0'], cardinalities=[1], types=['binary'])
-        model = make_model(annotations, [_FakeVariable('concepts', ['c0'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['c0'])])
         plan1 = model._query_plan
         plan2 = model._query_plan
         assert plan1 is plan2
@@ -92,7 +88,7 @@ class TestQuerySegments:
             labels=['c0', 'c1', 'c2'], cardinalities=[1, 1, 1],
             types=['binary'] * 3,
         )
-        model = make_model(annotations, [_FakeVariable('concepts', ['c0', 'c1', 'c2'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['c0', 'c1', 'c2'])])
         segments = model._query_segments['concepts']
 
         assert len(segments) == 1
@@ -104,7 +100,7 @@ class TestQuerySegments:
         annotations = Annotations(
             labels=['x0', 'x1'], cardinalities=[1, 1], types=['continuous'] * 2,
         )
-        model = make_model(annotations, [_FakeVariable('concepts', ['x0', 'x1'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['x0', 'x1'])])
         segments = model._query_segments['concepts']
 
         assert len(segments) == 1
@@ -119,7 +115,7 @@ class TestQuerySegments:
             labels=['b0', 'x0', 'b1'], cardinalities=[1, 1, 1],
             types=['binary', 'continuous', 'binary'],
         )
-        model = make_model(annotations, [_FakeVariable('concepts', ['b0', 'x0', 'b1'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['b0', 'x0', 'b1'])])
         segments = model._query_segments['concepts']
 
         assert len(segments) == 1
@@ -130,7 +126,7 @@ class TestQuerySegments:
         annotations = Annotations(
             labels=['c0', 'c1'], cardinalities=[3, 4], types=['categorical'] * 2,
         )
-        model = make_model(annotations, [_FakeVariable('concepts', ['c0', 'c1'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['c0', 'c1'])])
         segments = model._query_segments['concepts']
 
         assert segments == [('onehot', (0, 3)), ('onehot', (1, 4))]
@@ -144,7 +140,7 @@ class TestQuerySegments:
         )
         model = make_model(
             annotations,
-            [_FakeVariable('concepts', ['b0', 'b1', 'cat', 'x0', 'x1', 'cat2'])],
+            [_concept_variable('concepts', ['b0', 'b1', 'cat', 'x0', 'x1', 'cat2'])],
         )
         segments = model._query_segments['concepts']
 
@@ -162,7 +158,7 @@ class TestQuerySegments:
             labels=['cat0', 'b0', 'cat1'], cardinalities=[3, 1, 2],
             types=['categorical', 'binary', 'categorical'],
         )
-        model = make_model(annotations, [_FakeVariable('concepts', ['cat0', 'b0', 'cat1'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['cat0', 'b0', 'cat1'])])
         segments = model._query_segments['concepts']
 
         assert len(segments) == 3
@@ -173,7 +169,7 @@ class TestQuerySegments:
 
     def test_is_cached_across_accesses(self):
         annotations = Annotations(labels=['c0'], cardinalities=[1], types=['binary'])
-        model = make_model(annotations, [_FakeVariable('concepts', ['c0'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['c0'])])
         segs1 = model._query_segments
         segs2 = model._query_segments
         assert segs1 is segs2
@@ -186,7 +182,7 @@ class TestFullyObservedQuery:
         annotations = Annotations(
             labels=['c0', 'c1', 'c2'], cardinalities=[1, 1, 1], types=['binary'] * 3,
         )
-        model = make_model(annotations, [_FakeVariable('concepts', ['c0', 'c1', 'c2'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['c0', 'c1', 'c2'])])
         gt = torch.tensor([[0., 1., 1.], [1., 0., 0.]])
 
         query = model.fully_observed_query(gt)
@@ -198,7 +194,7 @@ class TestFullyObservedQuery:
         annotations = Annotations(
             labels=['x0', 'x1'], cardinalities=[1, 1], types=['continuous'] * 2,
         )
-        model = make_model(annotations, [_FakeVariable('concepts', ['x0', 'x1'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['x0', 'x1'])])
         gt = torch.tensor([[0.3, -1.2], [2.5, 0.0]])
 
         query = model.fully_observed_query(gt)
@@ -207,7 +203,7 @@ class TestFullyObservedQuery:
 
     def test_categorical_is_one_hot_encoded(self):
         annotations = Annotations(labels=['color'], cardinalities=[3], types=['categorical'])
-        model = make_model(annotations, [_FakeVariable('color', ['color'])])
+        model = make_model(annotations, [_concept_variable('color', ['color'])])
         gt = torch.tensor([[0.], [2.], [1.]])
 
         query = model.fully_observed_query(gt)
@@ -224,7 +220,7 @@ class TestFullyObservedQuery:
             labels=['b0', 'cat', 'x0'], cardinalities=[1, 3, 1],
             types=['binary', 'categorical', 'continuous'],
         )
-        model = make_model(annotations, [_FakeVariable('concepts', ['b0', 'cat', 'x0'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['b0', 'cat', 'x0'])])
         gt = torch.tensor([
             [1., 2., 0.5],
             [0., 0., -1.5],
@@ -244,8 +240,8 @@ class TestFullyObservedQuery:
             types=['binary', 'binary', 'binary'],
         )
         variables = [
-            _FakeVariable('concepts', ['c0', 'c1']),
-            _FakeVariable('tasks', ['t0']),
+            _concept_variable('concepts', ['c0', 'c1']),
+            _concept_variable('tasks', ['t0']),
         ]
         model = make_model(annotations, variables)
         gt = torch.tensor([[1., 0., 1.], [0., 1., 0.]])
@@ -260,7 +256,7 @@ class TestFullyObservedQuery:
         annotations = Annotations(
             labels=['c0', 'c1'], cardinalities=[1, 1], types=['binary'] * 2,
         )
-        model = make_model(annotations, [_FakeVariable('concepts', ['c0', 'c1'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['c0', 'c1'])])
         raw = torch.tensor([[1., 0.], [0., 1.]])
         gt = AnnotatedTensor(raw, annotations, axis=1)
 
@@ -273,7 +269,7 @@ class TestFullyObservedQuery:
         annotations = Annotations(
             labels=['c0', 'c1'], cardinalities=[1, 1], types=['binary'] * 2,
         )
-        model = make_model(annotations, [_FakeVariable('concepts', ['c0', 'c1'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['c0', 'c1'])])
         gt = torch.tensor([[1., 0.], [0., 1.]])
         assert not isinstance(gt, AnnotatedTensor)
 
@@ -288,7 +284,7 @@ class TestFullyObservedQuery:
             labels=['b0', 'cat', 'x0'], cardinalities=[1, 3, 1],
             types=['binary', 'categorical', 'continuous'],
         )
-        model = make_model(annotations, [_FakeVariable('concepts', ['b0', 'cat', 'x0'])])
+        model = make_model(annotations, [_concept_variable('concepts', ['b0', 'cat', 'x0'])])
         raw = torch.tensor([[1., 2., 0.5], [0., 0., -1.5]])
 
         # Ground truth is integer-coded (one raw column per label), so it must

@@ -22,6 +22,7 @@ from torch_concepts.nn import (
     MSEReconstructionLoss,
 )
 from torch_concepts.distributions import Delta
+from torch_concepts.nn.modules.mid.variable import ConceptVariable
 
 pytest.importorskip("pyro", reason="CBGM's default inference engine needs pyro-ppl")
 
@@ -440,7 +441,7 @@ class TestDeltaObservation:
         model = self._model(binary_annotations, input_size=image_shape)
         model.eval()
 
-        concepts = [v for v in model.pgm.variables.values() if v.variable_type == "concept"]
+        concepts = [v for v in model.pgm.variables.values() if isinstance(v, ConceptVariable)]
         query = ["input", *(v.name for v in concepts)]
         engine = AncestralSamplingInference(model.pgm, p_int=1.0)
 

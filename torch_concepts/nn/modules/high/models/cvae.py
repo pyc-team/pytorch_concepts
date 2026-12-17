@@ -37,7 +37,7 @@ from ...mid.inference.base import BaseInference
 from ...mid.inference.pyro.variational import VariationalInference
 from ...mid.graph.bayesian_network import BayesianNetwork
 from ...mid.factors.cpd import ParametricCPD
-from ...mid.variable import EmbeddingVariable
+from ...mid.variable import ConceptVariable, EmbeddingVariable
 from ...mid.distributions import DEFAULT_DIST_KWARGS
 from ..base.graph import DirectedGraphModel
 
@@ -350,7 +350,7 @@ class ConditionalVAE(DirectedGraphModel):
                 width = self.encoder(torch.zeros(1, *observed.shape)).shape[-1]
         # The condition's variables, in the order they are concatenated.
         conditioning = [v for v in self.pgm.variables.values()
-                        if v.variable_type == "concept"]
+                        if isinstance(v, ConceptVariable)]
         width = int(width) + self.condition_size
         return ParametricCPD(
             variable=z,

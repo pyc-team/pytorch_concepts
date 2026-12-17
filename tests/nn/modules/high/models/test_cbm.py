@@ -19,6 +19,7 @@ from torch_concepts.nn.modules.high.models.cbm import ConceptBottleneckModel
 from torch_concepts.nn.modules.high.base.learner import BaseLearner
 from torch_concepts.nn import MLP, DefaultActivation
 from torch_concepts.nn.modules.loss import ConceptLoss
+from torch_concepts.nn.modules.mid.variable import ConceptVariable
 from torch_concepts.annotations import Annotations
 
 
@@ -619,7 +620,7 @@ class TestDirectedGraphModelBase:
         graph = _make_two_node_dag()
         model = GraphConceptBottleneckModel(input_size=4, annotations=ann, graph=graph)
         concept_vars = [v for v in model.pgm.variables.values()
-                        if v.variable_type == "concept"]
+                        if isinstance(v, ConceptVariable)]
         assert {v.name for v in concept_vars} == set(ann.labels)
         assert all(not v.is_plate for v in concept_vars)
 

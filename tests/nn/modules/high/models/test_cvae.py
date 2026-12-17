@@ -35,6 +35,7 @@ from torch_concepts.nn import (
     MSEReconstructionLoss,
 )
 from torch_concepts.distributions import Delta
+from torch_concepts.nn.modules.mid.variable import ConceptVariable
 
 pytest.importorskip("pyro", reason="CVAE's default inference engine needs pyro-ppl")
 
@@ -289,7 +290,7 @@ class TestConditionalPrior:
         model.eval()
         engine = AncestralSamplingInference(model.pgm, p_int=1.0)
         names = [
-            v.name for v in model.pgm.variables.values() if v.variable_type == "concept"
+            v.name for v in model.pgm.variables.values() if isinstance(v, ConceptVariable)
         ]
         out = engine.query(query=["input", *names], evidence={}, n_samples=4)
         assert out.value["input"].shape == (4, INPUT_SIZE)

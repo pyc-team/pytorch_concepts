@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import copy
 import math
-from abc import ABC, abstractmethod
 from typing import Dict, List, Optional, Tuple, Union
 
 import torch
@@ -41,7 +40,7 @@ def _broadcast(value, n: int, name: str):
     return [value] * n
 
 
-class Variable(ABC):
+class Variable:
     """Abstract random variable.
 
     Holds the node name (``name``), its distribution family (``distribution``),
@@ -51,7 +50,8 @@ class Variable(ABC):
     ``Variable`` instances (one per name); ``distribution``, ``shape``, and
     ``dist_kwargs`` may then be a single value (broadcast) or a per-name list.
 
-    Concrete subclasses must implement :attr:`variable_type`.
+    Not instantiated directly: use :class:`ConceptVariable` or
+    :class:`EmbeddingVariable`.
 
     Parameters
     ----------
@@ -85,14 +85,6 @@ class Variable(ABC):
         ``MultivariateNormal`` is rejected).
     """
 
-    @property
-    @abstractmethod
-    def variable_type(self) -> str:
-        """Short string tag identifying the variable kind.
-
-        Defined by each concrete subclass; not set on the abstract base.
-        """
-
     def __new__(
         cls,
         names: Union[str, List[str]],
@@ -102,6 +94,10 @@ class Variable(ABC):
         size: Optional[Union[int, List[int]]] = None,
         members: Optional[List[str]] = None,
     ):
+        if cls is Variable:
+            raise TypeError(
+                "Variable is abstract: use ConceptVariable or EmbeddingVariable."
+            )
         if isinstance(names, str):
             # Single variable — possibly a plate of named ``members``.
             return super().__new__(cls)
@@ -226,9 +222,6 @@ class Variable(ABC):
 
         self.distribution = distribution
         self.dist_kwargs: dict = dict(dist_kwargs) if dist_kwargs else {}
-        self.metadata: dict = {
-            "variable_type": self.variable_type,
-        }
         # Set on a member view returned by ``member()``; points back to the plate.
         self._plate: Optional["Variable"] = None
         # Set on the handle returned by ``previous()``; points back to the variable.
@@ -611,19 +604,9 @@ class ConceptVariable(Variable):
     May be observed, latent, or deterministic (via ``dist.Delta``).
     """
 
-    @property
-    def variable_type(self) -> str:
-        return "concept"
-
 
 class EmbeddingVariable(Variable):
     """A non-interpretable embedding variable.
 
     May be observed, latent, or deterministic (via ``dist.Delta``).
     """
-
-    @property
-    def variable_type(self) -> str:
-        return "embedding"
-
-

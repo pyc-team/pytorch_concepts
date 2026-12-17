@@ -71,14 +71,6 @@ class TestVariableStrPath:
         v = ConceptVariable("c", distribution=dist.Bernoulli, size=1)
         assert v.dist_kwargs == {}
 
-    def test_metadata_variable_type(self):
-        v = ConceptVariable("c", distribution=dist.Bernoulli, size=1)
-        assert v.metadata["variable_type"] == "concept"
-
-    def test_embedding_variable_type(self):
-        v = EmbeddingVariable("e", distribution=Delta, size=8)
-        assert v.metadata["variable_type"] == "embedding"
-
     def test_shape_and_size_mutually_exclusive(self):
         with pytest.raises(ValueError, match="mutually exclusive"):
             ConceptVariable("c", distribution=Delta, shape=(2,), size=2)
@@ -370,17 +362,20 @@ class TestVariableAddressing:
 
 
 # ===========================================================================
-# 6. variable_type and subclass identity
+# 6. Subclass identity
 # ===========================================================================
 
 class TestVariableSubclasses:
-    def test_concept_variable_type(self):
-        v = ConceptVariable("c", distribution=dist.Bernoulli, size=1)
-        assert v.variable_type == "concept"
+    @pytest.mark.parametrize("names", ["v", ["a", "b"]])
+    def test_bare_variable_cannot_be_instantiated(self, names):
+        with pytest.raises(TypeError, match="Variable is abstract"):
+            Variable(names, distribution=dist.Bernoulli)
 
-    def test_embedding_variable_type(self):
-        v = EmbeddingVariable("e", distribution=Delta, size=8)
-        assert v.variable_type == "embedding"
+    @pytest.mark.parametrize("cls", [ConceptVariable, EmbeddingVariable])
+    def test_handles_keep_the_class(self, cls):
+        plate = cls("p", distribution=dist.Bernoulli, members=["a", "b"])
+        assert type(plate.member("a")) is cls
+        assert type(plate.previous()) is cls
 
     def test_list_of_concept_variables_all_concept(self):
         vs = ConceptVariable(["a", "b"], distribution=dist.Bernoulli, size=1)

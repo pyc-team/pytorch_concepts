@@ -638,7 +638,7 @@ class BaseModel(nn.Module, ABC):
         return [
             (var.name, [(axis.get_index(m), axis.concept(m).cardinality) for m in var.members])
             for var in self.pgm.variables.values()
-            if var.variable_type == "concept"
+            if isinstance(var, ConceptVariable)
         ]
 
     @functools.cached_property
