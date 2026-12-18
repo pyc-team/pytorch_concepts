@@ -3,8 +3,10 @@ from typing import Union
 import torch
 
 from .....annotations import Annotations
+from ....functional import logic_rule_eval
 from ..base.layer import BaseConceptLayer
 from ..dense_layers import MLP
+from ..semantic import CMRSemantic, Semantic
 
 
 class RuleMemory(torch.nn.Module):
@@ -71,6 +73,133 @@ class RuleMemory(torch.nn.Module):
             "Decoded memory should be in [0, 1]"
         )
         return pred
+
+
+class RolesFromEmbedding(torch.nn.Module):
+    """Per-sample rule roles decoded from concept embeddings (DCR).
+
+    The input-driven counterpart of :class:`RuleMemory`. Where ``RuleMemory``
+    stores a global, input-independent rulebook, this layer generates one rule
+    per sample: a decoder shared across concepts maps each concept's embedding
+    to the positive, negative, and irrelevant role probabilities of that
+    concept, for every task.
+
+    During training the decoded roles are soft probabilities (softmax over the
+    three roles). During eval, ``hard_at_eval=True`` converts each 3-way role
+    categorical to its argmax one-hot mode, yielding crisp, readable rules.
+
+    Args:
+        n_tasks: Number of tasks (one rule per task per sample).
+        n_concepts: Number of binary concepts the rule ranges over.
+        embedding_size: Width of each concept embedding.
+        hidden_layers: Number of hidden decoder layers (0 for a linear decoder).
+        hard_at_eval: If true, use the argmax one-hot role assignment at eval.
+
+    References:
+        Barbiero et al. "Interpretable Neural-Symbolic Concept Reasoning",
+        ICML 2023. https://arxiv.org/abs/2304.14068
+    """
+
+    def __init__(
+        self,
+        n_tasks: int,
+        n_concepts: int,
+        embedding_size: int,
+        hidden_layers: int = 1,
+        hard_at_eval: bool = False,
+    ):
+        super().__init__()
+        if hidden_layers < 0:
+            raise ValueError("hidden_layers must be non-negative.")
+        self.n_tasks = n_tasks
+        self.n_concepts = n_concepts
+        self.hard_at_eval = hard_at_eval
+        role_size = n_tasks * 3
+        self.decoder = (
+            torch.nn.Linear(embedding_size, role_size)
+            if hidden_layers == 0
+            else MLP(
+                input_size=embedding_size,
+                hidden_size=embedding_size,
+                output_size=role_size,
+                n_layers=hidden_layers,
+                activation="leaky_relu",
+            )
+        )
+
+    def forward(self, embeddings: torch.Tensor) -> torch.Tensor:
+        """Decode per-sample roles from concept embeddings.
+
+        Args:
+            embeddings: Concept embeddings of shape
+                ``(..., n_concepts, embedding_size)``.
+
+        Returns:
+            torch.Tensor: Role probabilities of shape
+            ``(..., n_tasks, n_concepts, 3)``, a simplex over the last axis
+            ordered ``[pos, neg, irrelevant]``.
+        """
+        # (..., n_concepts, n_tasks * 3) -> (..., n_concepts, n_tasks, 3)
+        pred = self.decoder(embeddings).unflatten(-1, (self.n_tasks, 3))
+        pred = torch.softmax(pred, dim=-1)
+        if (not self.training) and self.hard_at_eval:
+            idx = pred.argmax(dim=-1)
+            pred = torch.nn.functional.one_hot(
+                idx, num_classes=pred.shape[-1]
+            ).to(pred.dtype)
+        # (..., n_concepts, n_tasks, 3) -> (..., n_tasks, n_concepts, 3)
+        return pred.transpose(-3, -2)
+
+
+class DeepConceptReasoningLayer(torch.nn.Module):
+    """Execute a per-sample fuzzy logic rule to produce task probabilities (DCR).
+
+    Thin adapter over :func:`torch_concepts.nn.functional.logic_rule_eval`. It
+    takes the roles produced by :class:`RolesFromEmbedding` (one rule per
+    sample) and the concept truth degrees, evaluates the rule with the given
+    fuzzy ``semantic``, and returns a task probability by construction.
+
+    Args:
+        semantic: Fuzzy semantic used to evaluate the rule. Defaults to
+            :class:`CMRSemantic`, the semantic ``logic_rule_eval`` is built and
+            tested against.
+
+    References:
+        Barbiero et al. "Interpretable Neural-Symbolic Concept Reasoning",
+        ICML 2023. https://arxiv.org/abs/2304.14068
+    """
+
+    def __init__(self, semantic: Semantic = None):
+        super().__init__()
+        self.semantic = semantic if semantic is not None else CMRSemantic()
+
+    def forward(
+        self,
+        concepts: torch.Tensor,
+        roles: torch.Tensor,
+    ) -> torch.Tensor:
+        """Score the per-sample rule against the concept truth degrees.
+
+        Args:
+            concepts: Concept probabilities in [0, 1] of shape
+                ``(batch, n_concepts)``. Detached here, so no gradient flows
+                back to the concept encoder through this layer.
+            roles: Role probabilities of shape ``(batch, n_tasks, n_concepts,
+                3)`` ordered ``[pos, neg, irrelevant]``.
+
+        Returns:
+            torch.Tensor: Task probabilities of shape ``(batch, n_tasks)``.
+        """
+        # logic_rule_eval expects (batch, memory_size, n_concepts, n_tasks, 3);
+        # DCR has exactly one rule per sample, so memory_size == 1.
+        concept_weights = roles.unsqueeze(1).transpose(2, 3)
+        y = logic_rule_eval(
+            concept_weights,
+            concepts.detach(),
+            semantic=self.semantic,
+        )
+        # (batch, n_tasks, memory_size=1) -> (batch, n_tasks)
+        return y.squeeze(-1)
 
 
 class RuleConceptEmbeddingToConcept(BaseConceptLayer):

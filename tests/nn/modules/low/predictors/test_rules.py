@@ -175,5 +175,73 @@ class TestRuleConceptEmbeddingToConceptReconstruction(unittest.TestCase):
         self.assertFalse(torch.allclose(out_low, out_high))
 
 
+# ---------------------------------------------------------------------------
+# DCR: per-sample role generator and rule executor
+# ---------------------------------------------------------------------------
+from torch_concepts.nn.modules.low.predictors.rule import (  # noqa: E402
+    DeepConceptReasoningLayer,
+    RolesFromEmbedding,
+)
+
+
+def test_roles_from_embedding_shape_and_simplex():
+    layer = RolesFromEmbedding(n_tasks=2, n_concepts=3, embedding_size=8)
+    roles = layer(torch.randn(5, 3, 8))
+    assert roles.shape == (5, 2, 3, 3)
+    assert torch.allclose(roles.sum(dim=-1), torch.ones(5, 2, 3), atol=1e-5)
+    assert ((roles >= 0) & (roles <= 1)).all()
+
+
+def test_roles_from_embedding_hard_at_eval_is_one_hot():
+    layer = RolesFromEmbedding(
+        n_tasks=1, n_concepts=4, embedding_size=6, hard_at_eval=True
+    )
+    layer.eval()
+    roles = layer(torch.randn(2, 4, 6))
+    # exactly one role active per (task, concept)
+    assert torch.equal(roles.sum(dim=-1), torch.ones(2, 1, 4))
+    assert set(roles.unique().tolist()) <= {0.0, 1.0}
+
+
+def test_roles_from_embedding_soft_during_training():
+    layer = RolesFromEmbedding(
+        n_tasks=1, n_concepts=2, embedding_size=4, hard_at_eval=True
+    )
+    layer.train()
+    roles = layer(torch.randn(3, 2, 4))
+    assert set(roles.unique().tolist()) != {0.0, 1.0}  # soft while training
+
+
+def test_dcr_executor_output_shape_and_range():
+    layer = DeepConceptReasoningLayer()
+    concepts = torch.rand(5, 3)
+    roles = RolesFromEmbedding(n_tasks=2, n_concepts=3, embedding_size=8)(
+        torch.randn(5, 3, 8)
+    )
+    y = layer(concepts, roles)
+    assert y.shape == (5, 2)
+    assert ((y > 0) & (y < 1)).all()
+
+
+def test_dcr_executor_detaches_concepts():
+    layer = DeepConceptReasoningLayer()
+    concepts = torch.rand(4, 2, requires_grad=True)
+    roles = RolesFromEmbedding(n_tasks=1, n_concepts=2, embedding_size=4)(
+        torch.randn(4, 2, 4)
+    )
+    layer(concepts, roles).sum().backward()
+    assert concepts.grad is None  # concept path is detached in the rule head
+
+
+def test_dcr_executor_pure_positive_rule_is_identity():
+    # roles = all positive -> rule value equals the single concept truth
+    layer = DeepConceptReasoningLayer()
+    concepts = torch.tensor([[0.2]])
+    roles = torch.zeros(1, 1, 1, 3)
+    roles[..., 0] = 1.0
+    y = layer(concepts, roles)
+    assert torch.allclose(y, torch.tensor([[0.2]]), atol=1e-2)
+
+
 if __name__ == "__main__":
     unittest.main()
