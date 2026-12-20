@@ -38,7 +38,7 @@ from ...outputs import InferenceOutput
 from ...low.encoders.linear import LinearEmbeddingToConcept
 from ...low.sequential import Sequential
 from ...mid.distributions import DEFAULT_DIST_KWARGS
-from ...mid.variable import ConceptVariable, EmbeddingVariable, Variable
+from ...mid.variable import ConceptVariable, EmbeddingVariable
 
 class BaseModel(nn.Module, ABC):
     """Abstract base class for concept-based models.
@@ -290,14 +290,6 @@ class BaseModel(nn.Module, ABC):
 
         # Reject annotations that contain concept types this model cannot handle.
         self._validate_concept_types()
-
-    def distribution_of(self, variable: Variable) -> Type:
-        """Distribution class this model gives ``variable``'s CPD (by its type)."""
-        return self.variable_distributions[variable.type]
-
-    def dist_kwargs_of(self, variable: Variable) -> dict:
-        """Distribution keyword arguments this model gives ``variable``'s CPD."""
-        return dict(self.variable_dist_kwargs.get(self.distribution_of(variable), {}))
 
     # ------------------------------------------------------------------
     # Level factories (plate grouping) — shared by all concept models

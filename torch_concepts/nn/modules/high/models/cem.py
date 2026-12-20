@@ -175,24 +175,18 @@ class ConceptEmbeddingModel(BipartiteModel):
         )
         # embeddings → concepts: one score per state embedding (per group).
         c_encoders = [
-            ParametricCPD(
-                variable=cvar,
-                distribution=self.distribution_of(cvar),
-                dist_kwargs=self.dist_kwargs_of(cvar),
+            self.concept_cpd(
+                cvar,
                 parents=[evar],
-                parametrization=self._flexible_parametrization(
-                    variable=cvar,
-                    distribution=self.distribution_of(cvar),
-                    first=Sequential(
-                        LinearEmbeddingToConcept(
-                            in_embeddings=self.embedding_size,
-                            out_concepts=1,
-                        ),
-                        # Collapse the (n_concepts, 1) score dims -> n_concepts
-                        nn.Flatten(start_dim=-2),
+                first=Sequential(
+                    LinearEmbeddingToConcept(
+                        in_embeddings=self.embedding_size,
+                        out_concepts=1,
                     ),
-                    second="copy",
+                    # Collapse the (n_concepts, 1) score dims -> n_concepts
+                    nn.Flatten(start_dim=-2),
                 ),
+                second="copy",
             )
             for cvar, evar in zip(concepts, embeddings)
         ]
@@ -212,26 +206,20 @@ class ConceptEmbeddingModel(BipartiteModel):
                 "embeddings": torch.cat(list(embeddings.values()), dim=-2),
             }
 
-        predictors = ParametricCPD(
-            variable=tasks,
-            distribution=[self.distribution_of(tvar) for tvar in tasks],
-            dist_kwargs=[self.dist_kwargs_of(tvar) for tvar in tasks],
-            parents=[*concepts, *embeddings],
-            parametrization=[
-                self._flexible_parametrization(
-                    variable=tvar,
-                    distribution=self.distribution_of(tvar),
-                    first=MixConceptEmbeddingToConcept(
-                        in_concepts=reordered_axis,
-                        in_embeddings=self.embedding_size,
-                        out_concepts=tvar.size,
-                    ),
-                    second="copy",
-                )
-                for tvar in tasks
-            ],
-            aggregate=mix_parents,
-        )
+        predictors = [
+            self.concept_cpd(
+                tvar,
+                parents=[*concepts, *embeddings],
+                first=MixConceptEmbeddingToConcept(
+                    in_concepts=reordered_axis,
+                    in_embeddings=self.embedding_size,
+                    out_concepts=tvar.size,
+                ),
+                second="copy",
+                aggregate=mix_parents,
+            )
+            for tvar in tasks
+        ]
 
         return BayesianNetwork(
             variables=[input_var, latent_var, *embeddings, *concepts, *tasks],

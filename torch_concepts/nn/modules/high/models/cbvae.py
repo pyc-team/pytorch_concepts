@@ -341,24 +341,18 @@ class ConceptBottleneckVAE(DirectedGraphModel):
         )
         # embeddings → concepts: one score per state embedding (per group).
         c_encoders = [
-            ParametricCPD(
-                variable=cvar,
-                distribution=self.distribution_of(cvar),
-                dist_kwargs=self.dist_kwargs_of(cvar),
+            self.concept_cpd(
+                cvar,
                 parents=[evar],
-                parametrization=self._flexible_parametrization(
-                    variable=cvar,
-                    distribution=self.distribution_of(cvar),
-                    first=pyc.nn.Sequential(
-                        LinearEmbeddingToConcept(
-                            in_embeddings=self.embedding_size,
-                            out_concepts=1,
-                        ),
-                        # Collapse the (n_concepts, 1) score dims -> n_concepts
-                        nn.Flatten(start_dim=-2),
+                first=pyc.nn.Sequential(
+                    LinearEmbeddingToConcept(
+                        in_embeddings=self.embedding_size,
+                        out_concepts=1,
                     ),
-                    second="copy",
+                    # Collapse the (n_concepts, 1) score dims -> n_concepts
+                    nn.Flatten(start_dim=-2),
                 ),
+                second="copy",
             )
             for cvar, evar in zip(concepts, embeddings)
         ]

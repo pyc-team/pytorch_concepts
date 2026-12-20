@@ -19,7 +19,6 @@ from ...mid.graph.bayesian_network import BayesianNetwork
 from ...mid.inference.base import BaseInference
 from ...mid.inference.torch.deterministic import DeterministicInference
 from ...mid.variable import EmbeddingVariable
-from ...mid.activations import DefaultActivation
 from ...loss import PyCLoss, _concepts, _plain
 from ...outputs import InferenceOutput
 from ..base.bipartite import BipartiteModel
@@ -216,19 +215,15 @@ class ConceptMemoryReasoner(BipartiteModel):
         concepts = self.build_concept_variables(
             self.intermediate_concept_names, "concepts"
         )
-        concept_cpds = ParametricCPD(
-            concepts,
-            distribution=[self.distribution_of(c) for c in concepts],
-            dist_kwargs=[self.dist_kwargs_of(c) for c in concepts],
-            parents=[latent_var],
-            parametrization=[
-                {"probs": nn.Sequential(
-                    LinearEmbeddingToConcept(self.latent_size, c.size),
-                    DefaultActivation(c, "probs"),
-                )}
-                for c in concepts
-            ],
-        )
+        # Every head here is bound to ``probs`` (see ``param_for_discrete_var``).
+        concept_cpds = [
+            self.concept_cpd(
+                c,
+                parents=[latent_var],
+                first=LinearEmbeddingToConcept(self.latent_size, c.size),
+            )
+            for c in concepts
+        ]
         n_concepts = sum(c.size for c in concepts)
 
         tasks = self.build_concept_variables(self.task_names, "tasks")
@@ -296,22 +291,18 @@ class ConceptMemoryReasoner(BipartiteModel):
             }
 
         rule_embedding_size = selector.size + roles.size
-        task_cpd = ParametricCPD(
+        task_cpd = self.concept_cpd(
             tasks[0],
-            distribution=self.distribution_of(tasks[0]),
-            dist_kwargs=self.dist_kwargs_of(tasks[0]),
             parents=[*concepts, selector, roles],
-            # RuleConceptEmbeddingToConcept inherently computes probabilities;
-            # bind it explicitly to ``probs`` so no activation is applied.
-            parametrization={
-                "probs": RuleConceptEmbeddingToConcept(
-                    out_concepts=n_tasks,
-                    in_concepts=n_concepts,
-                    in_embeddings=rule_embedding_size,
-                    n_rules=self.n_rules,
-                    rec_weight=0.0,
-                )
-            },
+            first=RuleConceptEmbeddingToConcept(
+                out_concepts=n_tasks,
+                in_concepts=n_concepts,
+                in_embeddings=rule_embedding_size,
+                n_rules=self.n_rules,
+                rec_weight=0.0,
+            ),
+            # RuleConceptEmbeddingToConcept already computes probabilities.
+            activate=False,
             aggregate=aggregate_rule_inputs,
         )
 
@@ -321,22 +312,19 @@ class ConceptMemoryReasoner(BipartiteModel):
             type=tasks[0].type,
             shape=tasks[0].shape,
         )
-        rec_cpd = ParametricCPD(
+        rec_cpd = self.concept_cpd(
             rec_tasks,
-            distribution=self.distribution_of(rec_tasks),
-            dist_kwargs=self.dist_kwargs_of(rec_tasks),
             parents=[*concepts, selector, roles],
             # The same layer as the task head, at a non-zero reconstruction
             # weight: that weight is the only difference between the two paths.
-            parametrization={
-                "probs": RuleConceptEmbeddingToConcept(
-                    out_concepts=n_tasks,
-                    in_concepts=n_concepts,
-                    in_embeddings=rule_embedding_size,
-                    n_rules=self.n_rules,
-                    rec_weight=self.rec_weight,
-                )
-            },
+            first=RuleConceptEmbeddingToConcept(
+                out_concepts=n_tasks,
+                in_concepts=n_concepts,
+                in_embeddings=rule_embedding_size,
+                n_rules=self.n_rules,
+                rec_weight=self.rec_weight,
+            ),
+            activate=False,
             aggregate=aggregate_rule_inputs,
         )
 

@@ -435,7 +435,7 @@ class ConditionalVAE(DirectedGraphModel):
         # `scale_tril` needs the Cholesky factor's size*(size+1)//2 entries, while
         # everything else is one scalar per event element.
         def prior_heads(variable) -> dict:
-            sizes = spec_for(self.distribution_of(variable)).param_sizes
+            sizes = spec_for(self.variable_distributions[variable.type]).param_sizes
             if "loc" not in sizes:
                 # Discrete (probs/logits) or Delta (value) — a single head, and
                 # every candidate parameter has the same width.
@@ -447,17 +447,7 @@ class ConditionalVAE(DirectedGraphModel):
             }
 
         concept_cpds = [
-            ParametricCPD(
-                variable=cvar,
-                distribution=self.distribution_of(cvar),
-                dist_kwargs=self.dist_kwargs_of(cvar),
-                parents=[],
-                parametrization=self._flexible_parametrization(
-                    variable=cvar,
-                    distribution=self.distribution_of(cvar),
-                    **prior_heads(cvar),
-                ),
-            )
+            self.concept_cpd(cvar, parents=[], **prior_heads(cvar))
             for cvar in concepts
         ]
 

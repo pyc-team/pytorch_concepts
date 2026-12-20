@@ -78,10 +78,15 @@ class TestCBMInitialization(unittest.TestCase):
             annotations=self.ann,
             task_names=['task1'],
             variable_distributions={'binary': RelaxedBernoulli},
+            variable_dist_kwargs={RelaxedBernoulli: {'temperature': 0.7}},
         )
 
         self.assertEqual(model.variable_distributions['binary'], RelaxedBernoulli)
         self.assertEqual(model.variable_distributions['categorical'], OneHotCategorical)
+        # The CPDs are built in that family, with its keyword arguments.
+        task_cpd = model.pgm.factors[model.pgm.resolve('task1').name]
+        self.assertIs(task_cpd.distribution, RelaxedBernoulli)
+        self.assertEqual(task_cpd.dist_kwargs, {'temperature': 0.7})
     
     def test_init_with_backbone(self):
         """Test initialization with custom backbone (raw input -> latent)."""

@@ -32,7 +32,6 @@ from ...low.predictors.linear import LinearConceptToConcept
 from ...mid.inference.base import BaseInference
 from ...mid.inference.torch.deterministic import DeterministicInference
 from ...mid.graph.bayesian_network import BayesianNetwork
-from ...mid.factors.cpd import ParametricCPD
 from ...mid.distributions import DEFAULT_DIST_KWARGS
 from ..base.bipartite import BipartiteModel
 
@@ -123,11 +122,10 @@ class ConceptBottleneckModel(BipartiteModel):
         tasks. Each concept-side level is materialised by
         :meth:`~torch_concepts.nn.modules.high.base.model.BaseModel.build_concept_variables`
         as a list of concept variables — homogeneous concepts share a plate, the
-        rest are individual variables. ``ParametricCPD`` broadcasts over each list
-        to build one CPD per variable, with the parametrization built per variable
-        so every distribution family gets its correct parameter (e.g. ``logits``);
-        ``LazyConstructor`` then sizes each layer from the family's ``param_sizes``
-        and its parents' sizes.
+        rest are individual variables. :meth:`concept_cpd` builds one CPD per
+        variable, in the family its type gets, so every family gets its correct
+        parameter (e.g. ``logits``); ``LazyConstructor`` then sizes each layer
+        from the family's ``param_sizes`` and its parents' sizes.
         """
         input_var, latent_var, input_cpd, latent_cpd = self._input_latent_block()
 
@@ -135,41 +133,29 @@ class ConceptBottleneckModel(BipartiteModel):
         tasks = self.build_concept_variables(self.task_names, plate_name="tasks")
 
         # latent → concepts: one encoder per concept variable (per group).
-        encoders = ParametricCPD(
-            variable=concepts,
-            distribution=[self.distribution_of(c) for c in concepts],
-            dist_kwargs=[self.dist_kwargs_of(c) for c in concepts],
-            parents=[latent_var],
-            parametrization=[
-                self._flexible_parametrization(
-                    variable=c,
-                    distribution=self.distribution_of(c),
-                    first=LazyConstructor(LinearEmbeddingToConcept), # parameterization for the first parameter
-                    second=LazyConstructor(LinearEmbeddingToConcept), # parameterization for the second parameter
-                    # nn.Softplus() or ScaleTrilActivation will be 
-                    # attached automatically to the second head for continuous variables.
-                )
-                for c in concepts
-            ],
-        )
+        encoders = [
+            self.concept_cpd(
+                c,
+                parents=[latent_var],
+                first=LazyConstructor(LinearEmbeddingToConcept), # parameterization for the first parameter
+                second=LazyConstructor(LinearEmbeddingToConcept), # parameterization for the second parameter
+                # nn.Softplus() or ScaleTrilActivation will be
+                # attached automatically to the second head for continuous variables.
+            )
+            for c in concepts
+        ]
         # concepts → tasks: every concept group is a parent of every task. The predictors get
         # the parents' annotations, so their weights read by concept name (named_weight).
         parents = self.concept_annotations.subset([m for c in concepts for m in c.members])
-        predictors = ParametricCPD(
-            variable=tasks,
-            distribution=[self.distribution_of(t) for t in tasks],
-            dist_kwargs=[self.dist_kwargs_of(t) for t in tasks],
-            parents=concepts,
-            parametrization=[
-                self._flexible_parametrization(
-                    variable=t,
-                    distribution=self.distribution_of(t),
-                    first=LazyConstructor(LinearConceptToConcept, in_concepts=parents),
-                    second=LazyConstructor(LinearConceptToConcept, in_concepts=parents),
-                )
-                for t in tasks
-            ],
-        )
+        predictors = [
+            self.concept_cpd(
+                t,
+                parents=concepts,
+                first=LazyConstructor(LinearConceptToConcept, in_concepts=parents),
+                second=LazyConstructor(LinearConceptToConcept, in_concepts=parents),
+            )
+            for t in tasks
+        ]
 
         return BayesianNetwork(
             variables=[input_var, latent_var, *concepts, *tasks],

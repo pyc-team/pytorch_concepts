@@ -229,6 +229,32 @@ class DirectedGraphModel(GraphModel, ABC):
             f"{distribution.__name__} for variable {variable.name!r}."
         )
 
+    def concept_cpd(
+        self, variable, parents, first, second=None, activate=True, **kwargs
+    ) -> ParametricCPD:
+        """The CPD of ``variable``, in the family this model gives its type.
+
+        The family and its keyword arguments come from
+        :attr:`variable_distributions` and :attr:`variable_dist_kwargs`.
+
+        Args:
+            variable (Variable): The variable the CPD describes.
+            parents (list of Variable): Its parents.
+            first, second, activate: The heads, as in
+                :meth:`_flexible_parametrization`.
+            **kwargs: Further :class:`~torch_concepts.nn.ParametricCPD`
+                arguments, such as ``trunk`` or ``aggregate``.
+        """
+        family = self.variable_distributions[variable.type]
+        return ParametricCPD(
+            variable,
+            family,
+            self._flexible_parametrization(variable, family, first, second, activate),
+            parents=parents,
+            dist_kwargs=self.variable_dist_kwargs.get(family),
+            **kwargs,
+        )
+
     def _activate(self, variable, param, head, activate=True) -> nn.Module:
         """Compose ``head`` with :class:`~torch_concepts.nn.DefaultActivation` for ``param``.
 
