@@ -139,7 +139,7 @@ class ConceptBottleneckModel(BipartiteModel):
                 parents=[latent_var],
                 first=LazyConstructor(LinearEmbeddingToConcept), # parameterization for the first parameter
                 second=LazyConstructor(LinearEmbeddingToConcept), # parameterization for the second parameter
-                # nn.Softplus() or ScaleTrilActivation will be
+                # nn.Softplus() or TrilActivation will be
                 # attached automatically to the second head for continuous variables.
             )
             for c in concepts

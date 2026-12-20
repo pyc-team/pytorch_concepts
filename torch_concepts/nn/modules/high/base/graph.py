@@ -168,7 +168,7 @@ class DirectedGraphModel(GraphModel, ABC):
     def _flexible_parametrization(
         self, variable, distribution, first, second=None, activate=True
     ):
-        """Build a ``ParametricCPD`` parametrization dict for ``variable``'s family.
+        """Parametrization dict for a CPD of ``variable`` in family ``distribution``.
 
         Parameters
         ----------
@@ -240,7 +240,10 @@ class DirectedGraphModel(GraphModel, ABC):
         Args:
             variable (Variable): The variable the CPD describes.
             parents (list of Variable): Its parents.
-            first, second, activate: The heads, as in
+            first (nn.Module): Raw head of the family's main parameter.
+            second (nn.Module or str, optional): Raw scale head of a continuous
+                family, or ``'copy'`` for a copy of ``first``.
+            activate (bool): Give each head its parameter's activation, as in
                 :meth:`_flexible_parametrization`.
             **kwargs: Further :class:`~torch_concepts.nn.ParametricCPD`
                 arguments, such as ``trunk`` or ``aggregate``.

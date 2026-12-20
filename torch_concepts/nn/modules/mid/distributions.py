@@ -28,7 +28,7 @@ Adding a family is therefore a single registry entry rather than an edit spread
 across the models and every inference backend.
 
 A :class:`Variable` has a type (binary, categorical or continuous). Each CPD
-of that variable declares a distribution family for that type (a model 
+of that variable declares a distribution family for that type (a model
 and its variational guide can use different families for the same variable).
 
 A CPD's distribution **must** be one of the registered families:

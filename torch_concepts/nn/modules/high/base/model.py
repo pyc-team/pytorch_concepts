@@ -65,9 +65,7 @@ class BaseModel(nn.Module, ABC):
         Shape of the raw input: an int for flat features, or a tuple (e.g.
         ``(C, H, W)``) when a backbone consumes structured data.
     annotations : Annotations
-        Concept annotations containing variable names, cardinalities, and optional
-        distribution metadata. Distributions specify how the model represents each
-        concept (e.g., Bernoulli for binary, OneHotCategorical for multi-class).
+        Concept annotations: the names, cardinalities and types of the concepts.
     lightning : bool, default False
         If True, adds Lightning training capabilities (BaseLearner mixin).
         If False, works as a pure PyTorch module.
@@ -151,7 +149,6 @@ class BaseModel(nn.Module, ABC):
       concept's type (binary/categorical/continuous) to a distribution class;
       a subclass overrides these to change how it models a type, and a caller
       can override per instance with the ``variable_distributions`` argument.
-      Activations are derived from the distribution at inference time (not stored).
     - Subclasses must implement ``forward()``.
     - For Lightning training, set lightning=True. The BaseLearner mixin is
       automatically added via ``__new__``.
