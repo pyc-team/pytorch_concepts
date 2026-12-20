@@ -321,7 +321,7 @@ def test_pixels_keep_the_stored_range(tmp_path, pixels, photometric, bits, signe
 @pytest.mark.parametrize("data, match", [
     (_dicom([[1, 2]], "RGB"), "Expected monochrome"),
     (_dicom(np.zeros((2, 3, 4))), "single grayscale frame"),
-])
+], ids=["rgb", "volume"])
 def test_unexpected_images_are_refused(tmp_path, data, match):
     dataset = _one_image(str(tmp_path), data)
     with pytest.raises(ValueError, match=match):
