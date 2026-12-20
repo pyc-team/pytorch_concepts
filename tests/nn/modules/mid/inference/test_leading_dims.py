@@ -48,20 +48,21 @@ LEADINGS = [(6,), (2, 3), (3, 1, 2), (6, 1)]
 def net():
     """``x -> g`` (a plate of two binary members) ``-> y`` (binary) and ``n`` (Normal)."""
     torch.manual_seed(0)
-    x = EmbeddingVariable("x", distribution=Delta, size=4)
-    g = ConceptVariable("g", members=["m1", "m2"], distribution=dist.Bernoulli)
-    y = ConceptVariable("y", distribution=dist.Bernoulli, size=1)
-    n = ConceptVariable("n", distribution=dist.Normal, size=3)
+    x = EmbeddingVariable("x", size=4)
+    g = ConceptVariable("g", members=["m1", "m2"], type="binary")
+    y = ConceptVariable("y", type="binary", size=1)
+    n = ConceptVariable("n", type="continuous", size=3)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return BayesianNetwork(
             variables=[x, g, y, n],
             factors=[
-                ParametricCPD(variable=x, parametrization={"value": nn.Identity()}),
-                ParametricCPD(variable=g, parametrization={"logits": nn.Linear(4, 2)}, parents=[x]),
-                ParametricCPD(variable=y, parametrization={"logits": nn.Linear(2, 1)}, parents=[g]),
+                ParametricCPD(variable=x, distribution=Delta, parametrization={"value": nn.Identity()}),
+                ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(4, 2)}, parents=[x]),
+                ParametricCPD(variable=y, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(2, 1)}, parents=[g]),
                 ParametricCPD(
                     variable=n,
+                    distribution=dist.Normal,
                     parametrization={
                         "loc": nn.Linear(2, 3),
                         "scale": nn.Sequential(nn.Linear(2, 3), nn.Softplus()),
@@ -75,8 +76,8 @@ def net():
 @pytest.fixture
 def mrf():
     torch.manual_seed(0)
-    a = ConceptVariable("a", distribution=dist.Bernoulli, size=1)
-    b = ConceptVariable("b", distribution=dist.Bernoulli, size=1)
+    a = ConceptVariable("a", type="binary", size=1)
+    b = ConceptVariable("b", type="binary", size=1)
     return MarkovNetwork(
         variables=[a, b],
         factors=[
@@ -93,13 +94,13 @@ def mrf():
 def chain():
     """Two binary variables, small enough to enumerate and to sample from."""
     torch.manual_seed(1)
-    c1 = ConceptVariable("c1", distribution=dist.Bernoulli, size=1)
-    c2 = ConceptVariable("c2", distribution=dist.Bernoulli, size=1)
+    c1 = ConceptVariable("c1", type="binary", size=1)
+    c2 = ConceptVariable("c2", type="binary", size=1)
     return BayesianNetwork(
         variables=[c1, c2],
         factors=[
-            ParametricCPD(variable=c1, parametrization={"logits": LearnablePrior(1)}),
-            ParametricCPD(variable=c2, parametrization={"logits": nn.Linear(1, 1)}, parents=[c1]),
+            ParametricCPD(variable=c1, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(1)}),
+            ParametricCPD(variable=c2, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(1, 1)}, parents=[c1]),
         ],
     )
 
@@ -241,11 +242,11 @@ class TestTrailingSingletonLeading:
     @staticmethod
     def _model():
         torch.manual_seed(0)
-        x = EmbeddingVariable("x", distribution=Delta, size=3)
-        c = ConceptVariable("c", distribution=dist.Bernoulli, size=1)
+        x = EmbeddingVariable("x", size=3)
+        c = ConceptVariable("c", type="binary", size=1)
         return BayesianNetwork(variables=[x, c], factors=[
-            ParametricCPD(x, {"value": FixedPrior(torch.zeros(3))}),
-            ParametricCPD(c, {"logits": nn.Linear(3, 1)}, parents=[x]),
+            ParametricCPD(x, Delta, {"value": FixedPrior(torch.zeros(3))}),
+            ParametricCPD(c, dist.Bernoulli, {"logits": nn.Linear(3, 1)}, parents=[x]),
         ])
 
     @pytest.mark.parametrize("cls", [
@@ -339,9 +340,9 @@ class TestPyroVariationalLeadingDims:
     @staticmethod
     def _engine_and_pgm():
         torch.manual_seed(0)
-        x = EmbeddingVariable("x", distribution=Delta, size=3)
-        z = ConceptVariable("z", distribution=dist.Bernoulli, size=1)
-        y = ConceptVariable("y", distribution=dist.Bernoulli, size=1)
+        x = EmbeddingVariable("x", size=3)
+        z = ConceptVariable("z", type="binary", size=1)
+        y = ConceptVariable("y", type="binary", size=1)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             pgm = BayesianNetwork(
@@ -350,12 +351,12 @@ class TestPyroVariationalLeadingDims:
                     # Pyro traces the root (it does not clamp-and-skip observed
                     # roots the way the forward engines do), so the root CPD is
                     # actually called with no args — it needs a real prior.
-                    ParametricCPD(variable=x, parametrization=LearnablePrior(3)),
-                    ParametricCPD(variable=z, parametrization={"logits": nn.Linear(3, 1)}, parents=[x]),
-                    ParametricCPD(variable=y, parametrization={"logits": nn.Linear(1, 1)}, parents=[z]),
+                    ParametricCPD(variable=x, distribution=Delta, parametrization=LearnablePrior(3)),
+                    ParametricCPD(variable=z, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(3, 1)}, parents=[x]),
+                    ParametricCPD(variable=y, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(1, 1)}, parents=[z]),
                 ],
             )
-            guide = ParametricCPD(variable=z, parametrization={"logits": nn.Linear(3, 1)}, parents=[x])
+            guide = ParametricCPD(variable=z, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(3, 1)}, parents=[x])
             from torch_concepts.nn import VariationalInference
             eng = VariationalInference(pgm, latents={"z": guide})
         return eng, pgm

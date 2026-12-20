@@ -97,13 +97,13 @@ y_train, y_test = y[train], y[test]
 # lists, so every step uses one alarm head. ``GlobalScale`` with
 # ``learnable=False`` keeps ``sigma`` fixed, and the window is always observed,
 # so its prior is a placeholder.
-sensors = EmbeddingVariable("sensors", distribution=Delta, shape=(W, D))
+sensors = EmbeddingVariable("sensors", shape=(W, D))
 health = ConceptVariable(
     "health",
     members=["health_A", "health_B"],
-    distribution=Normal,
+    type="continuous",
 )
-alarm = ConceptVariable("alarm", distribution=Bernoulli)
+alarm = ConceptVariable("alarm", type="binary")
 
 encoder = torch.nn.Sequential(
     torch.nn.Flatten(-2),
@@ -118,6 +118,7 @@ noise = Sequential(GlobalScale(2, init=0.1, learnable=False), torch.nn.Softplus(
 alarm_head = LinearConceptToConcept(in_concepts=2, out_concepts=1)
 alarm_cpd = ParametricCPD(
     alarm,
+    Bernoulli,
     parents=[health],
     parametrization={"logits": alarm_head},
 )
@@ -131,9 +132,10 @@ dynamics = MLPConceptToConcept(
 model = DynamicBayesianNetwork(
     variables=[sensors, health, alarm],
     initial=[
-        ParametricCPD(sensors, parametrization=FixedPrior(torch.zeros(W, D))),
+        ParametricCPD(sensors, Delta, parametrization=FixedPrior(torch.zeros(W, D))),
         ParametricCPD(
             health,
+            Normal,
             parents=[sensors],
             parametrization={"loc": encoder, "scale": noise},
         ),
@@ -142,6 +144,7 @@ model = DynamicBayesianNetwork(
     transition=[
         ParametricCPD(
             health,
+            Normal,
             parents=[health.previous()],
             parametrization={"loc": dynamics, "scale": noise},
         ),

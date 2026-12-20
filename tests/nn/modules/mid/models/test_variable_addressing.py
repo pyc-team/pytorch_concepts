@@ -12,7 +12,7 @@ from torch_concepts.nn.modules.mid.factors.cpd import ParametricCPD
 
 
 def _plate():
-    return ConceptVariable("g", members=["m1", "m2", "m3"], distribution=dist.Bernoulli)
+    return ConceptVariable("g", members=["m1", "m2", "m3"], type="binary")
 
 
 class TestVariableAddressing:
@@ -69,8 +69,9 @@ class TestCPDDelegatorAgrees:
         g = _plate()
         cpd = ParametricCPD(
             variable=g,
+            distribution=dist.Bernoulli,
             parametrization={"probs": nn.Sequential(nn.Linear(2, 3), nn.Sigmoid())},
-            parents=[ConceptVariable("x", distribution=dist.Normal, size=2)],
+            parents=[ConceptVariable("x", type="continuous", size=2)],
         )
         v = torch.randn(5, 3, 1)
         obs = {"m1": torch.ones(5, 1)}

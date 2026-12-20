@@ -38,7 +38,6 @@ from typing import Dict, List, Set
 import torch
 
 from ...graph.bayesian_network import BayesianNetwork
-from ...distributions import spec_for
 from ....outputs import InferenceOutput
 from .ancestral import AncestralSamplingInference
 from .base import TorchBaseInference
@@ -113,15 +112,11 @@ class RejectionSampling(TorchBaseInference):
 
     def _require_discrete(self, names: List[str], role: str) -> None:
         for name in names:
-            v = self.pgm.resolve(name)  # a member's family is its plate's family
-            spec = spec_for(v.distribution, f"{self.name}: {name!r}")
-            if not spec.is_discrete:
+            if self.pgm.resolve(name).type == "continuous":
                 raise ValueError(
-                    f"{self.name}: {role} variable {name!r} has "
-                    f"distribution {v.distribution.__name__!r} which is not "
-                    "discrete. Exact equality matching needs a discrete family "
-                    "(Bernoulli / Categorical / OneHotCategorical, or their "
-                    "relaxed variants) for query/evidence variables."
+                    f"{self.name}: {role} variable {name!r} is continuous, not discrete. "
+                    "Exact equality matching needs binary or categorical "
+                    "query/evidence variables."
                 )
 
     def _require_tensor_values(self, d: Dict[str, object], role: str) -> None:

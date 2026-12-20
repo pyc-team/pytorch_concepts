@@ -52,18 +52,20 @@ y_train, y_test = y[:800], y[800:]
 # %%
 # Variables
 # ---------
-# Embeddings are deterministic (``Delta``); concepts are random variables.
-input_var = EmbeddingVariable("input", distribution=Delta, size=2)
-latent = EmbeddingVariable("latent", distribution=Delta, size=16)
-concepts = ConceptVariable("concepts", members=["C1", "C2"], distribution=Bernoulli)
-xor = ConceptVariable("xor", distribution=Bernoulli)
+# A variable declares the values it takes: embeddings are continuous (the
+# default for ``EmbeddingVariable``), concepts are binary.
+input_var = EmbeddingVariable("input", size=2)
+latent = EmbeddingVariable("latent", size=16)
+concepts = ConceptVariable("concepts", members=["C1", "C2"], type="binary")
+xor = ConceptVariable("xor", type="binary")
 
 # %%
 # Model
 # -----
-# Each CPD maps the values of its ``parents`` to the parameters of its
-# variable's distribution (here the logits of a Bernoulli). The root ``input``
-# gets a prior, but it is always observed.
+# Each CPD names its distribution and maps the values of its ``parents`` to
+# that distribution's parameters: ``Delta`` (a deterministic value) for the
+# embeddings, ``Bernoulli`` (through its logits) for the concepts. The root
+# ``input`` gets a prior, but it is always observed.
 encoder = torch.nn.Sequential(torch.nn.Linear(2, 16), torch.nn.LeakyReLU())
 concept_encoder = LinearEmbeddingToConcept(in_embeddings=16, out_concepts=2)
 task_predictor = LinearConceptToConcept(in_concepts=2, out_concepts=1)
@@ -71,15 +73,17 @@ task_predictor = LinearConceptToConcept(in_concepts=2, out_concepts=1)
 model = BayesianNetwork(
     variables=[input_var, latent, concepts, xor],
     factors=[
-        ParametricCPD(input_var, parents=[], parametrization=LearnablePrior(2)),
-        ParametricCPD(latent, parents=[input_var], parametrization=encoder),
+        ParametricCPD(input_var, Delta, parents=[], parametrization=LearnablePrior(2)),
+        ParametricCPD(latent, Delta, parents=[input_var], parametrization=encoder),
         ParametricCPD(
             concepts,
+            Bernoulli,
             parents=[latent],
             parametrization={"logits": concept_encoder},
         ),
         ParametricCPD(
             xor,
+            Bernoulli,
             parents=[concepts],
             parametrization={"logits": task_predictor},
         ),

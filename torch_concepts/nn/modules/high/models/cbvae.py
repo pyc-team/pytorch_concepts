@@ -178,8 +178,8 @@ class ConceptBottleneckVAE(DirectedGraphModel):
         self.pgm = self._build_model()
 
         # The guide q(z | input). Whether the engine's discrete draws are soft or
-        # hard is not set here: it follows from the concepts' declared family
-        # (see `variable_distributions`).
+        # hard is not set here: it follows from the family the model gives the
+        # concepts' CPDs (see `variable_distributions`).
         guide = {"latents": {"z": self._build_guide()}}
         self.setup_inference(
             inference,
@@ -266,10 +266,12 @@ class ConceptBottleneckVAE(DirectedGraphModel):
 
         return ParametricCPD(
             variable=z,
+            distribution=Normal,
             parents=[observed],
             trunk=self.encoder,
             parametrization=self._flexible_parametrization(
                 variable=z,
+                distribution=Normal,
                 first=nn.Linear(width, z.size),
                 second=nn.Linear(width, z.size),
             ),
@@ -291,8 +293,8 @@ class ConceptBottleneckVAE(DirectedGraphModel):
         """
 
         # --- variables ---
-        observed = EmbeddingVariable("input", distribution=Delta, shape=self.input_size)
-        latent = EmbeddingVariable("z", distribution=Normal, size=self.latent_size)
+        observed = EmbeddingVariable("input", shape=self.input_size)
+        latent = EmbeddingVariable("z", size=self.latent_size)
         # Concepts and their embeddings share the grouping, hence align 1:1.
         concepts = self.build_concept_variables(self.concept_names, plate_name="concepts")
         embeddings = self.build_concept_embedding_variables(
@@ -303,26 +305,19 @@ class ConceptBottleneckVAE(DirectedGraphModel):
         # The pre-defined concepts are incomplete in a generative setting, so the
         # bottleneck carries one extra, unsupervised context embedding.
         unknowns = [
-            EmbeddingVariable(
-                "unknown",
-                distribution=Delta,
-                shape=(1, self.embedding_size),
-            )
+            EmbeddingVariable("unknown", shape=(1, self.embedding_size))
         ] if self.use_unknown else []
         ordered_names = [m for cvar in concepts for m in cvar.members]
         reordered_axis = self.concept_annotations.subset(ordered_names)
         n_concepts = len(ordered_names)
-        mixing = EmbeddingVariable(
-            "mixing",
-            distribution=Delta,
-            shape=(n_concepts, self.embedding_size),
-        )
+        mixing = EmbeddingVariable("mixing", shape=(n_concepts, self.embedding_size))
     
 
         # --- factors ---
         # p(z) = N(0, I): fixed, not learned, so the guide has a fixed target.
         latent_cpd = ParametricCPD(
             latent,
+            Normal,
             parents=[],
             parametrization={
                 "loc": FixedPrior(torch.zeros(self.latent_size)),
@@ -332,6 +327,7 @@ class ConceptBottleneckVAE(DirectedGraphModel):
         # z -> embeddings: one context network per group.
         emb_encoders = ParametricCPD(
             variable=[*embeddings, *unknowns],
+            distribution=Delta,
             parents=[latent],
             parametrization=[
                 {"value": MLPEmbeddingEncoder(
@@ -347,9 +343,12 @@ class ConceptBottleneckVAE(DirectedGraphModel):
         c_encoders = [
             ParametricCPD(
                 variable=cvar,
+                distribution=self.distribution_of(cvar),
+                dist_kwargs=self.dist_kwargs_of(cvar),
                 parents=[evar],
                 parametrization=self._flexible_parametrization(
                     variable=cvar,
+                    distribution=self.distribution_of(cvar),
                     first=pyc.nn.Sequential(
                         LinearEmbeddingToConcept(
                             in_embeddings=self.embedding_size,
@@ -366,6 +365,7 @@ class ConceptBottleneckVAE(DirectedGraphModel):
 
         mixing_cpd = ParametricCPD(
             variable=mixing,
+            distribution=Delta,
             parents=[*concepts, *embeddings],
             parametrization={
                 "value": MixConceptEmbeddings(
@@ -389,6 +389,7 @@ class ConceptBottleneckVAE(DirectedGraphModel):
 
         decoder_cpd = ParametricCPD(
             variable=observed,
+            distribution=Delta,
             parents=[mixing, *unknowns, *(concepts if self.concepts_to_decoder else [])],
             parametrization={
                 'value': self.decoder

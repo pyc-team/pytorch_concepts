@@ -1,8 +1,8 @@
-"""Soft vs hard discrete draws, selected by the variable's **declared family**.
+"""Soft vs hard discrete draws, selected by the **CPD's family**.
 
-A variable declared ``Bernoulli`` / ``RelaxedBernoulli`` samples a soft Concrete
-value; declaring ``RelaxedBernoulliStraightThrough`` gives an exact bit with a
-soft gradient. No engine carries a flag for this.
+A ``Bernoulli`` / ``RelaxedBernoulli`` CPD samples a soft Concrete value; a
+``RelaxedBernoulliStraightThrough`` CPD gives an exact bit with a soft gradient.
+No engine carries a flag for this.
 
 The registry entries these rely on also fix a real trap: a straight-through class
 is a *subclass* of its plain relaxed base, so without its own ``SPECS`` key it
@@ -27,13 +27,20 @@ ST_BERNOULLI = pyro_dist.RelaxedBernoulliStraightThrough
 ST_CATEGORICAL = pyro_dist.RelaxedOneHotCategoricalStraightThrough
 
 
+def _cpd(family, type, size, parametrization=None):
+    """A CPD of ``family`` over a fresh variable."""
+    v = ConceptVariable("v", type=type, size=size)
+    return ParametricCPD(v, family, parametrization or nn.Identity())
+
+
 def _bernoulli_model(family):
     """x (delta) -> c (binary, size=4)."""
-    x = ConceptVariable("x", distribution=Delta, size=4)
-    c = ConceptVariable("c", distribution=family, size=4)
-    cpd_x = ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))})
+    x = ConceptVariable("x", type="continuous", size=4)
+    c = ConceptVariable("c", type="binary", size=4)
+    cpd_x = ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))})
     cpd_c = ParametricCPD(
         variable=c,
+        distribution=family,
         # Mid-range probs (near 0.5) so the relaxed draw isn't already pinned
         # near 0/1 by construction.
         parametrization=nn.Sequential(nn.Linear(4, 4), nn.Sigmoid()),
@@ -44,11 +51,12 @@ def _bernoulli_model(family):
 
 def _categorical_plate_model(family):
     """x (delta) -> g (plate: [m1, m2], categorical, cardinality 3)."""
-    x = ConceptVariable("x", distribution=Delta, size=4)
-    g = ConceptVariable("g", members=["m1", "m2"], distribution=family, size=3)
-    cpd_x = ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))})
+    x = ConceptVariable("x", type="continuous", size=4)
+    g = ConceptVariable("g", members=["m1", "m2"], type="categorical", size=3)
+    cpd_x = ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))})
     cpd_g = ParametricCPD(
         variable=g,
+        distribution=family,
         # `probs` must come back flat (*leading, size=6); softmax per member
         # (3-wide chunk) before flattening, so each member is its own simplex.
         parametrization={"probs": nn.Sequential(
@@ -61,11 +69,12 @@ def _categorical_plate_model(family):
 
 def _normal_model():
     """x (delta) -> n (normal, size=3); x is Delta itself."""
-    x = ConceptVariable("x", distribution=Delta, size=4)
-    n = ConceptVariable("n", distribution=dist.Normal, size=3)
-    cpd_x = ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))})
+    x = ConceptVariable("x", type="continuous", size=4)
+    n = ConceptVariable("n", type="continuous", size=3)
+    cpd_x = ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))})
     cpd_n = ParametricCPD(
         variable=n,
+        distribution=dist.Normal,
         parametrization={
             "loc": nn.Linear(4, 3),
             "scale": nn.Sequential(nn.Linear(4, 3), nn.Softplus()),
@@ -89,27 +98,27 @@ class TestRegistry:
 
 class TestSampleFrom:
     def test_plain_bernoulli_is_soft(self):
-        c = ConceptVariable("c", distribution=dist.Bernoulli, size=8)
+        c = _cpd(dist.Bernoulli, "binary", size=8)
         params = {"probs": torch.full((5, 8), 0.5)}
         torch.manual_seed(0)
         soft = sample_from(c, params, temperature=torch.tensor(1.0))
         assert not torch.all((soft == 0.0) | (soft == 1.0))
 
     def test_straight_through_bernoulli_is_exact(self):
-        c = ConceptVariable("c", distribution=ST_BERNOULLI, size=8)
+        c = _cpd(ST_BERNOULLI, "binary", size=8)
         params = {"probs": torch.full((5, 8), 0.5)}
         hard = sample_from(c, params, temperature=torch.tensor(1.0))
         assert torch.all((hard == 0.0) | (hard == 1.0))
 
     def test_straight_through_categorical_is_exact(self):
-        g = ConceptVariable("g", distribution=ST_CATEGORICAL, size=5)
+        g = _cpd(ST_CATEGORICAL, "categorical", size=5)
         params = {"probs": torch.softmax(torch.randn(6, 5), dim=-1)}
         hard = sample_from(g, params, temperature=torch.tensor(1.0))
         assert torch.all(hard.sum(-1) == 1.0)
         assert torch.all((hard == 0.0) | (hard == 1.0))
 
     def test_straight_through_gradient_is_nonzero(self):
-        c = ConceptVariable("c", distribution=ST_BERNOULLI, size=8)
+        c = _cpd(ST_BERNOULLI, "binary", size=8)
         logits = torch.zeros(5, 8, requires_grad=True)
         params = {"probs": torch.sigmoid(logits)}
         hard = sample_from(c, params, temperature=torch.tensor(1.0))
@@ -119,7 +128,8 @@ class TestSampleFrom:
         assert logits.grad.abs().sum() > 0
 
     def test_continuous_and_delta_are_unaffected(self):
-        n = ConceptVariable("n", distribution=dist.Normal, size=3)
+        normal = {"loc": nn.Identity(), "scale": nn.Identity()}
+        n = _cpd(dist.Normal, "continuous", size=3, parametrization=normal)
         params = {"loc": torch.randn(4, 3), "scale": torch.rand(4, 3) + 0.1}
         torch.manual_seed(0)
         first = sample_from(n, params, temperature=torch.tensor(1.0))
@@ -127,8 +137,8 @@ class TestSampleFrom:
         second = sample_from(n, params, temperature=torch.tensor(1.0))
         assert torch.equal(first, second)
 
-        d = ConceptVariable("d", distribution=Delta, size=3)
-        value = d.to_member(torch.randn(4, 3), "value")  # member layout, as a CPD reports it
+        d = _cpd(Delta, "continuous", size=3)
+        value = d.variable.to_member(torch.randn(4, 3), "value")  # member layout, as a CPD reports it
         assert torch.equal(
             sample_from(d, {"value": value}, temperature=torch.tensor(1.0)), value
         )

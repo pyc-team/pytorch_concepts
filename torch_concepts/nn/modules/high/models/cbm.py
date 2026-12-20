@@ -126,7 +126,7 @@ class ConceptBottleneckModel(BipartiteModel):
         rest are individual variables. ``ParametricCPD`` broadcasts over each list
         to build one CPD per variable, with the parametrization built per variable
         so every distribution family gets its correct parameter (e.g. ``logits``);
-        ``LazyConstructor`` then sizes each layer from the variable's ``param_sizes``
+        ``LazyConstructor`` then sizes each layer from the family's ``param_sizes``
         and its parents' sizes.
         """
         input_var, latent_var, input_cpd, latent_cpd = self._input_latent_block()
@@ -137,10 +137,13 @@ class ConceptBottleneckModel(BipartiteModel):
         # latent → concepts: one encoder per concept variable (per group).
         encoders = ParametricCPD(
             variable=concepts,
+            distribution=[self.distribution_of(c) for c in concepts],
+            dist_kwargs=[self.dist_kwargs_of(c) for c in concepts],
             parents=[latent_var],
             parametrization=[
                 self._flexible_parametrization(
                     variable=c,
+                    distribution=self.distribution_of(c),
                     first=LazyConstructor(LinearEmbeddingToConcept), # parameterization for the first parameter
                     second=LazyConstructor(LinearEmbeddingToConcept), # parameterization for the second parameter
                     # nn.Softplus() or ScaleTrilActivation will be 
@@ -154,10 +157,13 @@ class ConceptBottleneckModel(BipartiteModel):
         parents = self.concept_annotations.subset([m for c in concepts for m in c.members])
         predictors = ParametricCPD(
             variable=tasks,
+            distribution=[self.distribution_of(t) for t in tasks],
+            dist_kwargs=[self.dist_kwargs_of(t) for t in tasks],
             parents=concepts,
             parametrization=[
                 self._flexible_parametrization(
                     variable=t,
+                    distribution=self.distribution_of(t),
                     first=LazyConstructor(LinearConceptToConcept, in_concepts=parents),
                     second=LazyConstructor(LinearConceptToConcept, in_concepts=parents),
                 )

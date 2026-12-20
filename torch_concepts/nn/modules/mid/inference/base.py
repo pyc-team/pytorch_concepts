@@ -9,7 +9,6 @@ from typing import Callable, Dict, List, Optional, Tuple, Union
 import torch
 import torch.nn as nn
 
-from ..distributions import spec_for
 from ..factors.factor import _module_input_names
 from ..graph.probabilistic_model import ProbabilisticModel
 from ..variable import Variable
@@ -560,8 +559,8 @@ class BaseInference(nn.Module):
 
     @staticmethod
     def _label_type(variable: Variable, width: int) -> str:
-        """Concept type of one label, inferred from its owning variable and the label's width."""
-        if not spec_for(variable.distribution).is_discrete:
+        """Concept type of one label, from its owning variable and the label's width."""
+        if variable.type == "continuous":
             return "continuous"
         return "binary" if width == 1 else "categorical"
 

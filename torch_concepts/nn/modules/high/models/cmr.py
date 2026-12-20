@@ -218,6 +218,8 @@ class ConceptMemoryReasoner(BipartiteModel):
         )
         concept_cpds = ParametricCPD(
             concepts,
+            distribution=[self.distribution_of(c) for c in concepts],
+            dist_kwargs=[self.dist_kwargs_of(c) for c in concepts],
             parents=[latent_var],
             parametrization=[
                 {"probs": nn.Sequential(
@@ -236,7 +238,7 @@ class ConceptMemoryReasoner(BipartiteModel):
 
         selector = EmbeddingVariable(
             "rule_selector",
-            distribution=OneHotCategorical,
+            type="categorical",
             shape=(n_tasks, self.n_rules),
         )
         selector_network = (
@@ -252,6 +254,7 @@ class ConceptMemoryReasoner(BipartiteModel):
         )
         selector_cpd = ParametricCPD(
             selector,
+            distribution=OneHotCategorical,
             parents=[latent_var],
             parametrization={
                 "logits": nn.Sequential(
@@ -263,11 +266,12 @@ class ConceptMemoryReasoner(BipartiteModel):
 
         roles = EmbeddingVariable(
             "rule_roles",
-            distribution=OneHotCategorical,
+            type="categorical",
             shape=(n_tasks, self.n_rules, n_concepts, 3),
         )
         roles_cpd = ParametricCPD(
             roles,
+            distribution=OneHotCategorical,
             parents=[],
             parametrization={
                 "probs": RuleMemory(
@@ -294,6 +298,8 @@ class ConceptMemoryReasoner(BipartiteModel):
         rule_embedding_size = selector.size + roles.size
         task_cpd = ParametricCPD(
             tasks[0],
+            distribution=self.distribution_of(tasks[0]),
+            dist_kwargs=self.dist_kwargs_of(tasks[0]),
             parents=[*concepts, selector, roles],
             # RuleConceptEmbeddingToConcept inherently computes probabilities;
             # bind it explicitly to ``probs`` so no activation is applied.
@@ -312,11 +318,13 @@ class ConceptMemoryReasoner(BipartiteModel):
         rec_tasks = EmbeddingVariable(
             "tasks_with_rec",
             # The same quantity as ``tasks``, scored through a different head.
-            distribution=tasks[0].distribution,
+            type=tasks[0].type,
             shape=tasks[0].shape,
         )
         rec_cpd = ParametricCPD(
             rec_tasks,
+            distribution=self.distribution_of(rec_tasks),
+            dist_kwargs=self.dist_kwargs_of(rec_tasks),
             parents=[*concepts, selector, roles],
             # The same layer as the task head, at a non-zero reconstruction
             # weight: that weight is the only difference between the two paths.

@@ -19,14 +19,14 @@ from torch_concepts.distributions import Delta
 
 def _plate_task_model():
     """x -> concepts{c1,c2,c3} -> y."""
-    x = EmbeddingVariable("x", distribution=Delta, size=8)
-    concepts = ConceptVariable("concepts", members=["c1", "c2", "c3"], distribution=dist.Bernoulli)
-    y = ConceptVariable("y", distribution=dist.Bernoulli)
+    x = EmbeddingVariable("x", size=8)
+    concepts = ConceptVariable("concepts", members=["c1", "c2", "c3"], type="binary")
+    y = ConceptVariable("y", type="binary")
     factors = [
-        ParametricCPD(x, parametrization=LearnablePrior(8)),
-        ParametricCPD(concepts, parents=[x],
+        ParametricCPD(x, Delta, parametrization=LearnablePrior(8)),
+        ParametricCPD(concepts, dist.Bernoulli, parents=[x],
                       parametrization=nn.Sequential(nn.Linear(8, 3), nn.Sigmoid())),
-        ParametricCPD(y, parents=[concepts],
+        ParametricCPD(y, dist.Bernoulli, parents=[concepts],
                       parametrization=nn.Sequential(nn.Linear(3, 1), nn.Sigmoid())),
     ]
     return BayesianNetwork(variables=[x, concepts, y], factors=factors)
@@ -50,18 +50,18 @@ def test_member_evidence_forcing_moves_downstream_task():
 
 def _latent_guide_model():
     """x -> concepts{c1,c2} -> z (latent); guide q(z | c1)."""
-    x = EmbeddingVariable("x", distribution=Delta, size=6)
-    concepts = ConceptVariable("concepts", members=["c1", "c2"], distribution=dist.Bernoulli)
-    z = ConceptVariable("z", distribution=dist.Bernoulli)
+    x = EmbeddingVariable("x", size=6)
+    concepts = ConceptVariable("concepts", members=["c1", "c2"], type="binary")
+    z = ConceptVariable("z", type="binary")
     factors = [
-        ParametricCPD(x, parametrization=LearnablePrior(6)),
-        ParametricCPD(concepts, parents=[x],
+        ParametricCPD(x, Delta, parametrization=LearnablePrior(6)),
+        ParametricCPD(concepts, dist.Bernoulli, parents=[x],
                       parametrization=nn.Sequential(nn.Linear(6, 2), nn.Sigmoid())),
-        ParametricCPD(z, parents=[concepts],
+        ParametricCPD(z, dist.Bernoulli, parents=[concepts],
                       parametrization=nn.Sequential(nn.Linear(2, 1), nn.Sigmoid())),
     ]
     pgm = BayesianNetwork(variables=[x, concepts, z], factors=factors)
-    guide = ParametricCPD(z, parents=[concepts.member("c1")],
+    guide = ParametricCPD(z, dist.Bernoulli, parents=[concepts.member("c1")],
                           parametrization=nn.Sequential(nn.Linear(1, 1), nn.Sigmoid()))
     return pgm, guide
 

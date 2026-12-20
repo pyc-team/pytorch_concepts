@@ -42,25 +42,24 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     - :class:`~torch_concepts.ConceptVariable` — an interpretable, named variable (a concept or a
       task). A single call can declare several concepts at once.
     - :class:`~torch_concepts.EmbeddingVariable` — a vector-valued node (e.g. the raw input or a
-      latent representation), typically given a :class:`~torch_concepts.distributions.Delta`
-      distribution.
+      latent representation). It is continuous by default.
 
-    A variable is defined by its name, its ``distribution`` (torch.distributions), and
-    its ``size`` (scalar) or ``shape`` (multi-dimensional, e.g. an image tensor).
+    A variable is defined by its name, its ``type`` — the values it takes: ``"binary"``,
+    ``"categorical"`` or ``"continuous"`` — and its ``size`` (scalar) or ``shape``
+    (multi-dimensional, e.g. an image tensor). The distribution over those values is chosen by
+    the variable's CPD (see *Factors* below).
 
     .. code-block:: python
 
        import torch_concepts as pyc
-       from torch.distributions import Bernoulli, OneHotCategorical, Normal
        from torch_concepts import EmbeddingVariable, ConceptVariable
-       from torch_concepts.distributions import Delta
 
-       input_var = EmbeddingVariable("input", distribution=Delta, shape=(3, 224, 224))  # RGB image
-       latent_var = EmbeddingVariable("latent", distribution=Delta, size=64)
-       smoking  = ConceptVariable("smoking",  distribution=Bernoulli)
-       genotype = ConceptVariable("genotype", distribution=OneHotCategorical, size=3)
-       tar      = ConceptVariable("tar",      distribution=Normal)
-       cancer   = ConceptVariable("cancer",   distribution=Bernoulli)
+       input_var = EmbeddingVariable("input", shape=(3, 224, 224))  # RGB image
+       latent_var = EmbeddingVariable("latent", size=64)
+       smoking  = ConceptVariable("smoking",  type="binary")
+       genotype = ConceptVariable("genotype", type="categorical", size=3)
+       tar      = ConceptVariable("tar",      type="continuous")
+       cancer   = ConceptVariable("cancer",   type="binary")
 
     Passing a list of names creates **independent variables** (one node per concept in the
     graph). To group several concepts under a **single node** — one factor covers all of them
@@ -69,7 +68,7 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     .. code-block:: python
 
        # One graph node; members are addressed individually for fine-grained parent wiring
-       binary_concepts = ConceptVariable("binary_concepts", distribution=Bernoulli,
+       binary_concepts = ConceptVariable("binary_concepts", type="binary",
                                          members=["smoking", "cancer"])
 
        smoking_handle = binary_concepts.member("smoking")   # parent handle for downstream factors
@@ -89,8 +88,12 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     |pyc_logo| PyC or |pytorch_logo| PyTorch module. Support for undirected factors (potentials)
     is planned for the near future.
 
-    Each ``ParametricCPD`` declares its ``parents``, which is exactly how the directed graph
-    structure is defined. The ``parametrization`` dict keys must match the distribution's
+    Each ``ParametricCPD`` names its distribution — a ``torch.distributions`` class that can
+    describe its variable's type, such as ``Bernoulli`` for a binary variable or
+    :class:`~torch_concepts.distributions.Delta` for a deterministic continuous one — and
+    declares its ``parents``, which is exactly how the directed graph structure is defined.
+    The same variable can get a different family in another CPD, e.g. in a variational guide.
+    The ``parametrization`` dict keys must match the distribution's
     constructor arguments (e.g., ``logits`` for a Bernoulli distribution). Parent-less (root) variables use a prior such as
     :class:`~torch_concepts.nn.LearnablePrior`.
 
@@ -98,47 +101,55 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     distribution verbatim, so it must already lie in that parameter's domain — ``probs`` in
     ``[0, 1]``, ``scale`` positive, and so on. Rather than remembering which squashing function
     each parameter wants, compose a raw layer with
-    ``DefaultActivation(variable, param)``, which reads the family's standard choice: a sigmoid 
-    for a ``Bernoulli``'s ``probs``, a softmax for a ``OneHotCategorical``'s, a softplus for a 
-    ``Normal``'s ``scale``, and the identity for an unconstrained parameter such as ``logits`` or ``loc``. 
+    ``DefaultActivation(variable, param)``, which reads the standard choice for the variable's
+    type: a sigmoid for a binary variable's ``probs``, a softmax for a categorical one's, a
+    softplus for a continuous one's ``scale``, and the identity for an unconstrained parameter
+    such as ``logits`` or ``loc``.
 
     .. code-block:: python
 
+       from torch.distributions import Bernoulli, OneHotCategorical, Normal
+       from torch_concepts.distributions import Delta
        from torch_concepts.nn import (ParametricCPD, LearnablePrior, Sequential, DefaultActivation,
                                       LinearConceptToConcept, LinearEmbeddingToConcept)
        import torch.nn as nn
 
        # Input —> root, generally provided as evidence at inference time
        input_cpd = ParametricCPD(
-            input_var, 
+            input_var,
+            Delta,
             parents=[], 
             parametrization=LearnablePrior(size=1)
         )
 
        # Latent | Input —> Delta (deterministic backbone)
        latent_cpd = ParametricCPD(
-           latent_var, 
+           latent_var,
+           Delta,
            parents=[input_var], 
            parametrization=nn.Sequential(nn.Flatten(), nn.Linear(3 * 224 * 224, 64), nn.ReLU())
        )
 
        # Genotype | Latent —> OneHotCategorical, parametrize logits
        genotype_cpd = ParametricCPD(
-           genotype, 
+           genotype,
+           OneHotCategorical,
            parents=[latent_var],
            parametrization={'logits': LinearEmbeddingToConcept(in_embeddings=64, out_concepts=3)},
        )
 
        # Smoking | Genotype —> Bernoulli, parametrize logits
        smoking_cpd = ParametricCPD(
-           smoking, 
+           smoking,
+           Bernoulli,
            parents=[genotype],
            parametrization={'logits': LinearConceptToConcept(in_concepts=3, out_concepts=1)},
        )
 
        # Tar | Smoking —> Normal, both loc and scale must be parametrized; scale must be positive
        tar_cpd = ParametricCPD(
-           tar, 
+           tar,
+           Normal,
            parents=[smoking],
            parametrization={
                'loc':   LinearConceptToConcept(in_concepts=1, out_concepts=1),
@@ -149,7 +160,8 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
 
        # Cancer | Genotype, Tar —> Bernoulli, parametrize logits
        cancer_cpd = ParametricCPD(
-           cancer, 
+           cancer,
+           Bernoulli,
            parents=[genotype, tar],
            parametrization={'logits': LinearConceptToConcept(in_concepts=4, out_concepts=1)},
        )
@@ -230,17 +242,17 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
            ParametricCPD, BayesianNetwork, DeterministicInference, LearnablePrior,
        )
 
-       x_var = EmbeddingVariable("x", distribution=Delta, size=16)
-       c_var = ConceptVariable(["c1", "c2"], distribution=Bernoulli)
-       y_var = ConceptVariable("y", distribution=Bernoulli)
+       x_var = EmbeddingVariable("x", size=16)
+       c_var = ConceptVariable(["c1", "c2"], type="binary")
+       y_var = ConceptVariable("y", type="binary")
 
        model = BayesianNetwork(
            variables=[x_var, *c_var, y_var],
            factors=[
-               ParametricCPD(x_var, parents=[], parametrization=LearnablePrior(size=1)),
-               ParametricCPD(c_var, parents=[x_var],
+               ParametricCPD(x_var, Delta, parents=[], parametrization=LearnablePrior(size=1)),
+               ParametricCPD(c_var, Bernoulli, parents=[x_var],
                              parametrization={'logits': LinearEmbeddingToConcept(16, out_concepts=1)}),
-               ParametricCPD(y_var, parents=[*c_var],
+               ParametricCPD(y_var, Bernoulli, parents=[*c_var],
                              parametrization={'logits': LinearConceptToConcept(2, out_concepts=1)}),
            ],
        )

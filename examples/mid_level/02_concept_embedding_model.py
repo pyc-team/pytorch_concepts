@@ -55,11 +55,11 @@ y_train, y_test = y[:800], y[800:]
 # ``embeddings`` holds one embedding per concept, shape (2, 8). PyC's
 # ``Sequential`` passes the CPD's named inputs (``embeddings=...``) to its
 # first layer.
-input_var = EmbeddingVariable("input", distribution=Delta, size=2)
-latent = EmbeddingVariable("latent", distribution=Delta, size=16)
-embeddings = EmbeddingVariable("embeddings", distribution=Delta, shape=(2, 8))
-concepts = ConceptVariable("concepts", members=["C1", "C2"], distribution=Bernoulli)
-xor = ConceptVariable("xor", distribution=Bernoulli)
+input_var = EmbeddingVariable("input", size=2)
+latent = EmbeddingVariable("latent", size=16)
+embeddings = EmbeddingVariable("embeddings", shape=(2, 8))
+concepts = ConceptVariable("concepts", members=["C1", "C2"], type="binary")
+xor = ConceptVariable("xor", type="binary")
 
 encoder = torch.nn.Sequential(torch.nn.Linear(2, 16), torch.nn.LeakyReLU())
 embedder = torch.nn.Sequential(
@@ -80,16 +80,18 @@ task_predictor = MixConceptEmbeddingToConcept(
 model = BayesianNetwork(
     variables=[input_var, latent, embeddings, concepts, xor],
     factors=[
-        ParametricCPD(input_var, parents=[], parametrization=LearnablePrior(2)),
-        ParametricCPD(latent, parents=[input_var], parametrization=encoder),
-        ParametricCPD(embeddings, parents=[latent], parametrization=embedder),
+        ParametricCPD(input_var, Delta, parents=[], parametrization=LearnablePrior(2)),
+        ParametricCPD(latent, Delta, parents=[input_var], parametrization=encoder),
+        ParametricCPD(embeddings, Delta, parents=[latent], parametrization=embedder),
         ParametricCPD(
             concepts,
+            Bernoulli,
             parents=[embeddings],
             parametrization={"logits": concept_encoder},
         ),
         ParametricCPD(
             xor,
+            Bernoulli,
             parents=[concepts, embeddings],
             parametrization={"logits": task_predictor},
         ),

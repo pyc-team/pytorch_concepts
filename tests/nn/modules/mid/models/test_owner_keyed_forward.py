@@ -15,17 +15,17 @@ from torch_concepts.distributions import Delta
 
 def _model():
     """x -> concepts{c1,c2,c3} ; y <- whole plate ; y1 <- member c1 only."""
-    x = EmbeddingVariable("x", distribution=Delta, size=4)
-    concepts = ConceptVariable("concepts", members=["c1", "c2", "c3"], distribution=dist.Bernoulli)
-    y = ConceptVariable("y", distribution=dist.Bernoulli)
-    y1 = ConceptVariable("y1", distribution=dist.Bernoulli)
+    x = EmbeddingVariable("x", size=4)
+    concepts = ConceptVariable("concepts", members=["c1", "c2", "c3"], type="binary")
+    y = ConceptVariable("y", type="binary")
+    y1 = ConceptVariable("y1", type="binary")
     factors = [
-        ParametricCPD(x, parametrization=LearnablePrior(4)),
-        ParametricCPD(concepts, parents=[x],
+        ParametricCPD(x, Delta, parametrization=LearnablePrior(4)),
+        ParametricCPD(concepts, dist.Bernoulli, parents=[x],
                       parametrization=nn.Sequential(nn.Linear(4, 3), nn.Sigmoid())),
-        ParametricCPD(y, parents=[concepts],
+        ParametricCPD(y, dist.Bernoulli, parents=[concepts],
                       parametrization=nn.Sequential(nn.Linear(3, 1), nn.Sigmoid())),
-        ParametricCPD(y1, parents=[concepts.member("c1")],
+        ParametricCPD(y1, dist.Bernoulli, parents=[concepts.member("c1")],
                       parametrization=nn.Sequential(nn.Linear(1, 1), nn.Sigmoid())),
     ]
     return BayesianNetwork(variables=[x, concepts, y, y1], factors=factors)

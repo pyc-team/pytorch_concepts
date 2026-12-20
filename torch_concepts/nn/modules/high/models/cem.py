@@ -37,6 +37,7 @@ from ...mid.inference.base import BaseInference
 from ...mid.inference.torch.deterministic import DeterministicInference
 from ...mid.graph.bayesian_network import BayesianNetwork
 from ...mid.factors.cpd import ParametricCPD
+from .....distributions import Delta
 from ...mid.distributions import DEFAULT_DIST_KWARGS
 from ..base.bipartite import BipartiteModel
 
@@ -161,6 +162,7 @@ class ConceptEmbeddingModel(BipartiteModel):
         # group's (n_states, embedding_size) matrix.
         emb_encoders = ParametricCPD(
             variable=embeddings,
+            distribution=Delta,
             parents=[latent_var],
             parametrization=[
                 {"value": LinearEmbeddingEncoder(
@@ -175,9 +177,12 @@ class ConceptEmbeddingModel(BipartiteModel):
         c_encoders = [
             ParametricCPD(
                 variable=cvar,
+                distribution=self.distribution_of(cvar),
+                dist_kwargs=self.dist_kwargs_of(cvar),
                 parents=[evar],
                 parametrization=self._flexible_parametrization(
                     variable=cvar,
+                    distribution=self.distribution_of(cvar),
                     first=Sequential(
                         LinearEmbeddingToConcept(
                             in_embeddings=self.embedding_size,
@@ -209,10 +214,13 @@ class ConceptEmbeddingModel(BipartiteModel):
 
         predictors = ParametricCPD(
             variable=tasks,
+            distribution=[self.distribution_of(tvar) for tvar in tasks],
+            dist_kwargs=[self.dist_kwargs_of(tvar) for tvar in tasks],
             parents=[*concepts, *embeddings],
             parametrization=[
                 self._flexible_parametrization(
                     variable=tvar,
+                    distribution=self.distribution_of(tvar),
                     first=MixConceptEmbeddingToConcept(
                         in_concepts=reordered_axis,
                         in_embeddings=self.embedding_size,

@@ -68,10 +68,7 @@ def test_cmr_cpd_parametrizations_match_layer_output_domains():
     assert set(factors["tasks_with_rec"].parametrization) == {"probs"}
     # The reconstruction head scores the same quantity as the task head, so it
     # must not drift to a different family.
-    assert (
-        factors["tasks_with_rec"].variable.distribution
-        == factors["tasks"].variable.distribution
-    )
+    assert factors["tasks_with_rec"].distribution == factors["tasks"].distribution
 
 
 def test_cmr_rejects_invalid_selector_reset_interval():

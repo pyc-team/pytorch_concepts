@@ -18,6 +18,7 @@ import torch.distributions as dist
 import torch.nn as nn
 
 from ..distributions import spec_for
+from ..factors.cpd import ParametricCPD
 from ..graph.probabilistic_model import ProbabilisticModel
 from ..variable import Variable
 
@@ -122,10 +123,10 @@ def enumerable_cardinality(variable: Variable) -> int:
     :class:`~torch_concepts.nn.PgmpyVariableElimination`) to size the state axis
     of a variable's messages and to build a factor's log-potential table.
 
-    - Bernoulli-family with ``size == 1`` -> ``2`` (states ``0`` and ``1``).
-    - Categorical/OneHot-family -> ``variable.size`` (one state per class).
+    - ``'binary'`` with ``size == 1`` -> ``2`` (states ``0`` and ``1``).
+    - ``'categorical'`` -> ``variable.size`` (one state per class).
 
-    The per-family answer comes from ``DistributionSpec.state_count``.
+    Read off the variable's type, for Bayesian and Markov networks alike.
 
     Parameters
     ----------
@@ -140,26 +141,25 @@ def enumerable_cardinality(variable: Variable) -> int:
     Raises
     ------
     ValueError
-        If the variable cannot be enumerated — either a ``size > 1``
-        Bernoulli (a set of independent bits, not one variable) or a
-        non-discrete family such as ``Normal`` or ``Delta``.
+        If the variable cannot be enumerated — either a ``size > 1`` binary
+        variable (a set of independent bits, not one variable) or a continuous
+        one.
     """
-    D = variable.distribution
-    spec = spec_for(D, f"Variable {variable.name!r}")
-    if spec.is_enumerable:
-        card = spec.state_count(variable.size)
-        if card is not None:
-            return card
+    if variable.type == "categorical":
+        return variable.size
+    if variable.type == "binary":
+        if variable.size == 1:
+            return 2
         raise ValueError(
-            f"Variable {variable.name!r}: a size>1 {D.__name__} is a set of "
+            f"Variable {variable.name!r}: a size>1 binary variable is a set of "
             "independent bits, not a single enumerable variable. Model each bit "
-            "as its own binary variable, or use a Categorical/OneHotCategorical."
+            "as its own binary variable, or use a categorical one."
         )
     raise ValueError(
-        f"Variable {variable.name!r}: distribution {D.__name__} is not discretely "
+        f"Variable {variable.name!r}: a continuous variable is not discretely "
         "enumerable, so it cannot be a free (queried/latent) variable under an "
         "enumeration-based engine (belief propagation, variable elimination). "
-        "Observe it as evidence, or use a discrete distribution."
+        "Observe it as evidence, or declare it binary or categorical."
     )
 
 
@@ -232,6 +232,7 @@ def factor_table(
     are now taken over ``grid * leading`` rows rather than ``leading``. Such
     a module makes ``log_potential`` batch-dependent, which is outside the
     factor contract to begin with.
+
     """
     free_cards = [enumerable_cardinality(handles[m]) for m in free_variables]
     if not free_cards:
@@ -363,8 +364,8 @@ def make_temperature_schedule(
 
 
 #: Hard counterpart of each relaxed family. The estimators draw *exact*
-#: samples so that equality matching works, even from a variable declared with
-#: a Concrete/relaxed family for gradient flow.
+#: samples so that equality matching works, even from a CPD given a
+#: Concrete/relaxed family for gradient flow.
 EXACT_FAMILY: Dict[type, type] = {
     dist.RelaxedBernoulli: dist.Bernoulli,
     dist.RelaxedOneHotCategorical: dist.OneHotCategorical,
@@ -408,27 +409,27 @@ def build_in_member_layout(
 
 
 def build_distribution(
-    variable: Variable,
+    cpd: ParametricCPD,
     params: Dict[str, torch.Tensor],
     family: Optional[type] = None,
 ) -> dist.Distribution:
-    """Build the exact distribution declared by ``variable``.
+    """Build the exact distribution of ``cpd``'s variable, given ``params``.
 
     ``family`` overrides which distribution class is built — how an estimator
-    asks for a *hard* draw from a variable declared with a relaxed family (see
-    :data:`EXACT_FAMILY`). ``variable.dist_kwargs`` (a Concrete family's
-    temperature) belongs to the declared family, so it is dropped when the
+    asks for a *hard* draw from a CPD with a relaxed family (see
+    :data:`EXACT_FAMILY`). ``cpd.dist_kwargs`` (a Concrete family's
+    temperature) belongs to the CPD's own family, so it is dropped when the
     family is overridden.
 
     The result always has ``batch_shape == (*leading,)`` and
     ``event_shape == (n_members, *member_shape)``, so ``log_prob`` returns one
     score per leading element and a draw comes back in the member layout.
     """
-    D = family if family is not None else variable.distribution
-    dist_kwargs = {} if family is not None else variable.dist_kwargs
-    spec = spec_for(D, f"Variable {variable.name!r}")
+    D = family if family is not None else cpd.distribution
+    dist_kwargs = {} if family is not None else cpd.dist_kwargs
+    spec = spec_for(D, f"Variable {cpd.variable.name!r}")
     return build_in_member_layout(
-        variable, spec, params, lambda p: D(**p, **dist_kwargs)
+        cpd.variable, spec, params, lambda p: D(**p, **dist_kwargs)
     )
 
 
@@ -482,7 +483,6 @@ def unpack_plates(pgm: ProbabilisticModel) -> ProbabilisticModel:
         module ties its whole scope together, so those members are not
         separable; declare them as individual variables instead.
     """
-    from ..factors.cpd import ParametricCPD
     from ..factors.potential import ParametricPotential
     from ..graph.bayesian_network import BayesianNetwork
 
@@ -543,6 +543,8 @@ def unpack_plates(pgm: ProbabilisticModel) -> ProbabilisticModel:
                     parents=parents,
                     aggregate=factor._aggregate_arg,
                     trunk=factor.trunk,
+                    distribution=factor.distribution,
+                    dist_kwargs=factor.dist_kwargs,
                 )
             )
             continue
@@ -560,6 +562,8 @@ def unpack_plates(pgm: ProbabilisticModel) -> ProbabilisticModel:
                 parents=parents,
                 aggregate=factor._aggregate_arg,
                 trunk=factor.trunk,
+                distribution=factor.distribution,
+                dist_kwargs=factor.dist_kwargs,
             ))
 
     # A subclass, such as DynamicBayesianNetwork, may take other arguments: rebuild the base class.

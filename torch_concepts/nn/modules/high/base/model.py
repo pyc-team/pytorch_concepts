@@ -33,13 +33,12 @@ import torch.nn.functional as F
 
 from .....annotations import Annotations
 from .....tensor import AnnotatedTensor
-from .....distributions import Delta
 from ...utils import with_training_mode
 from ...outputs import InferenceOutput
 from ...low.encoders.linear import LinearEmbeddingToConcept
 from ...low.sequential import Sequential
 from ...mid.distributions import DEFAULT_DIST_KWARGS
-from ...mid.variable import _DEFAULT_DISTRIBUTIONS, ConceptVariable, EmbeddingVariable
+from ...mid.variable import ConceptVariable, EmbeddingVariable, Variable
 
 class BaseModel(nn.Module, ABC):
     """Abstract base class for concept-based models.
@@ -216,7 +215,11 @@ class BaseModel(nn.Module, ABC):
     #: Distributions are a model concern; a subclass
     #: overrides this to change how it models a type, and a caller can override it
     #: per instance with the ``variable_distributions`` constructor arg.
-    variable_distributions: Dict[str, Type] = dict(_DEFAULT_DISTRIBUTIONS)
+    variable_distributions: Dict[str, Type] = {
+        "binary": torch.distributions.Bernoulli,
+        "categorical": torch.distributions.OneHotCategorical,
+        "continuous": torch.distributions.Normal,
+    }
     #: Default keyword arguments per distribution class (e.g. relaxation temperature).
     variable_dist_kwargs: Dict[Type, dict] = dict(DEFAULT_DIST_KWARGS)
 
@@ -288,13 +291,13 @@ class BaseModel(nn.Module, ABC):
         # Reject annotations that contain concept types this model cannot handle.
         self._validate_concept_types()
 
-    def distribution_of(self, name: str) -> Type:
-        """Distribution class this model uses for concept ``name`` (by its type)."""
-        return self.variable_distributions[self.concept_annotations.concept(name).type]
+    def distribution_of(self, variable: Variable) -> Type:
+        """Distribution class this model gives ``variable``'s CPD (by its type)."""
+        return self.variable_distributions[variable.type]
 
-    def dist_kwargs_of(self, name: str) -> dict:
-        """Distribution keyword arguments this model uses for concept ``name``."""
-        return dict(self.variable_dist_kwargs.get(self.distribution_of(name), {}))
+    def dist_kwargs_of(self, variable: Variable) -> dict:
+        """Distribution keyword arguments this model gives ``variable``'s CPD."""
+        return dict(self.variable_dist_kwargs.get(self.distribution_of(variable), {}))
 
     # ------------------------------------------------------------------
     # Level factories (plate grouping) — shared by all concept models
@@ -350,8 +353,7 @@ class BaseModel(nn.Module, ABC):
         return ConceptVariable(
             names=name,
             members=list(members),
-            distribution=self.distribution_of(c0.name),
-            dist_kwargs=self.dist_kwargs_of(c0.name),
+            type=c0.type,
             size=c0.cardinality,
         )
 
@@ -360,8 +362,7 @@ class BaseModel(nn.Module, ABC):
         c = self.concept_annotations.concept(name)
         return ConceptVariable(
             names=c.name,
-            distribution=self.distribution_of(c.name),
-            dist_kwargs=self.dist_kwargs_of(c.name),
+            type=c.type,
             size=c.cardinality,
         )
 
@@ -419,7 +420,7 @@ class BaseModel(nn.Module, ABC):
                 name = name_fmt.format(name)
                 c = self.concept_annotations.concept(members[0])
                 shape = (c.cardinality, embedding_size)
-            out.append(EmbeddingVariable(name, distribution=Delta, shape=shape))
+            out.append(EmbeddingVariable(name, shape=shape))
         return out
 
     def _setup_backbone(

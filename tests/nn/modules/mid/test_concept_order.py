@@ -12,7 +12,7 @@ from torch_concepts.nn import (BayesianNetwork, ConceptVariable, DeterministicIn
 
 
 def _plate():
-    return ConceptVariable("c", distribution=Bernoulli, members=["a", "b", "d"])
+    return ConceptVariable("c", type="binary", members=["a", "b", "d"])
 
 
 def _names(labels):
@@ -24,27 +24,27 @@ def _head(labels):
 
 
 def test_cpd_accepts_a_layer_built_in_parent_order():
-    c, y = _plate(), ConceptVariable("y", distribution=Bernoulli)
-    ParametricCPD(y, parents=[c], parametrization=_head(["a", "b", "d"]))
-    ParametricCPD(y, parents=[c.member("d"), c.member("a")], parametrization=_head(["d", "a"]))
+    c, y = _plate(), ConceptVariable("y", type="binary")
+    ParametricCPD(y, Bernoulli, parents=[c], parametrization=_head(["a", "b", "d"]))
+    ParametricCPD(y, Bernoulli, parents=[c.member("d"), c.member("a")], parametrization=_head(["d", "a"]))
 
 
 def test_cpd_rejects_a_layer_built_in_another_order():
-    c, y = _plate(), ConceptVariable("y", distribution=Bernoulli)
+    c, y = _plate(), ConceptVariable("y", type="binary")
     with pytest.raises(ValueError, match="parents feed"):
-        ParametricCPD(y, parents=[c], parametrization=_head(["d", "b", "a"]))
+        ParametricCPD(y, Bernoulli, parents=[c], parametrization=_head(["d", "b", "a"]))
 
 
 def test_cpd_does_not_check_behind_a_custom_aggregate():
-    c, y = _plate(), ConceptVariable("y", distribution=Bernoulli)
+    c, y = _plate(), ConceptVariable("y", type="binary")
     reverse = lambda concepts, embeddings: {"concepts": torch.cat(list(concepts.values()), -1).flip(-1)}
-    ParametricCPD(y, parents=[c], parametrization=_head(["d", "b", "a"]), aggregate=reverse)
+    ParametricCPD(y, Bernoulli, parents=[c], parametrization=_head(["d", "b", "a"]), aggregate=reverse)
 
 
 def _engine():
-    c, y = _plate(), ConceptVariable("y", distribution=Bernoulli)
-    factors = [ParametricCPD(c, parametrization={"logits": LearnablePrior(3)}),
-               ParametricCPD(y, parents=[c], parametrization=_head(["a", "b", "d"]))]
+    c, y = _plate(), ConceptVariable("y", type="binary")
+    factors = [ParametricCPD(c, Bernoulli, parametrization={"logits": LearnablePrior(3)}),
+               ParametricCPD(y, Bernoulli, parents=[c], parametrization=_head(["a", "b", "d"]))]
     return DeterministicInference(BayesianNetwork(variables=[c, y], factors=factors))
 
 
@@ -68,12 +68,12 @@ def test_annotated_query_values_are_read_by_name():
 
 
 def test_annotated_teacher_forcing_target_is_read_by_name():
-    c, y = _plate(), ConceptVariable("y", distribution=Bernoulli)
+    c, y = _plate(), ConceptVariable("y", type="binary")
     head = _head(["a", "b", "d"])
     with torch.no_grad():
         head[0].predictor.weight[:] = torch.tensor([[5., 0., 0.]])  # y depends on a only
-    factors = [ParametricCPD(c, parametrization={"logits": LearnablePrior(3)}),
-               ParametricCPD(y, parents=[c], parametrization=head)]
+    factors = [ParametricCPD(c, Bernoulli, parametrization={"logits": LearnablePrior(3)}),
+               ParametricCPD(y, Bernoulli, parents=[c], parametrization=head)]
     eng = DeterministicInference(BayesianNetwork(variables=[c, y], factors=factors), p_int=1.0)
     x = torch.tensor([[1., 0., 0.]])  # a=1
     forced = lambda target: eng.query(query={"c": target, "y": None}, evidence={}).params["probs"].tensor[..., -1]
@@ -98,7 +98,7 @@ def test_evidence_from_an_equal_copy_reuses_the_lookup(monkeypatch):
 
 def test_cpd_error_prints_a_bounded_preview_of_a_large_plate():
     members = [f"m{i}" for i in range(1000)]
-    c, y = ConceptVariable("c", distribution=Bernoulli, members=members), ConceptVariable("y", distribution=Bernoulli)
+    c, y = ConceptVariable("c", type="binary", members=members), ConceptVariable("y", type="binary")
     with pytest.raises(ValueError, match=r"parents feed .*more\).*position 0") as error:
-        ParametricCPD(y, parents=[c], parametrization=_head(members[::-1]))
+        ParametricCPD(y, Bernoulli, parents=[c], parametrization=_head(members[::-1]))
     assert len(str(error.value)) < 600

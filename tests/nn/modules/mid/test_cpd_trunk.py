@@ -42,12 +42,12 @@ class CountingTrunk(nn.Module):
 
 @pytest.fixture
 def parent():
-    return EmbeddingVariable("x", distribution=Delta, size=4)
+    return EmbeddingVariable("x", size=4)
 
 
 @pytest.fixture
 def normal_child():
-    return ConceptVariable("z", distribution=Normal, size=3)
+    return ConceptVariable("z", type="continuous", size=3)
 
 
 class TestSharedForward:
@@ -55,6 +55,7 @@ class TestSharedForward:
         trunk = CountingTrunk(4, 8)
         cpd = ParametricCPD(
             normal_child,
+            Normal,
             parents=[parent],
             trunk=trunk,
             parametrization={
@@ -74,6 +75,7 @@ class TestSharedForward:
         head = CountingTrunk(4, 3)
         cpd = ParametricCPD(
             normal_child,
+            Normal,
             parents=[parent],
             parametrization={"loc": head, "scale": nn.Sequential(head, nn.Softplus())},
         )
@@ -84,11 +86,11 @@ class TestSharedForward:
         torch.manual_seed(0)
         trunk, loc_head, scale_head = nn.Linear(4, 8), nn.Linear(8, 3), nn.Linear(8, 3)
         with_trunk = ParametricCPD(
-            normal_child, parents=[parent], trunk=trunk,
+            normal_child, Normal, parents=[parent], trunk=trunk,
             parametrization={"loc": loc_head, "scale": scale_head},
         )
         without = ParametricCPD(
-            normal_child, parents=[parent],
+            normal_child, Normal, parents=[parent],
             parametrization={
                 "loc": nn.Sequential(trunk, loc_head),
                 "scale": nn.Sequential(trunk, scale_head),
@@ -103,7 +105,7 @@ class TestSharedForward:
     def test_gradients_reach_the_trunk_from_both_heads(self, parent, normal_child):
         trunk = CountingTrunk(4, 8)
         cpd = ParametricCPD(
-            normal_child, parents=[parent], trunk=trunk,
+            normal_child, Normal, parents=[parent], trunk=trunk,
             parametrization={"loc": nn.Linear(8, 3), "scale": nn.Linear(8, 3)},
         )
         out = cpd(parent_values={"x": torch.randn(6, 4)})
@@ -113,7 +115,7 @@ class TestSharedForward:
     def test_the_trunk_is_a_registered_submodule(self, parent, normal_child):
         trunk = CountingTrunk(4, 8)
         cpd = ParametricCPD(
-            normal_child, parents=[parent], trunk=trunk,
+            normal_child, Normal, parents=[parent], trunk=trunk,
             parametrization={"loc": nn.Linear(8, 3), "scale": nn.Linear(8, 3)},
         )
         assert any(m is trunk for m in cpd.modules())
@@ -129,7 +131,7 @@ class TestLazySizing:
     ):
         trunk = CountingTrunk(4, 16)
         cpd = ParametricCPD(
-            normal_child, parents=[parent], trunk=trunk,
+            normal_child, Normal, parents=[parent], trunk=trunk,
             parametrization={
                 "loc": LazyConstructor(head_cls),
                 "scale": LazyConstructor(head_cls),
@@ -143,7 +145,7 @@ class TestLazySizing:
     ):
         with pytest.raises(ValueError, match="does not declare `out_features`"):
             ParametricCPD(
-                normal_child, parents=[parent], trunk=nn.Identity(),
+                normal_child, Normal, parents=[parent], trunk=nn.Identity(),
                 parametrization={
                     "loc": LazyConstructor(nn.Linear),
                     "scale": LazyConstructor(nn.Linear),
@@ -155,14 +157,14 @@ class TestErrors:
     def test_a_root_cpd_rejects_a_trunk(self, parent):
         with pytest.raises(ValueError, match="needs parents"):
             ParametricCPD(
-                parent, parametrization={"value": LearnablePrior(4)},
+                parent, Delta, parametrization={"value": LearnablePrior(4)},
                 trunk=nn.Linear(4, 4),
             )
 
     def test_a_non_module_trunk_is_rejected(self, parent, normal_child):
         with pytest.raises(TypeError, match="`trunk` must be an nn.Module"):
             ParametricCPD(
-                normal_child, parents=[parent], trunk="not a module",
+                normal_child, Normal, parents=[parent], trunk="not a module",
                 parametrization={"loc": nn.Linear(4, 3), "scale": nn.Linear(4, 3)},
             )
 
@@ -171,9 +173,9 @@ class TestInteractions:
     def test_broadcast_cpds_do_not_share_a_trunk(self, parent):
         # A list of variables builds independent CPDs, so the trunk is copied
         # per CPD exactly as the parametrization is.
-        cs = ConceptVariable(["c1", "c2"], distribution=Bernoulli)
+        cs = ConceptVariable(["c1", "c2"], type="binary")
         cpds = ParametricCPD(
-            cs, parents=[parent], trunk=CountingTrunk(4, 8),
+            cs, Bernoulli, parents=[parent], trunk=CountingTrunk(4, 8),
             parametrization={"probs": nn.Sequential(
                 nn.Linear(8, 1), DefaultActivation(cs[0], "probs"))},
         )
@@ -181,10 +183,10 @@ class TestInteractions:
         assert cpds[0].trunk.linear.weight is not cpds[1].trunk.linear.weight
 
     def test_intervention_on_the_head_leaves_the_trunk_alone(self, parent):
-        c = ConceptVariable("c", distribution=Bernoulli, size=3)
+        c = ConceptVariable("c", type="binary", size=3)
         trunk = CountingTrunk(4, 8)
         cpd = ParametricCPD(
-            c, parents=[parent], trunk=trunk,
+            c, Bernoulli, parents=[parent], trunk=trunk,
             parametrization={"probs": nn.Sequential(
                 nn.Linear(8, 3), DefaultActivation(c, "probs"))},
         )

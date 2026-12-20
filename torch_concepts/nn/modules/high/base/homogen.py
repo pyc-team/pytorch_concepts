@@ -151,11 +151,11 @@ class HomogenGraphModel(DirectedGraphModel, ABC):
             if self.source_embeddings if is_root else self.internal_embeddings:
                 embedding = EmbeddingVariable(
                     f"{name}__embedding", 
-                    distribution=Delta, 
                     shape=(concept.cardinality, self.embedding_size),
                 )
                 factors.append(ParametricCPD(
                     variable=embedding,
+                    distribution=Delta,
                     parents=[latent_var],
                     parametrization={"value": self.build_embedding_encoder(concept.cardinality)},
                 ))
@@ -164,9 +164,12 @@ class HomogenGraphModel(DirectedGraphModel, ABC):
             if is_root and embedding is not None:
                 concept_cpd = ParametricCPD(
                     variable=concept_var,
+                    distribution=self.distribution_of(concept_var),
+                    dist_kwargs=self.dist_kwargs_of(concept_var),
                     parents=[embedding],
                     parametrization=self._flexible_parametrization(
                         variable=concept_var,
+                        distribution=self.distribution_of(concept_var),
                         # Decode one score per state embedding -> (batch, card).
                         first=Sequential(
                             self.build_encoder(
@@ -181,9 +184,12 @@ class HomogenGraphModel(DirectedGraphModel, ABC):
             elif is_root:
                 concept_cpd = ParametricCPD(
                     variable=concept_var,
+                    distribution=self.distribution_of(concept_var),
+                    dist_kwargs=self.dist_kwargs_of(concept_var),
                     parents=[latent_var],
                     parametrization=self._flexible_parametrization(
                         variable=concept_var,
+                        distribution=self.distribution_of(concept_var),
                         first=self.build_encoder(
                             in_embeddings=self.latent_size,
                             out_concepts=concept.cardinality
@@ -195,9 +201,12 @@ class HomogenGraphModel(DirectedGraphModel, ABC):
                 parent_vars = [concept_vars[p] for p in parents]
                 concept_cpd = ParametricCPD(
                     variable=concept_var,
+                    distribution=self.distribution_of(concept_var),
+                    dist_kwargs=self.dist_kwargs_of(concept_var),
                     parents=[*parent_vars, embedding] if embedding is not None else parent_vars,
                     parametrization=self._flexible_parametrization(
                         variable=concept_var,
+                        distribution=self.distribution_of(concept_var),
                         first=self.build_predictor(
                             in_concepts=axis.subset(parents),
                             in_embeddings=self.embedding_size if embedding is not None else None,

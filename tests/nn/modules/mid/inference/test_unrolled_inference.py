@@ -27,24 +27,24 @@ H, B = 4, 5
 
 
 def _plate(name):
-    return ConceptVariable(name, members=[f"{name}_a", f"{name}_b"], distribution=Delta)
+    return ConceptVariable(name, members=[f"{name}_a", f"{name}_b"], type="continuous")
 
 
 def _cpd(variable, *parents):
     """A FixedPrior at a root, a linear map of the parents otherwise."""
     if not parents:
-        return ParametricCPD(variable, parametrization=FixedPrior(torch.zeros(variable.size)))
+        return ParametricCPD(variable, Delta, parametrization=FixedPrior(torch.zeros(variable.size)))
     size = sum(p.size for p in parents)
-    return ParametricCPD(variable, parents=list(parents), parametrization=nn.Linear(size, variable.size))
+    return ParametricCPD(variable, Delta, parents=list(parents), parametrization=nn.Linear(size, variable.size))
 
 
 def _model():
     torch.manual_seed(0)
-    x = EmbeddingVariable("x", distribution=Delta, size=3)
+    x = EmbeddingVariable("x", size=3)
     c, u = _plate("c"), _plate("u")
-    h = EmbeddingVariable("h", distribution=Delta, size=2)
-    y = ConceptVariable("y", distribution=dist.Bernoulli)
-    head = ParametricCPD(y, parents=[c], parametrization={"logits": nn.Linear(2, 1)})
+    h = EmbeddingVariable("h", size=2)
+    y = ConceptVariable("y", type="binary")
+    head = ParametricCPD(y, dist.Bernoulli, parents=[c], parametrization={"logits": nn.Linear(2, 1)})
     return DynamicBayesianNetwork(
         variables=[x, c, h, y, u],
         initial=[_cpd(x), _cpd(c, x), _cpd(h, x, c), head],
@@ -56,17 +56,17 @@ def _model():
 def _chain():
     """A binary state z and a binary observation o of it at every step."""
     torch.manual_seed(0)
-    z = ConceptVariable("z", distribution=dist.Bernoulli)
-    o = ConceptVariable("o", distribution=dist.Bernoulli)
+    z = ConceptVariable("z", type="binary")
+    o = ConceptVariable("o", type="binary")
     move, emit = nn.Linear(1, 1), nn.Linear(1, 1)
     for m in (move, emit):  # strong links, so that o_2 changes the posterior of z_1
         nn.init.constant_(m.weight, 4.0)
         nn.init.constant_(m.bias, -2.0)
-    emission = ParametricCPD(o, parents=[z], parametrization={"logits": emit})
+    emission = ParametricCPD(o, dist.Bernoulli, parents=[z], parametrization={"logits": emit})
     return DynamicBayesianNetwork(
         variables=[z, o],
-        initial=[ParametricCPD(z, parametrization={"logits": LearnablePrior(1)}), emission],
-        transition=[ParametricCPD(z, parents=[z.previous()], parametrization={"logits": move}), emission],
+        initial=[ParametricCPD(z, dist.Bernoulli, parametrization={"logits": LearnablePrior(1)}), emission],
+        transition=[ParametricCPD(z, dist.Bernoulli, parents=[z.previous()], parametrization={"logits": move}), emission],
     )
 
 
@@ -189,14 +189,14 @@ class _Tril(nn.Module):
 
 def test_a_matrix_parameter_keeps_its_two_axes():
     torch.manual_seed(0)
-    x = EmbeddingVariable("x", distribution=Delta, size=2)
-    z = ConceptVariable("z", distribution=dist.MultivariateNormal, size=2)
+    x = EmbeddingVariable("x", size=2)
+    z = ConceptVariable("z", type="continuous", size=2)
     loc, tril = nn.Linear(2, 2), _Tril(2, 2)  # z at step 0
     dbn = DynamicBayesianNetwork(
         variables=[x, z],
-        initial=[ParametricCPD(x, parametrization=FixedPrior(torch.zeros(2))),
-                 ParametricCPD(z, parents=[x], parametrization={"loc": loc, "scale_tril": tril})],
-        transition=[ParametricCPD(z, parents=[z.previous()],
+        initial=[ParametricCPD(x, Delta, parametrization=FixedPrior(torch.zeros(2))),
+                 ParametricCPD(z, dist.MultivariateNormal, parents=[x], parametrization={"loc": loc, "scale_tril": tril})],
+        transition=[ParametricCPD(z, dist.MultivariateNormal, parents=[z.previous()],
                                   parametrization={"loc": nn.Linear(2, 2), "scale_tril": _Tril(2, 2)})],
     )
     window = torch.randn(B, 2)
@@ -206,11 +206,11 @@ def test_a_matrix_parameter_keeps_its_two_axes():
 
 
 def test_the_time_axis_precedes_an_event_of_two_axes():
-    h = EmbeddingVariable("h", distribution=Delta, shape=(2, 3))
+    h = EmbeddingVariable("h", shape=(2, 3))
     dbn = DynamicBayesianNetwork(
         variables=[h],
-        initial=[ParametricCPD(h, parametrization=FixedPrior(torch.zeros(2, 3)))],
-        transition=[ParametricCPD(h, parents=[h.previous()], parametrization=nn.Softmax(dim=-1))],
+        initial=[ParametricCPD(h, Delta, parametrization=FixedPrior(torch.zeros(2, 3)))],
+        transition=[ParametricCPD(h, Delta, parents=[h.previous()], parametrization=nn.Softmax(dim=-1))],
     )
     targets = torch.randn(B, H + 1, 2, 3)
     out = UnrolledInference(dbn, p_int=1.0).query({"h": targets}, horizon=H)
@@ -281,20 +281,20 @@ def test_an_engine_conditions_on_a_later_step(engine, kwargs):
 
 def test_variational_inference_reports_the_guide_per_step():
     torch.manual_seed(0)
-    x = EmbeddingVariable("x", distribution=Delta, size=2)
-    z, o = ConceptVariable("z", distribution=dist.Normal), ConceptVariable("o", distribution=dist.Normal)
+    x = EmbeddingVariable("x", size=2)
+    z, o = ConceptVariable("z", type="continuous"), ConceptVariable("o", type="continuous")
     normal = lambda size: {"loc": nn.Linear(size, 1), "scale": nn.Sequential(nn.Linear(size, 1), nn.Softplus())}
-    emission = ParametricCPD(o, parents=[z], parametrization=normal(1))
+    emission = ParametricCPD(o, dist.Normal, parents=[z], parametrization=normal(1))
     dbn = DynamicBayesianNetwork(
         variables=[x, z, o],
-        initial=[ParametricCPD(x, parametrization=FixedPrior(torch.zeros(2))),
-                 ParametricCPD(z, parents=[x], parametrization=normal(2)), emission],
-        transition=[ParametricCPD(z, parents=[z.previous()], parametrization=normal(1)), emission],
+        initial=[ParametricCPD(x, Delta, parametrization=FixedPrior(torch.zeros(2))),
+                 ParametricCPD(z, dist.Normal, parents=[x], parametrization=normal(2)), emission],
+        transition=[ParametricCPD(z, dist.Normal, parents=[z.previous()], parametrization=normal(1)), emission],
     )
     guide = normal(1)  # q(z_t | o_t), the same at every step
 
     def engine(bn):
-        latents = {f"z_{t}": ParametricCPD(bn.variables[f"z_{t}"], parents=[bn.variables[f"o_{t}"]],
+        latents = {f"z_{t}": ParametricCPD(bn.variables[f"z_{t}"], dist.Normal, parents=[bn.variables[f"o_{t}"]],
                                            parametrization=guide) for t in range(3)}
         return VariationalInference(bn, latents=latents)
 
@@ -455,11 +455,11 @@ def test_p_int_is_checked_at_construction():
 
 def test_steps_that_report_different_parameters_raise():
     # z is parametrized by its logits at step 0 and by its probabilities after.
-    z = ConceptVariable("z", distribution=dist.Bernoulli)
+    z = ConceptVariable("z", type="binary")
     dbn = DynamicBayesianNetwork(
         variables=[z],
-        initial=[ParametricCPD(z, parametrization={"logits": LearnablePrior(1)})],
-        transition=[ParametricCPD(z, parents=[z.previous()],
+        initial=[ParametricCPD(z, dist.Bernoulli, parametrization={"logits": LearnablePrior(1)})],
+        transition=[ParametricCPD(z, dist.Bernoulli, parents=[z.previous()],
                                   parametrization={"probs": nn.Sequential(nn.Linear(1, 1), nn.Sigmoid())})],
     )
     engine = UnrolledInference(dbn)

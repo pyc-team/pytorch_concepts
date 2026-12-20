@@ -167,7 +167,7 @@ Expand each block below for a step-by-step walkthrough.
 
     Layers integrate directly into the Mid-Level API through
     :class:`~torch_concepts.nn.ParametricCPD`. Pass your layer as the value under the
-    distribution-parameter key that the target variable's distribution expects:
+    parameter key that the CPD's distribution expects:
 
     .. code-block:: python
 
@@ -177,11 +177,12 @@ Expand each block below for a step-by-step walkthrough.
        from torch_concepts.nn import ParametricCPD
        from normed import NormedConceptToConcept   # the layer above
 
-       latent_var = pyc.EmbeddingVariable("latent", distribution=pyc.distributions.Delta, size=64)
-       concept    = ConceptVariable("smoking", distribution=Bernoulli)
+       latent_var = pyc.EmbeddingVariable("latent", size=64)
+       concept    = ConceptVariable("smoking", type="binary")
 
        cpd = ParametricCPD(
            concept,
+           Bernoulli,
            parents=[latent_var],
            parametrization={
                "logits": NormedConceptToConcept(in_concepts=64, out_concepts=1),

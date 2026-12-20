@@ -94,10 +94,13 @@ class BlackBoxModel(DirectedGraphModel):
         tasks = self.build_concept_variables(self.task_names, plate_name="tasks")
         heads = ParametricCPD(
             variable=tasks,
+            distribution=[self.distribution_of(t) for t in tasks],
+            dist_kwargs=[self.dist_kwargs_of(t) for t in tasks],
             parents=[latent_var],
             parametrization=[
                 self._flexible_parametrization(
                     variable=t,
+                    distribution=self.distribution_of(t),
                     first=LazyConstructor(LinearEmbeddingToConcept),
                     second=LazyConstructor(LinearEmbeddingToConcept),
                 )
