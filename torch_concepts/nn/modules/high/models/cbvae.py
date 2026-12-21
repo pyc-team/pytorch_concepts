@@ -269,12 +269,10 @@ class ConceptBottleneckVAE(DirectedGraphModel):
             distribution=Normal,
             parents=[observed],
             trunk=self.encoder,
-            parametrization=self._flexible_parametrization(
-                variable=z,
-                distribution=Normal,
-                first=nn.Linear(width, z.size),
-                second=nn.Linear(width, z.size),
-            ),
+            parametrization={
+                "loc": nn.Linear(width, z.size),
+                "scale": nn.Sequential(nn.Linear(width, z.size), nn.Softplus()),
+            },
         )
 
     def _build_model(self) -> BayesianNetwork:

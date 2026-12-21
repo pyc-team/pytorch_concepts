@@ -1,8 +1,8 @@
 """Smoke tests for the Concept Bottleneck Generative Model.
 
 CBGM sets ``param_for_discrete_var = "logits"``, so concept heads stay raw:
-``_flexible_parametrization(activate=True)`` only activates constrained
-parameters, and the concept distribution does the normalising.
+``concept_cpd`` only activates constrained parameters, and the concept
+distribution does the normalising.
 
 The observation is a ``Delta``: one ``value`` head, no ``scale``, and the
 decoder's output taken verbatim — which is what makes a generated sample the

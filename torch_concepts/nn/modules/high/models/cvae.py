@@ -357,12 +357,10 @@ class ConditionalVAE(DirectedGraphModel):
             distribution=Normal,
             parents=[observed, *conditioning],
             trunk=ConditionedInput(self.condition_embedding, encoder=self.encoder),
-            parametrization=self._flexible_parametrization(
-                variable=z,
-                distribution=Normal,
-                first=nn.Linear(width, z.size),
-                second=nn.Linear(width, z.size),
-            ),
+            parametrization={
+                "loc": nn.Linear(width, z.size),
+                "scale": nn.Sequential(nn.Linear(width, z.size), nn.Softplus()),
+            },
         )
 
     def _build_model(self) -> BayesianNetwork:
@@ -407,12 +405,12 @@ class ConditionalVAE(DirectedGraphModel):
                 distribution=Normal,
                 parents=[*concepts],
                 trunk=pyc.nn.Sequential(self.condition_embedding, self.prior_encoder),
-                parametrization=self._flexible_parametrization(
-                    variable=latent,
-                    distribution=Normal,
-                    first=nn.Linear(prior_width, latent.size),
-                    second=nn.Linear(prior_width, latent.size),
-                ),
+                parametrization={
+                    "loc": nn.Linear(prior_width, latent.size),
+                    "scale": nn.Sequential(
+                        nn.Linear(prior_width, latent.size), nn.Softplus()
+                    ),
+                },
             )
         else:
             # p(z) = N(0, I): parent-less and fixed, so the KL has a constant
@@ -455,17 +453,14 @@ class ConditionalVAE(DirectedGraphModel):
             variable=observed,
             distribution=Delta,
             parents=[latent, *concepts],
-            # A Delta has a single `value` parameter, so `second` is not needed:
-            # the decoder's output IS the reconstruction.
-            parametrization=self._flexible_parametrization(
-                variable=observed,
-                distribution=Delta,
-                # ConditionedInput embeds the concepts and concatenates, giving
-                # the [z | embedded c] layout `condition_size` documents.
-                first=pyc.nn.Sequential(
+            # The decoder's output IS the reconstruction. ConditionedInput embeds
+            # the concepts and concatenates, giving the [z | embedded c] layout
+            # `condition_size` documents.
+            parametrization={
+                "value": pyc.nn.Sequential(
                     ConditionedInput(self.condition_embedding), self.decoder
                 ),
-            ),
+            },
         )
 
         return BayesianNetwork(

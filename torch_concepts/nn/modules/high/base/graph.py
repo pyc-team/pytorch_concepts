@@ -168,32 +168,9 @@ class DirectedGraphModel(GraphModel, ABC):
     def _flexible_parametrization(
         self, variable, distribution, first, second=None, activate=True
     ):
-        """Parametrization dict for a CPD of ``variable`` in family ``distribution``.
+        """The parametrization dict of :meth:`concept_cpd`, for ``distribution``.
 
-        Parameters
-        ----------
-        variable : Variable
-            The child variable whose CPD parametrization is being built.
-        distribution : type
-            The family of ``variable``'s CPD; it decides which heads are built.
-        first : nn.Module
-            Layer producing the primary parameter (logits / probs / value / loc).
-        second : nn.Module or ``'copy'``, optional
-            The continuous variable's scale head: a layer, an unbuilt
-            :class:`~torch_concepts.nn.LazyConstructor` sized by the CPD from the
-            parents just like ``first``, or ``'copy'`` for a deep copy of
-            ``first``. Used only by families with a scale parameter.
-        activate : bool, default True
-            Compose each head with the activation landing its output in its own
-            parameter's domain (:meth:`_activate`) — so the heads are passed
-            **raw**. Set ``False`` when a head already emits a valid parameter,
-            which would otherwise be activated twice (``sigmoid(sigmoid(x))``).
-
-        Raises
-        ------
-        ValueError
-            If ``distribution`` is unsupported, or has a scale parameter and
-            ``second`` is not given.
+        See :meth:`concept_cpd` for ``first``, ``second`` and ``activate``.
         """
         param_sizes = spec_for(distribution).param_sizes  # {param_name: size function}
         names = set(param_sizes)
@@ -232,21 +209,45 @@ class DirectedGraphModel(GraphModel, ABC):
     def concept_cpd(
         self, variable, parents, first, second=None, activate=True, **kwargs
     ) -> ParametricCPD:
-        """The CPD of ``variable``, in the family this model gives its type.
+        """Build the CPD of a concept or task variable, in the family its type gets.
 
-        The family and its keyword arguments come from
-        :attr:`variable_distributions` and :attr:`variable_dist_kwargs`.
+        The family comes from :attr:`variable_distributions` and its keyword
+        arguments from :attr:`variable_dist_kwargs`, so a user can change it
+        (e.g. ``variable_distributions={'binary': RelaxedBernoulli}``) without
+        touching the model. The heads become the parameters that family needs:
+
+        - a discrete family: ``first`` gives ``param_for_discrete_var``
+          (``logits``, or ``probs``);
+        - ``Delta``: ``first`` gives ``value``;
+        - ``Normal`` / ``MultivariateNormal``: ``first`` gives ``loc`` and
+          ``second`` gives ``scale`` / ``scale_tril``.
+
+        For a CPD whose family is fixed, such as a VAE's guide or decoder, use
+        :class:`~torch_concepts.nn.ParametricCPD` directly.
 
         Args:
             variable (Variable): The variable the CPD describes.
             parents (list of Variable): Its parents.
-            first (nn.Module): Raw head of the family's main parameter.
-            second (nn.Module or str, optional): Raw scale head of a continuous
-                family, or ``'copy'`` for a copy of ``first``.
-            activate (bool): Give each head its parameter's activation, as in
-                :meth:`_flexible_parametrization`.
+            first (nn.Module): Raw head of the family's main parameter. An
+                unbuilt :class:`~torch_concepts.nn.LazyConstructor` is sized from
+                the parents and the family.
+            second (nn.Module or str, optional): Raw scale head, needed by the
+                continuous families and ignored by the others: a layer, a
+                ``LazyConstructor``, or ``'copy'`` for a copy of ``first``. A copy
+                of a built layer is as wide as ``loc``, too narrow for a
+                ``scale_tril``.
+            activate (bool): Follow each head with its parameter's activation
+                (a sigmoid or softmax for ``probs``, a softplus for ``scale``;
+                none for ``logits``, ``loc`` or ``value``). Set ``False`` for a
+                head that already outputs a valid value.
             **kwargs: Further :class:`~torch_concepts.nn.ParametricCPD`
                 arguments, such as ``trunk`` or ``aggregate``.
+
+        Returns:
+            ParametricCPD: The CPD of ``variable``.
+
+        Raises:
+            ValueError: If the family has a scale and ``second`` is not given.
         """
         family = self.variable_distributions[variable.type]
         return ParametricCPD(
