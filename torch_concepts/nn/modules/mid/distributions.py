@@ -6,6 +6,7 @@ Every piece of family-specific knowledge the mid level needs lives in one
 ===========================  ==================================================
 Field                        Answers the question
 ===========================  ==================================================
+``types``                    which types of variable can it describe?
 ``param_sizes``              how many scalars must a network emit per parameter?
 ``valid_param_sets``         which parameter-name combinations are well formed?
 ``default_params``           which parameters does the single-module shorthand
@@ -15,13 +16,9 @@ Field                        Answers the question
 ``param_activations``        which activation module turns a raw network output
                              into a *valid* value of this parameter?
 ``mode``                     what is its hard, most-likely value?
-``is_discrete``              may it be a query/evidence variable of the
-                             sampling estimators?
 ``event_ndims``              how many trailing parameter axes are its own
                              event?
 ``param_event_ndims``        which parameters carry extra rank on top of that?
-``state_count``              how many states does it enumerate (belief
-                             propagation), if any?
 ``relaxed``                  what is its reparameterisable surrogate?
 ``default_dist_kwargs``      which constructor kwargs does it always need
                              (e.g. a Concrete family's temperature)?
@@ -30,11 +27,16 @@ Field                        Answers the question
 Adding a family is therefore a single registry entry rather than an edit spread
 across the models and every inference backend.
 
-A variable's distribution **must** be one of the registered families:
-:meth:`Variable.__init__` resolves it through :func:`spec_for` and rejects
-anything else at construction time. Because that is the single gate every
-variable passes through, the rest of the mid level can look a spec up and rely
-on it existing, with no "unknown family" branch to carry. To support a new
+A :class:`Variable` has a type (binary, categorical or continuous). Each CPD
+of that variable declares a distribution family for that type (a model
+and its variational guide can use different families for the same variable).
+
+A CPD's distribution **must** be one of the registered families:
+:meth:`ParametricCPD.__init__` resolves it through :func:`spec_for` and rejects
+anything else at construction time, as it does a family that cannot describe its
+variable's type. Because that is the single gate every CPD passes through, the
+rest of the mid level can look a spec up and rely on it existing, with no
+"unknown family" branch to carry. To support a new
 distribution, add its :class:`DistributionSpec` to :data:`SPECS` here.
 """
 
@@ -64,16 +66,6 @@ def _lower_triangular(size: int) -> int:
     return size * (size + 1) // 2
 
 
-def _binary_states(size: int) -> Optional[int]:
-    """A single bit enumerates 2 states; a vector of bits is not one variable."""
-    return 2 if size == 1 else None
-
-
-def _categorical_states(size: int) -> Optional[int]:
-    """One state per class."""
-    return size
-
-
 def _threshold(x: torch.Tensor) -> torch.Tensor:
     """Mode of a Bernoulli bit: set where the probability exceeds a half.
 
@@ -100,7 +92,7 @@ def _relaxed_one_hot(params, temperature, validate_args):
     )
 
 
-# Straight-through counterparts. Declaring a variable with one of these is how a
+# Straight-through counterparts. Giving a CPD one of these is how a
 # model asks for a *hard* draw — an exact bit / one-hot row forward, soft gradient
 # backward — instead of the soft Concrete sample the plain relaxed families give.
 def _relaxed_bernoulli_st(params, temperature, validate_args):
@@ -166,6 +158,11 @@ class DistributionSpec:
 
     Parameters
     ----------
+    types : tuple of str
+        The variable types (``'binary'``, ``'categorical'``, ``'continuous'``)
+        this family can describe. Two families that share a type must give a
+        parameter name the same meaning, since :func:`spec_for_param` reads its
+        layout and its activation from the type and the name.
     param_sizes : mapping
         Parameter name -> ``size -> n_scalars``. The number of scalar network
         outputs the parameter needs, given the variable's total event size. Most
@@ -206,11 +203,6 @@ class DistributionSpec:
         ``torch.distributions``' own ``.mode`` is unusable here (the relaxed
         families, ``Delta`` and a categorical plate's ``TransformedDistribution``
         all raise, and ``Categorical.mode`` returns a class index).
-    is_discrete : bool
-        Whether values are discrete, so exact equality matching is meaningful
-        and the variable may be a query/evidence variable of the sampling
-        estimators. Relaxed families count as discrete: a variable declared
-        ``RelaxedBernoulli`` is conceptually a binary node.
     event_ndims : int
         How many trailing *parameter* axes the family absorbs as its own event.
         ``0`` for a univariate family (Bernoulli, Normal, Delta): every scalar
@@ -223,11 +215,6 @@ class DistributionSpec:
         ``MultivariateNormal``'s ``scale_tril`` differs: it is an ``(n, n)``
         matrix where the member event is ``(n,)``, hence ``1``. A missing entry
         means ``0`` — the parameter has exactly the member's event shape.
-    state_count : callable, optional
-        ``size -> number of discrete states``, or ``None`` when this family
-        cannot be enumerated at all. The callable itself returns ``None`` when
-        this particular ``size`` is not enumerable (a vector of independent
-        bits is not one variable). Used by belief propagation.
     relaxed : callable, optional
         ``(params, temperature, validate_args) -> Distribution`` building the
         reparameterisable surrogate, **unwrapped**: the member-layout builder
@@ -240,9 +227,10 @@ class DistributionSpec:
         Constructor kwargs this family needs but cannot infer — currently the
         relaxation ``temperature`` of the Concrete families. Collected across
         the registry into :data:`DEFAULT_DIST_KWARGS`, which the high level uses
-        to populate a variable's ``dist_kwargs``.
+        to populate a CPD's ``dist_kwargs``.
     """
 
+    types: Tuple[str, ...]
     param_sizes: Mapping[str, Callable[[int], int]]
     valid_param_sets: Tuple[frozenset, ...]
     default_params: Tuple[str, ...]
@@ -251,44 +239,23 @@ class DistributionSpec:
         default_factory=dict
     )
     mode: Optional[Callable[[torch.Tensor], torch.Tensor]] = None
-    is_discrete: bool = False
     event_ndims: int = 1
     param_event_ndims: Mapping[str, int] = field(default_factory=dict)
-    state_count: Optional[Callable[[int], Optional[int]]] = None
     relaxed: Optional[Callable[..., dist.Distribution]] = None
     no_relaxed_reason: Optional[str] = None
     default_dist_kwargs: Mapping[str, object] = field(default_factory=dict)
 
     @property
-    def is_enumerable(self) -> bool:
-        """Whether this family can be enumerated by belief propagation at all."""
-        return self.state_count is not None
-
-    @property
     def is_per_element(self) -> bool:
         """Whether every parameter is one scalar per event element.
 
-        The condition for a plate: :attr:`Variable.param_sizes` sizes a
-        parametrization from the variable's *total* event size, so it splits
-        across members only when the mapping is linear -- ``fn(k * m)`` has to
-        equal ``k * fn(m)``. ``MultivariateNormal``'s triangular ``scale_tril``
-        is the one family where it does not.
+        The condition for a plate: :attr:`param_sizes` sizes a parametrization
+        from the variable's *total* event size, so it splits across members only
+        when the mapping is linear -- ``fn(k * m)`` has to equal ``k * fn(m)``.
+        ``MultivariateNormal``'s triangular ``scale_tril`` is the one family
+        where it does not.
         """
         return all(fn(3) == 3 for fn in self.param_sizes.values())
-
-    def check_param(self, param: str, family: type, context: str) -> None:
-        """Raise unless ``param`` is one of ``family``'s parameters.
-
-        The single gate for "is this a real parameter name?" -- asked wherever a
-        caller turns a name into a shape or an activation. Keep it here: a name
-        that slips through is read with the wrong trailing rank and misplaces
-        the member axis silently.
-        """
-        if param not in self.param_sizes:
-            raise ValueError(
-                f"{context}: {family.__name__} has no parameter {param!r}. "
-                f"Its parameters are {sorted(self.param_sizes)}."
-            )
 
 
 # ---------------------------------------------------------------------------
@@ -299,6 +266,7 @@ _PROBS_OR_LOGITS = (frozenset({"probs"}), frozenset({"logits"}))
 
 SPECS: Dict[type, DistributionSpec] = {
     Delta: DistributionSpec(
+        types=("continuous",),
         param_sizes={"value": _per_element},
         valid_param_sets=(frozenset({"value"}),),
         default_params=("value",),
@@ -310,54 +278,51 @@ SPECS: Dict[type, DistributionSpec] = {
         event_ndims=0,
     ),
     dist.RelaxedBernoulli: DistributionSpec(
+        types=("binary",),
         param_sizes={"probs": _per_element, "logits": _per_element},
         valid_param_sets=_PROBS_OR_LOGITS,
         default_params=("probs",),
         primary_param="probs",
         param_activations={"probs": _sigmoid_activation},
         mode=_threshold,
-        is_discrete=True,
         event_ndims=0,
-        state_count=_binary_states,
         relaxed=_relaxed_bernoulli,
         default_dist_kwargs={"temperature": 0.5},
     ),
     dist.Bernoulli: DistributionSpec(
+        types=("binary",),
         param_sizes={"probs": _per_element, "logits": _per_element},
         valid_param_sets=_PROBS_OR_LOGITS,
         default_params=("probs",),
         primary_param="probs",
         param_activations={"probs": _sigmoid_activation},
         mode=_threshold,
-        is_discrete=True,
         event_ndims=0,
-        state_count=_binary_states,
         relaxed=_relaxed_bernoulli,
     ),
     dist.RelaxedOneHotCategorical: DistributionSpec(
+        types=("categorical",),
         param_sizes={"probs": _per_element, "logits": _per_element},
         valid_param_sets=_PROBS_OR_LOGITS,
         default_params=("probs",),
         primary_param="probs",
         param_activations={"probs": _softmax_activation},
         mode=_argmax_one_hot,
-        is_discrete=True,
-        state_count=_categorical_states,
         relaxed=_relaxed_one_hot,
         default_dist_kwargs={"temperature": 0.5},
     ),
     dist.OneHotCategorical: DistributionSpec(
+        types=("categorical",),
         param_sizes={"probs": _per_element, "logits": _per_element},
         valid_param_sets=_PROBS_OR_LOGITS,
         default_params=("probs",),
         primary_param="probs",
         param_activations={"probs": _softmax_activation},
         mode=_argmax_one_hot,
-        is_discrete=True,
-        state_count=_categorical_states,
         relaxed=_relaxed_one_hot,
     ),
     dist.Categorical: DistributionSpec(
+        types=("categorical",),
         param_sizes={"probs": _per_element, "logits": _per_element},
         valid_param_sets=_PROBS_OR_LOGITS,
         default_params=("probs",),
@@ -368,14 +333,13 @@ SPECS: Dict[type, DistributionSpec] = {
         # ``inference.utils.encode_states`` uses — so that it matches the
         # ``(*leading, size)`` layout every cached value and child CPD expects.
         mode=_argmax_one_hot,
-        is_discrete=True,
-        state_count=_categorical_states,
         no_relaxed_reason=(
-            "plain Categorical cannot be sampled with gradient flow. Declare it "
-            "as OneHotCategorical instead, or always supply this variable as evidence."
+            "plain Categorical cannot be sampled with gradient flow. Use "
+            "OneHotCategorical instead, or always supply this variable as evidence."
         ),
     ),
     dist.Normal: DistributionSpec(
+        types=("continuous",),
         param_sizes={"loc": _per_element, "scale": _per_element},
         valid_param_sets=(frozenset({"loc", "scale"}),),
         default_params=("loc", "scale"),
@@ -384,6 +348,7 @@ SPECS: Dict[type, DistributionSpec] = {
         event_ndims=0,
     ),
     dist.MultivariateNormal: DistributionSpec(
+        types=("continuous",),
         param_sizes={"loc": _per_element, "scale_tril": _lower_triangular},
         valid_param_sets=(frozenset({"loc", "scale_tril"}),),
         default_params=("loc", "scale_tril"),
@@ -410,7 +375,7 @@ else:
     )
 
 #: ``{family: default constructor kwargs}``, derived from the registry. The
-#: high-level models seed each variable's ``dist_kwargs`` from this, so a new
+#: high-level models seed each CPD's ``dist_kwargs`` from this, so a new
 #: family that needs a temperature (or any other fixed kwarg) only has to
 #: declare ``default_dist_kwargs`` on its spec.
 DEFAULT_DIST_KWARGS: Dict[type, dict] = {
@@ -449,8 +414,8 @@ def spec_for(distribution: type, context: str = "") -> DistributionSpec:
     """The spec for ``distribution``; raises ``ValueError`` when unsupported.
 
     Every distribution reaching the mid level must be a registered family —
-    :meth:`Variable.__init__` enforces this at the boundary — so this is the
-    only lookup callers need.
+    :meth:`ParametricCPD.__init__` enforces this at the boundary — so this is
+    the only lookup by family callers need.
 
     Parameters
     ----------
@@ -481,3 +446,27 @@ def spec_for(distribution: type, context: str = "") -> DistributionSpec:
             "torch_concepts.nn.modules.mid.distributions to add support."
         )
     return spec
+
+
+def spec_for_param(variable_type: str, param: str, context: str) -> DistributionSpec:
+    """A spec that says how parameter ``param`` of a ``variable_type`` variable
+    is laid out and activated; raises ``ValueError`` when there is none.
+
+    The families that can describe a type agree on what a parameter name
+    means for it (``probs`` of a categorical is a row summing to
+    one, whether the CPD is a ``OneHotCategorical`` or its relaxed version), so
+    the first one that has the parameter answers for all.
+
+    The single gate for "is this a real parameter name?" -- asked wherever a
+    caller turns a name into a shape or an activation. Keep it here: a name
+    that slips through is read with the wrong trailing rank and misplaces
+    the member axis silently.
+    """
+    specs = [spec for spec in SPECS.values() if variable_type in spec.types]
+    for spec in specs:
+        if param in spec.param_sizes:
+            return spec
+    raise ValueError(
+        f"{context}: a {variable_type} variable has no parameter {param!r}. "
+        f"Its parameters are {sorted({p for spec in specs for p in spec.param_sizes})}."
+    )

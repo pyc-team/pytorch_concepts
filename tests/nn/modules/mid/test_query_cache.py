@@ -20,13 +20,13 @@ def test_cache_put_evicts_fifo():
 
 def test_engine_caches_stay_bounded():
     k = QUERY_CACHE_SIZE + 10
-    z = EmbeddingVariable("z", distribution=Delta, size=8)
-    c = ConceptVariable("c", distribution=Bernoulli, size=1,
+    z = EmbeddingVariable("z", size=8)
+    c = ConceptVariable("c", type="binary", size=1,
                         members=[f"c{i}" for i in range(k)])
     pgm = BayesianNetwork(
         variables=[z, c],
-        factors=[ParametricCPD(z, parametrization=torch.nn.Identity(), parents=[]),
-                 ParametricCPD(c, parametrization={'logits': Sequential(
+        factors=[ParametricCPD(z, Delta, parametrization=torch.nn.Identity(), parents=[]),
+                 ParametricCPD(c, Bernoulli, parametrization={'logits': Sequential(
                      LinearEmbeddingToConcept(in_embeddings=8, out_concepts=k))},
                      parents=[z])],
     )

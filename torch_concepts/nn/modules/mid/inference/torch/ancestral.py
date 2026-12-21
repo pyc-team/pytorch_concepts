@@ -6,8 +6,8 @@ from typing import Dict
 import torch
 import torch.distributions as td
 
+from ...factors.cpd import ParametricCPD
 from ...graph.bayesian_network import BayesianNetwork
-from ...variable import Variable
 from .forward import ForwardInference
 from ..utils import EXACT_FAMILY, build_distribution
 from .utils import sample_from
@@ -19,7 +19,7 @@ class AncestralSamplingInference(ForwardInference):
     Discrete variables are drawn from their relaxed (Concrete / Gumbel-Softmax)
     surrogate, and a temperature schedule controls its sharpness over the course
     of training. Whether the propagated draw is **soft or hard** is a property of
-    the variable's declared family, not of this engine: declare it
+    the CPD's family, not of this engine: give the CPD a
     ``Bernoulli`` / ``RelaxedBernoulli`` for a soft Concrete sample, or
     ``RelaxedBernoulliStraightThrough`` for an exact bit with a soft gradient
     (likewise ``OneHotCategorical`` / ``RelaxedOneHotCategoricalStraightThrough``).
@@ -41,9 +41,9 @@ class AncestralSamplingInference(ForwardInference):
     annealing_rate : float
         Decay rate passed to the built-in annealing schedules.
     exact : bool
-        Draw from each variable's **exact** family with a hard, non-reparameterised
+        Draw from each CPD's **exact** family with a hard, non-reparameterised
         sample instead of from the relaxed surrogate. Ignores a
-        relaxed declaration (``EXACT_FAMILY`` maps it to its hard counterpart) so
+        relaxed family (``EXACT_FAMILY`` maps it to its hard counterpart) so
         the draw does not depend on how the model was written. Not differentiable;
         defaults to ``False``.
     parallelize_levels : bool
@@ -76,19 +76,19 @@ class AncestralSamplingInference(ForwardInference):
 
     def _resolve(
         self,
-        variable: Variable,
+        cpd: ParametricCPD,
         params: Dict[str, torch.Tensor],
         temperature: torch.Tensor,
     ) -> torch.Tensor:
         """A draw from the variable: relaxed and reparameterised, or exact and hard."""
         if not self.exact:
-            return sample_from(variable, params, temperature)
-        D = variable.distribution
+            return sample_from(cpd, params, temperature)
+        D, variable = cpd.distribution, cpd.variable
         if issubclass(D, td.Categorical):
             # Plain Categorical samples *indices*, not a one-hot, so it is built
             # on the flat parameters and read back into the member layout.
             flat = {k: variable.to_event(v, k) for k, v in params.items()}
             return variable.to_member(td.Categorical(**flat).sample())
         return build_distribution(
-            variable, params, family=EXACT_FAMILY.get(D)
+            cpd, params, family=EXACT_FAMILY.get(D)
         ).sample()

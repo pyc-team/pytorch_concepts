@@ -33,13 +33,12 @@ import torch.nn.functional as F
 
 from .....annotations import Annotations
 from .....tensor import AnnotatedTensor
-from .....distributions import Delta
 from ...utils import with_training_mode
 from ...outputs import InferenceOutput
 from ...low.encoders.linear import LinearEmbeddingToConcept
 from ...low.sequential import Sequential
 from ...mid.distributions import DEFAULT_DIST_KWARGS
-from ...mid.variable import _DEFAULT_DISTRIBUTIONS, ConceptVariable, EmbeddingVariable
+from ...mid.variable import ConceptVariable, EmbeddingVariable
 
 class BaseModel(nn.Module, ABC):
     """Abstract base class for concept-based models.
@@ -66,9 +65,7 @@ class BaseModel(nn.Module, ABC):
         Shape of the raw input: an int for flat features, or a tuple (e.g.
         ``(C, H, W)``) when a backbone consumes structured data.
     annotations : Annotations
-        Concept annotations containing variable names, cardinalities, and optional
-        distribution metadata. Distributions specify how the model represents each
-        concept (e.g., Bernoulli for binary, OneHotCategorical for multi-class).
+        Concept annotations: the names, cardinalities and types of the concepts.
     lightning : bool, default False
         If True, adds Lightning training capabilities (BaseLearner mixin).
         If False, works as a pure PyTorch module.
@@ -152,7 +149,6 @@ class BaseModel(nn.Module, ABC):
       concept's type (binary/categorical/continuous) to a distribution class;
       a subclass overrides these to change how it models a type, and a caller
       can override per instance with the ``variable_distributions`` argument.
-      Activations are derived from the distribution at inference time (not stored).
     - Subclasses must implement ``forward()``.
     - For Lightning training, set lightning=True. The BaseLearner mixin is
       automatically added via ``__new__``.
@@ -216,7 +212,11 @@ class BaseModel(nn.Module, ABC):
     #: Distributions are a model concern; a subclass
     #: overrides this to change how it models a type, and a caller can override it
     #: per instance with the ``variable_distributions`` constructor arg.
-    variable_distributions: Dict[str, Type] = dict(_DEFAULT_DISTRIBUTIONS)
+    variable_distributions: Dict[str, Type] = {
+        "binary": torch.distributions.Bernoulli,
+        "categorical": torch.distributions.OneHotCategorical,
+        "continuous": torch.distributions.Normal,
+    }
     #: Default keyword arguments per distribution class (e.g. relaxation temperature).
     variable_dist_kwargs: Dict[Type, dict] = dict(DEFAULT_DIST_KWARGS)
 
@@ -288,14 +288,6 @@ class BaseModel(nn.Module, ABC):
         # Reject annotations that contain concept types this model cannot handle.
         self._validate_concept_types()
 
-    def distribution_of(self, name: str) -> Type:
-        """Distribution class this model uses for concept ``name`` (by its type)."""
-        return self.variable_distributions[self.concept_annotations.concept(name).type]
-
-    def dist_kwargs_of(self, name: str) -> dict:
-        """Distribution keyword arguments this model uses for concept ``name``."""
-        return dict(self.variable_dist_kwargs.get(self.distribution_of(name), {}))
-
     # ------------------------------------------------------------------
     # Level factories (plate grouping) — shared by all concept models
     # ------------------------------------------------------------------
@@ -348,10 +340,9 @@ class BaseModel(nn.Module, ABC):
         """A single plate :class:`ConceptVariable` over homogeneous ``members``."""
         c0 = self.concept_annotations.concept(members[0])
         return ConceptVariable(
-            names=name,
+            name=name,
             members=list(members),
-            distribution=self.distribution_of(c0.name),
-            dist_kwargs=self.dist_kwargs_of(c0.name),
+            type=c0.type,
             size=c0.cardinality,
         )
 
@@ -359,9 +350,8 @@ class BaseModel(nn.Module, ABC):
         """A single (non-plate) :class:`ConceptVariable` for concept ``name``."""
         c = self.concept_annotations.concept(name)
         return ConceptVariable(
-            names=c.name,
-            distribution=self.distribution_of(c.name),
-            dist_kwargs=self.dist_kwargs_of(c.name),
+            name=c.name,
+            type=c.type,
             size=c.cardinality,
         )
 
@@ -419,7 +409,7 @@ class BaseModel(nn.Module, ABC):
                 name = name_fmt.format(name)
                 c = self.concept_annotations.concept(members[0])
                 shape = (c.cardinality, embedding_size)
-            out.append(EmbeddingVariable(name, distribution=Delta, shape=shape))
+            out.append(EmbeddingVariable(name, shape=shape))
         return out
 
     def _setup_backbone(

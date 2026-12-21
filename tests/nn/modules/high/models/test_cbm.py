@@ -78,10 +78,15 @@ class TestCBMInitialization(unittest.TestCase):
             annotations=self.ann,
             task_names=['task1'],
             variable_distributions={'binary': RelaxedBernoulli},
+            variable_dist_kwargs={RelaxedBernoulli: {'temperature': 0.7}},
         )
 
         self.assertEqual(model.variable_distributions['binary'], RelaxedBernoulli)
         self.assertEqual(model.variable_distributions['categorical'], OneHotCategorical)
+        # The CPDs are built in that family, with its keyword arguments.
+        task_cpd = model.pgm.factors[model.pgm.resolve('task1').name]
+        self.assertIs(task_cpd.distribution, RelaxedBernoulli)
+        self.assertEqual(task_cpd.dist_kwargs, {'temperature': 0.7})
     
     def test_init_with_backbone(self):
         """Test initialization with custom backbone (raw input -> latent)."""
@@ -635,10 +640,10 @@ class TestDirectedGraphModelBase:
         import torch.distributions as dist
         from torch_concepts.nn.modules.mid.variable import ConceptVariable
         model = self._graph_model()
-        norm_var = ConceptVariable("v", distribution=dist.Normal, size=3)
+        norm_var = ConceptVariable("v", type="continuous", size=3)
         first, second = torch.nn.Linear(4, 3), torch.nn.Linear(4, 3)
 
-        param = model._flexible_parametrization(norm_var, first, second=second)
+        param = model._flexible_parametrization(norm_var, dist.Normal, first, second=second)
 
         assert set(param) == {"loc", "scale"}
         assert param["loc"] is first
@@ -657,19 +662,19 @@ class TestDirectedGraphModelBase:
         import torch.distributions as dist
         from torch_concepts.nn.modules.mid.variable import ConceptVariable
         model = self._graph_model()
-        norm_var = ConceptVariable("v", distribution=dist.Normal, size=3)
+        norm_var = ConceptVariable("v", type="continuous", size=3)
         with pytest.raises(ValueError, match="needs a 'scale' head"):
-            model._flexible_parametrization(norm_var, torch.nn.Linear(4, 3))
+            model._flexible_parametrization(norm_var, dist.Normal, torch.nn.Linear(4, 3))
 
     def test_flexible_parametrization_copy_matches_first(self):
         """`second='copy'` gives the scale its own head of the same shape."""
         import torch.distributions as dist
         from torch_concepts.nn.modules.mid.variable import ConceptVariable
         model = self._graph_model()
-        norm_var = ConceptVariable("v", distribution=dist.Normal, size=3)
+        norm_var = ConceptVariable("v", type="continuous", size=3)
         first = torch.nn.Linear(4, 3)
 
-        param = model._flexible_parametrization(norm_var, first, second="copy")
+        param = model._flexible_parametrization(norm_var, dist.Normal, first, second="copy")
 
         assert set(param) == {"loc", "scale"}
         assert param["loc"] is first
@@ -684,10 +689,10 @@ class TestDirectedGraphModelBase:
         import torch.distributions as dist
         from torch_concepts.nn.modules.mid.variable import ConceptVariable
         model = self._graph_model()
-        norm_var = ConceptVariable("v", distribution=dist.Normal, size=3)
+        norm_var = ConceptVariable("v", type="continuous", size=3)
         first = torch.nn.Linear(4, 3)
 
-        param = model._flexible_parametrization(norm_var, first, second="copy")
+        param = model._flexible_parametrization(norm_var, dist.Normal, first, second="copy")
         copied = param["scale"][0]
 
         assert torch.equal(first.weight, copied.weight)
@@ -700,16 +705,15 @@ class TestDirectedGraphModelBase:
         head separately — sized per parameter and initialized independently."""
         import torch.distributions as dist
         from torch_concepts.nn.modules.mid.variable import ConceptVariable, EmbeddingVariable
-        from torch_concepts.distributions import Delta
         from torch_concepts.nn import LazyConstructor, LinearEmbeddingToConcept, ParametricCPD
         model = self._graph_model()
-        parent = EmbeddingVariable("x", distribution=Delta, size=6)
-        norm_var = ConceptVariable("v", distribution=dist.Normal, size=3)
+        parent = EmbeddingVariable("x", size=6)
+        norm_var = ConceptVariable("v", type="continuous", size=3)
 
         param = model._flexible_parametrization(
-            norm_var, LazyConstructor(LinearEmbeddingToConcept), second="copy"
+            norm_var, dist.Normal, LazyConstructor(LinearEmbeddingToConcept), second="copy"
         )
-        cpd = ParametricCPD(norm_var, parents=[parent], parametrization=param)
+        cpd = ParametricCPD(norm_var, dist.Normal, parents=[parent], parametrization=param)
 
         loc = [p for _, p in cpd.parametrization["loc"].named_parameters()]
         scale = [p for _, p in cpd.parametrization["scale"].named_parameters()]
@@ -722,10 +726,10 @@ class TestDirectedGraphModelBase:
         import torch.distributions as dist
         from torch_concepts.nn.modules.mid.variable import ConceptVariable
         model = self._graph_model()
-        binary = ConceptVariable("v", distribution=dist.Bernoulli, size=1)
+        binary = ConceptVariable("v", type="binary", size=1)
         first = torch.nn.Linear(4, 1)
         assert model._flexible_parametrization(
-            binary, first, second=torch.nn.Linear(4, 1)
+            binary, dist.Bernoulli, first, second=torch.nn.Linear(4, 1)
         ) == {"logits": first}
 
     def test_flexible_parametrization_activates_a_constrained_first(self):
@@ -740,10 +744,10 @@ class TestDirectedGraphModelBase:
         from torch_concepts.nn.modules.mid.variable import ConceptVariable
         model = self._graph_model()
         model.param_for_discrete_var = "probs"
-        binary = ConceptVariable("v", distribution=dist.Bernoulli, size=1)
+        binary = ConceptVariable("v", type="binary", size=1)
         first = torch.nn.Linear(4, 1)
 
-        param = model._flexible_parametrization(binary, first)
+        param = model._flexible_parametrization(binary, dist.Bernoulli, first)
 
         assert set(param) == {"probs"}
         assert param["probs"][0] is first
@@ -758,12 +762,12 @@ class TestDirectedGraphModelBase:
         from torch_concepts.nn import LazyConstructor, LinearEmbeddingToConcept
         from torch_concepts.nn.modules.mid.variable import ConceptVariable
         model = self._graph_model()
-        norm_var = ConceptVariable("v", distribution=dist.Normal, size=3)
+        norm_var = ConceptVariable("v", type="continuous", size=3)
         head = torch.nn.Linear(4, 3)
 
-        as_module = model._flexible_parametrization(norm_var, torch.nn.Linear(4, 3), second=head)
+        as_module = model._flexible_parametrization(norm_var, dist.Normal, torch.nn.Linear(4, 3), second=head)
         as_lazy = model._flexible_parametrization(
-            norm_var, LazyConstructor(LinearEmbeddingToConcept), second=LazyConstructor(LinearEmbeddingToConcept)
+            norm_var, dist.Normal, LazyConstructor(LinearEmbeddingToConcept), second=LazyConstructor(LinearEmbeddingToConcept)
         )
 
         assert as_module["scale"][0] is head
@@ -779,10 +783,10 @@ class TestDirectedGraphModelBase:
         from torch_concepts.nn import TrilActivation
         from torch_concepts.nn.modules.mid.variable import ConceptVariable
         model = self._graph_model()
-        mvn_var = ConceptVariable("v", distribution=dist.MultivariateNormal, size=3)
+        mvn_var = ConceptVariable("v", type="continuous", size=3)
         # scale_tril needs 3*(3+1)//2 = 6 outputs, unlike loc's 3.
         param = model._flexible_parametrization(
-            mvn_var, torch.nn.Linear(4, 3), second=torch.nn.Linear(4, 6)
+            mvn_var, dist.MultivariateNormal, torch.nn.Linear(4, 3), second=torch.nn.Linear(4, 6)
         )
 
         assert set(param) == {"loc", "scale_tril"}

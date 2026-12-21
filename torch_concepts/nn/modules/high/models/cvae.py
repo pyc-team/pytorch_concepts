@@ -38,7 +38,7 @@ from ...mid.inference.pyro.variational import VariationalInference
 from ...mid.graph.bayesian_network import BayesianNetwork
 from ...mid.factors.cpd import ParametricCPD
 from ...mid.variable import ConceptVariable, EmbeddingVariable
-from ...mid.distributions import DEFAULT_DIST_KWARGS
+from ...mid.distributions import DEFAULT_DIST_KWARGS, spec_for
 from ..base.graph import DirectedGraphModel
 
 
@@ -354,13 +354,13 @@ class ConditionalVAE(DirectedGraphModel):
         width = int(width) + self.condition_size
         return ParametricCPD(
             variable=z,
+            distribution=Normal,
             parents=[observed, *conditioning],
             trunk=ConditionedInput(self.condition_embedding, encoder=self.encoder),
-            parametrization=self._flexible_parametrization(
-                variable=z,
-                first=nn.Linear(width, z.size),
-                second=nn.Linear(width, z.size),
-            ),
+            parametrization={
+                "loc": nn.Linear(width, z.size),
+                "scale": nn.Sequential(nn.Linear(width, z.size), nn.Softplus()),
+            },
         )
 
     def _build_model(self) -> BayesianNetwork:
@@ -374,8 +374,8 @@ class ConditionalVAE(DirectedGraphModel):
         ``embedding_size``-wide block per concept in annotation order.
         """
         # --- variables ---
-        observed = EmbeddingVariable("input", distribution=Delta, shape=self.input_size)
-        latent = EmbeddingVariable("z", distribution=Normal, size=self.latent_size)
+        observed = EmbeddingVariable("input", shape=self.input_size)
+        latent = EmbeddingVariable("z", size=self.latent_size)
         concepts = self.build_concept_variables(self.concept_names, plate_name="concepts")
 
         # One embedding per concept, sized to that concept's own value: 1 column
@@ -402,19 +402,22 @@ class ConditionalVAE(DirectedGraphModel):
                         torch.zeros(1, self.condition_size)).shape[-1]
             latent_cpd = ParametricCPD(
                 variable=latent,
+                distribution=Normal,
                 parents=[*concepts],
                 trunk=pyc.nn.Sequential(self.condition_embedding, self.prior_encoder),
-                parametrization=self._flexible_parametrization(
-                    variable=latent,
-                    first=nn.Linear(prior_width, latent.size),
-                    second=nn.Linear(prior_width, latent.size),
-                ),
+                parametrization={
+                    "loc": nn.Linear(prior_width, latent.size),
+                    "scale": nn.Sequential(
+                        nn.Linear(prior_width, latent.size), nn.Softplus()
+                    ),
+                },
             )
         else:
             # p(z) = N(0, I): parent-less and fixed, so the KL has a constant
             # target and `z` carries everything `c` does not by construction.
             latent_cpd = ParametricCPD(
                 latent,
+                Normal,
                 parents=[],
                 parametrization={
                     "loc": FixedPrior(torch.zeros(self.latent_size)),
@@ -430,42 +433,34 @@ class ConditionalVAE(DirectedGraphModel):
         # `scale_tril` needs the Cholesky factor's size*(size+1)//2 entries, while
         # everything else is one scalar per event element.
         def prior_heads(variable) -> dict:
-            sizes = variable.param_sizes
+            sizes = spec_for(self.variable_distributions[variable.type]).param_sizes
             if "loc" not in sizes:
                 # Discrete (probs/logits) or Delta (value) — a single head, and
                 # every candidate parameter has the same width.
                 return {"first": LearnablePrior(variable.size), "second": None}
             scale_param = next(param for param in sizes if param != "loc")
             return {
-                "first": LearnablePrior(sizes["loc"]),
-                "second": LearnablePrior(sizes[scale_param]),
+                "first": LearnablePrior(sizes["loc"](variable.size)),
+                "second": LearnablePrior(sizes[scale_param](variable.size)),
             }
 
         concept_cpds = [
-            ParametricCPD(
-                variable=cvar,
-                parents=[],
-                parametrization=self._flexible_parametrization(
-                    variable=cvar,
-                    **prior_heads(cvar),
-                ),
-            )
+            self.concept_cpd(cvar, parents=[], **prior_heads(cvar))
             for cvar in concepts
         ]
 
         decoder_cpd = ParametricCPD(
             variable=observed,
+            distribution=Delta,
             parents=[latent, *concepts],
-            # A Delta has a single `value` parameter, so `second` is not needed:
-            # the decoder's output IS the reconstruction.
-            parametrization=self._flexible_parametrization(
-                variable=observed,
-                # ConditionedInput embeds the concepts and concatenates, giving
-                # the [z | embedded c] layout `condition_size` documents.
-                first=pyc.nn.Sequential(
+            # The decoder's output IS the reconstruction. ConditionedInput embeds
+            # the concepts and concatenates, giving the [z | embedded c] layout
+            # `condition_size` documents.
+            parametrization={
+                "value": pyc.nn.Sequential(
                     ConditionedInput(self.condition_embedding), self.decoder
                 ),
-            ),
+            },
         )
 
         return BayesianNetwork(

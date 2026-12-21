@@ -6,23 +6,13 @@ which represent random variables in a Probabilistic Graphical Model.
 
 from __future__ import annotations
 
-import copy
 import math
 from typing import Dict, List, Optional, Tuple, Union
 
 import torch
-import torch.distributions as dist
 
-from .distributions import spec_for
-
-
-# Semantic concept type -> distribution family. A high-level *policy* (which
-# family should a "binary" concept get?) that subclasses override.
-_DEFAULT_DISTRIBUTIONS = {
-    'binary': dist.Bernoulli,
-    'categorical': dist.OneHotCategorical,
-    'continuous': dist.Normal,
-}
+from ....annotations import _CONCEPT_TYPES
+from .distributions import spec_for_param
 
 
 def _broadcast(value, n: int, name: str):
@@ -43,35 +33,40 @@ def _broadcast(value, n: int, name: str):
 class Variable:
     """Abstract random variable.
 
-    Holds the node name (``name``), its distribution family (``distribution``),
-    its event ``shape``, and any extra distribution kwargs.
+    Holds the node name (``name``), the values it can take (``type``) and its
+    event ``shape``. The family of its distribution is set by each
+    :class:`~torch_concepts.nn.ParametricCPD` of it, so a model and its
+    variational guide can use different families.
 
     Passing a list of names to the constructor returns a list of independent
-    ``Variable`` instances (one per name); ``distribution``, ``shape``, and
-    ``dist_kwargs`` may then be a single value (broadcast) or a per-name list.
+    ``Variable`` instances (one per name); ``type``, ``shape`` and ``size`` may
+    then be a single value (broadcast) or a per-name list.
 
     Not instantiated directly: use :class:`ConceptVariable` or
     :class:`EmbeddingVariable`.
 
     Parameters
     ----------
-    names : str or list of str
+    name : str or list of str
         A single name builds one variable. A **list** of names builds one
         independent variable per name and returns them as a list; the remaining
         arguments are then either a single value (broadcast to every name) or a
         per-name list of the same length.
-    distribution : type
-        The distribution family (e.g. ``dist.Bernoulli``, ``dist.Normal``,
-        ``Delta``). Required — there is no default. Determines which parameters
-        a CPD must produce for this variable, how engines propagate and sample
-        it, and whether belief propagation can enumerate it.
+    type : {'binary', 'categorical', 'continuous'}
+        The values the variable can take, as in
+        :class:`~torch_concepts.annotations.Annotations`:
+
+        - ``'binary'``: ``size`` independent bits, each ``0.`` or ``1.``;
+        - ``'categorical'``: one of ``size`` classes, as a one-hot row;
+        - ``'continuous'``: ``size`` real numbers.
+
+        Required for a :class:`ConceptVariable`; an :class:`EmbeddingVariable`
+        is continuous unless told otherwise. It sets which families a CPD of
+        this variable can use, and whether belief propagation can enumerate it.
     shape : int or tuple of int or torch.Size, optional
         Event shape of a single realisation, e.g. ``(n_concepts, emb_dim)``.
         Mutually exclusive with ``size``; defaults to ``(1,)``. Not allowed
         together with ``members``.
-    dist_kwargs : dict, optional
-        Extra keyword arguments forwarded to the distribution constructor
-        (e.g. ``{'temperature': 0.5}`` for the relaxed families).
     size : int, optional
         Shorthand for ``shape=(size,)``. When ``members`` is given this is
         instead the **per-member** size (default ``1``), and the total event
@@ -80,17 +75,17 @@ class Variable:
         Turn this into a **plate**: one variable whose event stacks the named
         members along the last dimension, each still addressable by its own name
         for queries, evidence and interventions. Only valid with a single
-        (string) ``names``, mutually exclusive with ``shape``, and requires a
-        registered family whose parameters are one-scalar-per-element (so
-        ``MultivariateNormal`` is rejected).
+        (string) ``name`` and mutually exclusive with ``shape``.
     """
+
+    #: The default ``type``; ``None`` makes ``type`` required.
+    _default_type: Optional[str] = None
 
     def __new__(
         cls,
-        names: Union[str, List[str]],
-        distribution=None,
+        name: Union[str, List[str]],
+        type: Optional[Union[str, List[str]]] = None,
         shape: Union[int, Tuple, "torch.Size", List] = None,
-        dist_kwargs: Optional[Union[dict, List[Optional[dict]]]] = None,
         size: Optional[Union[int, List[int]]] = None,
         members: Optional[List[str]] = None,
     ):
@@ -98,7 +93,7 @@ class Variable:
             raise TypeError(
                 "Variable is abstract: use ConceptVariable or EmbeddingVariable."
             )
-        if isinstance(names, str):
+        if isinstance(name, str):
             # Single variable — possibly a plate of named ``members``.
             return super().__new__(cls)
         if members is not None:
@@ -107,51 +102,43 @@ class Variable:
                 "variable a plate of named members. Pass a list of names to create "
                 "several independent variables instead."
             )
-        if not isinstance(names, list) or not all(
-            isinstance(n, str) for n in names
+        if not isinstance(name, list) or not all(
+            isinstance(n, str) for n in name
         ):
             raise TypeError(
-                "`names` must be a string or a list of strings, "
-                f"got {type(names).__name__}."
+                "`name` must be a string or a list of strings, "
+                f"got {name.__class__.__name__}."
             )
-        n = len(names)
-        dists = _broadcast(distribution, n, "distribution")
+        n = len(name)
+        types = _broadcast(type, n, "type")
         shapes = _broadcast(shape, n, "shape")
         sizes = _broadcast(size, n, "size")
-        kwargs_list = _broadcast(dist_kwargs, n, "dist_kwargs")
         return [
-            cls(
-                name,
-                distribution=dists[i],
-                shape=shapes[i],
-                size=sizes[i],
-                dist_kwargs=copy.deepcopy(kwargs_list[i]),
-            )
-            for i, name in enumerate(names)
+            cls(item, type=types[i], shape=shapes[i], size=sizes[i])
+            for i, item in enumerate(name)
         ]
 
     def __init__(
         self,
-        names: Union[str, List[str]],
-        distribution=None,
+        name: Union[str, List[str]],
+        type: Optional[Union[str, List[str]]] = None,
         shape: Union[int, Tuple, "torch.Size"] = None,
-        dist_kwargs: Optional[Union[dict, List[Optional[dict]]]] = None,
         size: Optional[Union[int, List[int]]] = None,
         members: Optional[List[str]] = None,
     ):
-        if not isinstance(names, str):
+        if not isinstance(name, str):
             return
-        self.name: str = names
+        self.name: str = name
+        # NOTE: ``type`` is the argument here, not the builtin.
+        context = f"{self.__class__.__name__}({name!r})"
 
-        # A variable's family must be one the registry knows. This is the single
-        # gate every variable passes through.
-        if distribution is None:
+        if type is None:
+            type = self._default_type
+        if type not in _CONCEPT_TYPES:
             raise ValueError(
-                f"{type(self).__name__}({names!r}): `distribution` is required. "
-                "Pass an explicit distribution (e.g. dist.Normal, dist.Bernoulli, "
-                "or dist.Delta)."
+                f"{context}: `type` must be one of {_CONCEPT_TYPES}, got {type!r}."
             )
-        spec = spec_for(distribution, f"{type(self).__name__}({names!r})")
+        self.type: str = type
 
         # A variable IS a plate: ``members`` names them, and by default it has
         # exactly one, coinciding with the variable's own name. There is no
@@ -161,18 +148,18 @@ class Variable:
         else:
             if shape is not None:
                 raise ValueError(
-                    f"{type(self).__name__}({names!r}): `members` and `shape` are mutually "
+                    f"{context}: `members` and `shape` are mutually "
                     "exclusive — use `size` for the per-member size."
                 )
             if (not isinstance(members, (list, tuple)) or not members
                     or not all(isinstance(m, str) for m in members)):
                 raise ValueError(
-                    f"{type(self).__name__}({names!r}): `members` must be a non-empty "
+                    f"{context}: `members` must be a non-empty "
                     "list of strings."
                 )
             if len(set(members)) != len(members):
                 raise ValueError(
-                    f"{type(self).__name__}({names!r}): duplicate member names in {members}."
+                    f"{context}: duplicate member names in {members}."
                 )
 
         # The event of ONE member: ``size`` gives its width, ``shape`` its full
@@ -181,13 +168,13 @@ class Variable:
         # ``member_size`` are all derived from it.
         if shape is not None and size is not None:
             raise ValueError(
-                f"{type(self).__name__}({names!r}): `shape` and `size` are mutually "
+                f"{context}: `shape` and `size` are mutually "
                 "exclusive — provide one or the other, not both."
             )
         if size is not None:
             if not isinstance(size, int) or size <= 0:
                 raise ValueError(
-                    f"{type(self).__name__}({names!r}): `size` must be a positive int, "
+                    f"{context}: `size` must be a positive int, "
                     f"got {size!r}."
                 )
             member_shape = torch.Size([size])
@@ -201,27 +188,13 @@ class Variable:
                 raise ValueError("shape must be non-empty.")
             if any(d <= 0 for d in member_shape):
                 raise ValueError(
-                    f"{type(self).__name__}({names!r}): all shape dimensions must be "
+                    f"{context}: all shape dimensions must be "
                     f"positive, got {tuple(member_shape)}."
                 )
 
         self.members: List[str] = list(members)
         self._member_shape: torch.Size = member_shape
 
-        # A plate sizes one parametrization for all k members at once, from the
-        # variable's total event size — which splits per member only when each
-        # parameter is one scalar per event element. MultivariateNormal's
-        # triangular scale_tril is not, so its members get no shared head.
-        if len(self.members) > 1 and not spec.is_per_element:
-            raise ValueError(
-                f"{type(self).__name__}({names!r}): plate `members` need a distribution "
-                f"with per-element parameters; {distribution.__name__} has a "
-                "non-per-element parameter (e.g. MultivariateNormal's scale_tril). "
-                "Model these members as separate variables instead."
-            )
-
-        self.distribution = distribution
-        self.dist_kwargs: dict = dict(dist_kwargs) if dist_kwargs else {}
         # Set on a member view returned by ``member()``; points back to the plate.
         self._plate: Optional["Variable"] = None
         # Set on the handle returned by ``previous()``; points back to the variable.
@@ -285,10 +258,10 @@ class Variable:
         """
         extra = 0
         if param is not None:
-            context = f"{type(self).__name__}({self.name!r})"
-            spec = spec_for(self.distribution, context)
-            # Check the parameter is valid for this distribution.
-            spec.check_param(param, self.distribution, context)
+            # Also checks that a variable of this type has such a parameter.
+            spec = spec_for_param(
+                self.type, param, f"{type(self).__name__}({self.name!r})"
+            )
             extra = spec.param_event_ndims.get(param, 0)
         member = tuple(self._member_shape)
         return (self.n_members, *member, *member[len(member) - extra:])
@@ -455,16 +428,11 @@ class Variable:
     def member(self, name: str) -> "Variable":
         """A handle to a single member.
 
-        The handle carries the member's name, per-member size and the plate's distribution, 
+        The handle carries the member's name, per-member size and the plate's type,
         plus a back-reference to the owning plate so the graph routes the edge from it.
         """
         self.index_of(name)  # rejects a name that is not one of ours
-        view = type(self)(
-            name,
-            distribution=self.distribution,
-            size=self.member_size,
-            dist_kwargs=copy.deepcopy(self.dist_kwargs),
-        )
+        view = type(self)(name, type=self.type, size=self.member_size)
         # Set the back-reference to the owning plate.
         view._plate = self
         return view
@@ -475,7 +443,7 @@ class Variable:
         In a transition CPD of a :class:`~torch_concepts.nn.DynamicBayesianNetwork`,
         for this variable ``z``, ``parents=[z.previous()]`` is the arc from ``z``
         at step ``t - 1`` to the child at step ``t``. The handle has the name,
-        distribution and members of this variable; for a single member, take it
+        type and members of this variable; for a single member, take it
         from the handle, as in ``z.previous().member("z1")``.
         """
         # --- Checks ---
@@ -489,17 +457,12 @@ class Variable:
             )
 
         # --- Handle ---
-        # A copy of this variable, with the same name, distribution and members.
+        # A copy of this variable, with the same name, type and members.
         layout = (
             {"size": self.member_size, "members": self.members}
             if self.is_plate else {"shape": self.member_shape}
         )
-        view = type(self)(
-            self.name,
-            distribution=self.distribution,
-            dist_kwargs=copy.deepcopy(self.dist_kwargs),
-            **layout,
-        )
+        view = type(self)(self.name, type=self.type, **layout)
         # Set the back-reference to the variable, which the DBN reads at the step before.
         view._previous_of = self
         return view
@@ -565,32 +528,10 @@ class Variable:
             slot.copy_(obs.to(value.dtype).reshape(slot.shape))
         return stacked
 
-    @property
-    def param_sizes(self) -> Dict[str, int]:
-        """Per-parameter output sizes for this variable's distribution.
-
-        Maps each distribution-parameter name (e.g. ``"loc"``/``"scale"`` for
-        ``Normal``, ``"probs"``/``"logits"`` for ``Bernoulli``) to the true
-        number of scalar network outputs needed to produce it. Most equal
-        :attr:`size` (one scalar per event element); the exceptions are encoded
-        in the family's :class:`~.distributions.DistributionSpec` — e.g.
-        ``MultivariateNormal``'s ``scale_tril`` needs ``size * (size + 1) // 2``
-        lower-triangular Cholesky entries.
-
-        Raises
-        ------
-        ValueError
-            If the distribution family is not in the spec registry.
-        """
-        spec = spec_for(
-            self.distribution, f"{type(self).__name__}({self.name!r})"
-        )
-        return {param: fn(self.size) for param, fn in spec.param_sizes.items()}
-
     def __repr__(self) -> str:
         s = (
             f"{type(self).__name__}(name={self.name!r}, "
-            f"distribution={self.distribution.__name__}, shape={tuple(self.shape)}"
+            f"type={self.type!r}, shape={tuple(self.shape)}"
         )
         # Show members only when they differ from the variable name (a plate).
         if self.members != [self.name]:
@@ -601,12 +542,14 @@ class Variable:
 class ConceptVariable(Variable):
     """An interpretable random variable.
 
-    May be observed, latent, or deterministic (via ``dist.Delta``).
+    May be observed, latent, or deterministic (with a ``Delta`` CPD).
     """
 
 
 class EmbeddingVariable(Variable):
-    """A non-interpretable embedding variable.
+    """A non-interpretable embedding variable, continuous by default.
 
-    May be observed, latent, or deterministic (via ``dist.Delta``).
+    May be observed, latent, or deterministic (with a ``Delta`` CPD).
     """
+
+    _default_type = "continuous"

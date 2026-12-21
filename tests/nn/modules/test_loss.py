@@ -1442,3 +1442,17 @@ class TestKLDivergenceLoss:
             dist.Normal(loc, scale), dist.Normal(torch.zeros(8, 3), torch.ones(8, 3))
         ).mean(0).sum()
         assert torch.allclose(loss, expected)
+
+    def test_normal_prior_and_multivariate_normal_guide(self):
+        """Mixed families are compared as two MultivariateNormals."""
+        torch.manual_seed(0)
+        loc_q, loc_p = torch.randn(8, 3), torch.randn(8, 3)
+        tril = torch.randn(8, 3, 3).tril(-1) + torch.diag_embed(torch.rand(8, 3) + 0.5)
+        scale = torch.rand(8, 3) + 0.5
+        loss = KLDivergenceLoss(["z"])(_kl_output(
+            {"loc": loc_q, "scale_tril": tril}, {"loc": loc_p, "scale": scale}, "continuous"))
+        expected = dist.kl_divergence(
+            dist.MultivariateNormal(loc_q, scale_tril=tril),
+            dist.MultivariateNormal(loc_p, scale_tril=torch.diag_embed(scale)),
+        ).mean()
+        assert torch.allclose(loss, expected)

@@ -4,7 +4,6 @@ DynamicBayesianNetwork: a directed graphical model over discrete time steps.
 
 from __future__ import annotations
 
-import copy
 from collections import Counter
 from typing import Dict, List, Tuple
 
@@ -31,12 +30,7 @@ def _copy(v: Variable, t: int) -> Variable:
         {"size": v.member_size, "members": [_at(m, t) for m in v.members]}
         if v.is_plate else {"shape": v.member_shape}
     )
-    return type(v)(
-        _at(v.name, t),
-        distribution=v.distribution,
-        dist_kwargs=copy.deepcopy(v.dist_kwargs),
-        **layout,
-    )
+    return type(v)(_at(v.name, t), type=v.type, **layout)
 
 
 def _clone(cpd: ParametricCPD, child: Variable, parents: List[Variable]) -> ParametricCPD:
@@ -47,6 +41,8 @@ def _clone(cpd: ParametricCPD, child: Variable, parents: List[Variable]) -> Para
         parents=parents,
         aggregate=cpd._aggregate_arg,
         trunk=cpd.trunk,
+        distribution=cpd.distribution,
+        dist_kwargs=cpd.dist_kwargs,
     )
 
 
@@ -184,14 +180,16 @@ class DynamicBayesianNetwork(BayesianNetwork):
     >>> from torch_concepts.distributions import Delta
     >>> from torch_concepts.nn import (ConceptVariable, DynamicBayesianNetwork,
     ...     EmbeddingVariable, FixedPrior, ParametricCPD)
-    >>> x = EmbeddingVariable("x", distribution=Delta, size=3)
-    >>> c = ConceptVariable("c", distribution=Delta)
+    >>> x = EmbeddingVariable("x", size=3)
+    >>> c = ConceptVariable("c", type="continuous")
     >>> step_0 = [
-    ...     ParametricCPD(x, parametrization=FixedPrior(torch.zeros(3))),
-    ...     ParametricCPD(c, parents=[x], parametrization=torch.nn.Linear(3, 1)),
+    ...     ParametricCPD(x, distribution=Delta, parametrization=FixedPrior(torch.zeros(3))),
+    ...     ParametricCPD(c, parents=[x], distribution=Delta,
+    ...                   parametrization=torch.nn.Linear(3, 1)),
     ... ]
     >>> transition = [
-    ...     ParametricCPD(c, parents=[c.previous()], parametrization=torch.nn.Linear(1, 1)),
+    ...     ParametricCPD(c, parents=[c.previous()], distribution=Delta,
+    ...                   parametrization=torch.nn.Linear(1, 1)),
     ... ]
     >>> dbn = DynamicBayesianNetwork([x, c], step_0, transition)
     >>> list(dbn.variables)

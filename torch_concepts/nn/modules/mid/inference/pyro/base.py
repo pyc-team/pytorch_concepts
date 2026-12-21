@@ -137,9 +137,9 @@ class PyroBaseInference(BaseInference):
                         # Match the observation to the distribution's event.
                         obs = var.from_event(obs)
                     d = (
-                        build_distribution(var, params)
+                        build_distribution(cpd, params)
                         if obs is not None
-                        else build_relaxed_pyro_distribution(var, params, temperature)
+                        else build_relaxed_pyro_distribution(cpd, params, temperature)
                     )
                     sample = pyro.sample(var.name, d, obs=obs)
                     if gt is not None:
@@ -192,5 +192,5 @@ class PyroBaseInference(BaseInference):
                     # The CPD resolves member-handle parents from ``data``.
                     params = cpd(parent_values=data, **layer_kwargs.get(name, {}))
 
-                q = build_relaxed_pyro_distribution(cpd.variable, params, temperature)
+                q = build_relaxed_pyro_distribution(cpd, params, temperature)
                 pyro.sample(name, q)

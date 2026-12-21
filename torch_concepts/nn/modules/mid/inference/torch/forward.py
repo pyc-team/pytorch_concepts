@@ -7,6 +7,7 @@ from typing import Callable, Dict, List, Optional, Tuple, Union
 
 import torch
 
+from ...factors.cpd import ParametricCPD
 from ...graph.bayesian_network import BayesianNetwork
 from ...variable import Variable
 from ..utils import teacher_force
@@ -228,7 +229,7 @@ class ForwardInference(TorchBaseInference, ABC):
             params = cpd(parent_values=cache, **layer_kwargs)
             self._check_leading(variable, params, leading)
 
-        value = self._propagate(variable, params, temperature)
+        value = self._propagate(cpd, params, temperature)
         target = query.get(name)
         if target is not None:
             # A caller supplies the target in whatever layout it has — the high
@@ -394,7 +395,7 @@ class ForwardInference(TorchBaseInference, ABC):
     @abstractmethod
     def _resolve(
         self,
-        variable: Variable,
+        cpd: ParametricCPD,
         params: Dict[str, torch.Tensor],
         temperature: torch.Tensor,
     ) -> torch.Tensor:
@@ -408,11 +409,11 @@ class ForwardInference(TorchBaseInference, ABC):
 
     def _propagate(
         self,
-        variable: Variable,
+        cpd: ParametricCPD,
         params: Dict[str, torch.Tensor],
         temperature: torch.Tensor,
     ) -> torch.Tensor:
         # Every resolver already works in the member layout the CPD's
         # parameters arrive in, so the realisation is cached as-is; the
         # conversion for downstream CPDs happens once, in ``resolve_value``.
-        return self._resolve(variable, params, temperature)
+        return self._resolve(cpd, params, temperature)

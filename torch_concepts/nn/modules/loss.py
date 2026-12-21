@@ -298,12 +298,20 @@ class MSEReconstructionLoss(PyCLoss):
 
     
 #: Latent families this loss can build a ``kl_divergence`` for. A loss sees
-#: quantity-keyed tensors, never the ``Variable``, so the family has to be read
-#: off the reported parameter names.
+#: quantity-keyed tensors, never the CPD, so the family has to be read off the
+#: reported parameter names.
 _KL_FAMILIES = {
     frozenset({"loc", "scale"}): dist.Normal,
     frozenset({"loc", "scale_tril"}): dist.MultivariateNormal,
 }
+
+
+def _as_mvn(d: dist.Distribution) -> dist.Distribution:
+    """``d`` as a MultivariateNormal: a Normal gets a diagonal covariance."""
+    if isinstance(d, dist.Normal):
+        return dist.MultivariateNormal(d.loc, scale_tril=torch.diag_embed(d.scale))
+    return d
+
 
 class KLDivergenceLoss(PyCLoss):
     """``KL(q ‖ p)`` between a variational guide and the model, per latent.
@@ -316,10 +324,12 @@ class KLDivergenceLoss(PyCLoss):
 
     Args:
         latents (list of str): Latent variable names to score.
-        distribution (type, optional): Family shared by guide and prior. Read
-            off the reported parameter names when omitted, which resolves the
-            continuous families; pass it when those names identify no single
-            family (every discrete family reports ``probs``/``logits``).
+        distribution (type, optional): Family of both guide and prior. When
+            omitted, each side's family is read off its own parameter names,
+            which resolves the continuous families; a ``Normal`` against a
+            ``MultivariateNormal`` is compared as two ``MultivariateNormal``
+            distributions. Pass it when the names identify no single family
+            (every discrete family reports ``probs``/``logits``).
         free_bits (float): Per-dimension floor in nats. A family whose event
             is a whole row (a categorical, a ``MultivariateNormal``) is a single
             dimension. ``0.0`` (default) leaves the term untouched. Above it, a dimension
@@ -362,7 +372,14 @@ class KLDivergenceLoss(PyCLoss):
                     "Pass `distribution=` explicitly."
                 )
             q_dist = family(**q)
-            kl = dist.kl_divergence(q_dist, family(**p))
+            # The prior's family is read off its own names too. The one mixed
+            # pair this allows, a Normal against a MultivariateNormal, is
+            # compared as two MultivariateNormals.
+            p_family = self.distribution or _KL_FAMILIES.get(frozenset(p), family)
+            p_dist = p_family(**p)
+            if type(q_dist) is not type(p_dist):
+                q_dist, p_dist = _as_mvn(q_dist), _as_mvn(p_dist)
+            kl = dist.kl_divergence(q_dist, p_dist)
             if q_dist.event_shape:
                 # One divergence per row (a categorical, a MultivariateNormal):
                 # the variable itself is the dimension, so give it that axis

@@ -16,7 +16,6 @@ from .....utils import ensure_list
 from ...low.encoders.linear import LinearEmbeddingToConcept
 from ...low.lazy import LazyConstructor
 from ...metrics import ConceptMetrics
-from ...mid.factors.cpd import ParametricCPD
 from ...mid.graph.bayesian_network import BayesianNetwork
 from ...mid.inference.base import BaseInference
 from ...mid.inference.torch.deterministic import DeterministicInference
@@ -92,18 +91,15 @@ class BlackBoxModel(DirectedGraphModel):
         """``input → latent → tasks``: one linear head per task variable (plate)."""
         input_var, latent_var, input_cpd, latent_cpd = self._input_latent_block()
         tasks = self.build_concept_variables(self.task_names, plate_name="tasks")
-        heads = ParametricCPD(
-            variable=tasks,
-            parents=[latent_var],
-            parametrization=[
-                self._flexible_parametrization(
-                    variable=t,
-                    first=LazyConstructor(LinearEmbeddingToConcept),
-                    second=LazyConstructor(LinearEmbeddingToConcept),
-                )
-                for t in tasks
-            ],
-        )
+        heads = [
+            self.concept_cpd(
+                t,
+                parents=[latent_var],
+                first=LazyConstructor(LinearEmbeddingToConcept),
+                second=LazyConstructor(LinearEmbeddingToConcept),
+            )
+            for t in tasks
+        ]
         return BayesianNetwork(
             variables=[input_var, latent_var, *tasks],
             factors=[input_cpd, latent_cpd, *heads],

@@ -32,11 +32,11 @@ class _ConcreteModel(ProbabilisticModel):
 # Helpers
 # --------------------------------------------------------------------------
 def _bin(name):
-    return ConceptVariable(name, distribution=dist.Bernoulli, size=1)
+    return ConceptVariable(name, type="binary", size=1)
 
 
 def _cat(name, k):
-    return ConceptVariable(name, distribution=dist.OneHotCategorical, size=k)
+    return ConceptVariable(name, type="categorical", size=k)
 
 
 def _energy_net(scope, conditioning=None, hidden=16):
@@ -178,8 +178,8 @@ class TestBPMatchesDirectedOnDAG:
     def test_all_cpd_factorgraph_marginals_exact(self):
         torch.manual_seed(2)
         a, b = _bin("a"), _bin("b")
-        cpd_a = ParametricCPD(variable=a, parametrization={"logits": LearnablePrior(1)})
-        cpd_b = ParametricCPD(variable=b, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
+        cpd_a = ParametricCPD(variable=a, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(1)})
+        cpd_b = ParametricCPD(variable=b, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
         fg = _ConcreteModel(variables=[a, b], factors=[cpd_a, cpd_b])
         probs = _query_each(BeliefPropagation(fg, iters=15), ["a", "b"])
         exact = _exact_marginals(fg, ["a", "b"])
@@ -190,7 +190,7 @@ class TestBPConditionalAndEvidence:
     def test_crf_batched_conditioning(self):
         torch.manual_seed(3)
         a, b = _bin("a"), _bin("b")
-        emb = ConceptVariable("emb", distribution=dist.Normal, size=4)
+        emb = ConceptVariable("emb", type="continuous", size=4)
         pot = _pot([a, b], "phi", conditioning=[emb])
         fg = _ConcreteModel(variables=[a, b, emb], factors=[pot])
         e = torch.randn(7, 4)
@@ -221,9 +221,9 @@ class TestBPTrainingAndMixed:
     def test_mixed_graph_trains(self):
         torch.manual_seed(5)
         a, b, c = _bin("a"), _bin("b"), _bin("c")
-        cpd_a = ParametricCPD(variable=a, parametrization={"logits": LearnablePrior(1)})
-        cpd_b = ParametricCPD(variable=b, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
-        cpd_c = ParametricCPD(variable=c, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
+        cpd_a = ParametricCPD(variable=a, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(1)})
+        cpd_b = ParametricCPD(variable=b, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
+        cpd_c = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
         pot = _pot([b, c], "phi_bc")
         fg = _ConcreteModel(variables=[a, b, c], factors=[cpd_a, cpd_b, cpd_c, pot])
         assert fg.is_mixed
@@ -236,7 +236,7 @@ class TestBPTrainingAndMixed:
     def test_marginal_ce_training_reduces_loss(self):
         torch.manual_seed(6)
         a = _bin("a")
-        emb = ConceptVariable("emb", distribution=dist.Normal, size=3)
+        emb = ConceptVariable("emb", type="continuous", size=3)
         pot = _pot([a], "ua", conditioning=[emb])
         fg = _ConcreteModel(variables=[a, emb], factors=[pot])
         eng = BeliefPropagation(fg, iters=3)
@@ -326,7 +326,7 @@ class TestBPVectorisedLayout:
         """Two leading dimensions survive the flat message layout."""
         torch.manual_seed(14)
         a, b = _bin("a"), _bin("b")
-        emb = ConceptVariable("emb", distribution=dist.Normal, size=3)
+        emb = ConceptVariable("emb", type="continuous", size=3)
         fg = _ConcreteModel(
             variables=[a, b, emb],
             factors=[_pot([a, b], "phi", conditioning=[emb])],
@@ -467,9 +467,9 @@ class TestBPErrors:
 
     def test_continuous_free_variable_raises(self):
         a = _bin("a")
-        cont = ConceptVariable("z", distribution=dist.Normal, size=2)
-        cpd = ParametricCPD(variable=a, parametrization={"logits": nn.Linear(2, 1)}, parents=[cont])
-        cpd_z = ParametricCPD(variable=cont, parametrization={"loc": LearnablePrior(2), "scale": LearnablePrior(2)})
+        cont = ConceptVariable("z", type="continuous", size=2)
+        cpd = ParametricCPD(variable=a, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(2, 1)}, parents=[cont])
+        cpd_z = ParametricCPD(variable=cont, distribution=dist.Normal, parametrization={"loc": LearnablePrior(2), "scale": LearnablePrior(2)})
         fg = _ConcreteModel(variables=[a, cont], factors=[cpd, cpd_z])
         with pytest.raises(ValueError, match="not discretely enumerable"):
             BeliefPropagation(fg, iters=3).query(query=["a"], evidence={})
@@ -511,14 +511,14 @@ class TestBPPlateMembers:
         torch.manual_seed(seed)
         from torch_concepts.nn.modules.mid.graph.bayesian_network import BayesianNetwork
         root = _bin("root")
-        g = ConceptVariable("g", members=["g1", "g2"], distribution=dist.Bernoulli)
-        h = ConceptVariable("h", members=["h1", "h2", "h3"], distribution=dist.Bernoulli)
+        g = ConceptVariable("g", members=["g1", "g2"], type="binary")
+        h = ConceptVariable("h", members=["h1", "h2", "h3"], type="binary")
         return BayesianNetwork(
             variables=[root, g, h],
             factors=[
-                ParametricCPD(root, {"logits": LearnablePrior(1)}),
-                ParametricCPD(g, {"logits": nn.Linear(1, g.size)}, parents=[root]),
-                ParametricCPD(h, {"logits": nn.Linear(1, h.size)}, parents=[root]),
+                ParametricCPD(root, dist.Bernoulli, {"logits": LearnablePrior(1)}),
+                ParametricCPD(g, dist.Bernoulli, {"logits": nn.Linear(1, g.size)}, parents=[root]),
+                ParametricCPD(h, dist.Bernoulli, {"logits": nn.Linear(1, h.size)}, parents=[root]),
             ],
         )
 
@@ -685,16 +685,16 @@ class TestBPPlateMembers:
         torch.manual_seed(seed)
         from torch_concepts.nn.modules.mid.graph.bayesian_network import BayesianNetwork
         root = _bin("root")
-        g = ConceptVariable("g", members=["g1", "g2"], distribution=dist.Bernoulli)
+        g = ConceptVariable("g", members=["g1", "g2"], type="binary")
         h = ConceptVariable(
-            "h", members=["h1", "h2"], distribution=dist.OneHotCategorical, size=3
+            "h", members=["h1", "h2"], type="categorical", size=3
         )
         return BayesianNetwork(
             variables=[root, g, h],
             factors=[
-                ParametricCPD(root, {"logits": LearnablePrior(1)}),
-                ParametricCPD(g, {"logits": nn.Linear(1, g.size)}, parents=[root]),
-                ParametricCPD(h, {"logits": nn.Linear(1, h.size)}, parents=[root]),
+                ParametricCPD(root, dist.Bernoulli, {"logits": LearnablePrior(1)}),
+                ParametricCPD(g, dist.Bernoulli, {"logits": nn.Linear(1, g.size)}, parents=[root]),
+                ParametricCPD(h, dist.OneHotCategorical, {"logits": nn.Linear(1, h.size)}, parents=[root]),
             ],
         )
 
@@ -864,7 +864,7 @@ class TestBPQueryProbability:
 
     def test_continuous_target_raises(self):
         a = _bin("a")
-        emb = ConceptVariable("emb", distribution=dist.Normal, size=2)
+        emb = ConceptVariable("emb", type="continuous", size=2)
         fg = _ConcreteModel(variables=[a, emb], factors=[_pot([a], "ua", conditioning=[emb])])
         with pytest.raises(ValueError, match="not discretely enumerable"):
             BeliefPropagation(fg).query(query={"emb": torch.randn(1, 2)}, evidence={})
