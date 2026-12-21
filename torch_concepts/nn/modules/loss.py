@@ -372,11 +372,12 @@ class KLDivergenceLoss(PyCLoss):
                     "Pass `distribution=` explicitly."
                 )
             q_dist = family(**q)
-            # The prior may be another family than the guide.
+            # The prior's family is read off its own names too. The one mixed
+            # pair this allows, a Normal against a MultivariateNormal, is
+            # compared as two MultivariateNormals.
             p_family = self.distribution or _KL_FAMILIES.get(frozenset(p), family)
             p_dist = p_family(**p)
             if type(q_dist) is not type(p_dist):
-                # A Normal against a MultivariateNormal: compare both as the latter.
                 q_dist, p_dist = _as_mvn(q_dist), _as_mvn(p_dist)
             kl = dist.kl_divergence(q_dist, p_dist)
             if q_dist.event_shape:
