@@ -210,7 +210,9 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     ground-truth values, which can be used to do teacher forcing by certain inference strategies; unlike
     ``evidence``, which clamps unconditionally and skips the CPD. The result
     exposes per-variable distribution parameters in ``out.params[name]`` and samples (when applicable)
-    in ``out.samples[name]``.
+    in ``out.samples[name]``. :class:`~torch_concepts.nn.BeliefPropagation` and
+    :class:`~torch_concepts.nn.PgmpyVariableElimination` report marginals as ``probs``:
+    P(x=1) for a binary variable, the full distribution for a categorical one.
 
     .. code-block:: python
 
