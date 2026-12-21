@@ -47,7 +47,7 @@ class Variable:
 
     Parameters
     ----------
-    names : str or list of str
+    name : str or list of str
         A single name builds one variable. A **list** of names builds one
         independent variable per name and returns them as a list; the remaining
         arguments are then either a single value (broadcast to every name) or a
@@ -75,7 +75,7 @@ class Variable:
         Turn this into a **plate**: one variable whose event stacks the named
         members along the last dimension, each still addressable by its own name
         for queries, evidence and interventions. Only valid with a single
-        (string) ``names`` and mutually exclusive with ``shape``.
+        (string) ``name`` and mutually exclusive with ``shape``.
     """
 
     #: The default ``type``; ``None`` makes ``type`` required.
@@ -83,7 +83,7 @@ class Variable:
 
     def __new__(
         cls,
-        names: Union[str, List[str]],
+        name: Union[str, List[str]],
         type: Optional[Union[str, List[str]]] = None,
         shape: Union[int, Tuple, "torch.Size", List] = None,
         size: Optional[Union[int, List[int]]] = None,
@@ -93,7 +93,7 @@ class Variable:
             raise TypeError(
                 "Variable is abstract: use ConceptVariable or EmbeddingVariable."
             )
-        if isinstance(names, str):
+        if isinstance(name, str):
             # Single variable — possibly a plate of named ``members``.
             return super().__new__(cls)
         if members is not None:
@@ -102,35 +102,35 @@ class Variable:
                 "variable a plate of named members. Pass a list of names to create "
                 "several independent variables instead."
             )
-        if not isinstance(names, list) or not all(
-            isinstance(n, str) for n in names
+        if not isinstance(name, list) or not all(
+            isinstance(n, str) for n in name
         ):
             raise TypeError(
-                "`names` must be a string or a list of strings, "
-                f"got {names.__class__.__name__}."
+                "`name` must be a string or a list of strings, "
+                f"got {name.__class__.__name__}."
             )
-        n = len(names)
+        n = len(name)
         types = _broadcast(type, n, "type")
         shapes = _broadcast(shape, n, "shape")
         sizes = _broadcast(size, n, "size")
         return [
-            cls(name, type=types[i], shape=shapes[i], size=sizes[i])
-            for i, name in enumerate(names)
+            cls(item, type=types[i], shape=shapes[i], size=sizes[i])
+            for i, item in enumerate(name)
         ]
 
     def __init__(
         self,
-        names: Union[str, List[str]],
+        name: Union[str, List[str]],
         type: Optional[Union[str, List[str]]] = None,
         shape: Union[int, Tuple, "torch.Size"] = None,
         size: Optional[Union[int, List[int]]] = None,
         members: Optional[List[str]] = None,
     ):
-        if not isinstance(names, str):
+        if not isinstance(name, str):
             return
-        self.name: str = names
+        self.name: str = name
         # NOTE: ``type`` is the argument here, not the builtin.
-        context = f"{self.__class__.__name__}({names!r})"
+        context = f"{self.__class__.__name__}({name!r})"
 
         if type is None:
             type = self._default_type

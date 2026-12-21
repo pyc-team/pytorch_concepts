@@ -340,7 +340,7 @@ class BaseModel(nn.Module, ABC):
         """A single plate :class:`ConceptVariable` over homogeneous ``members``."""
         c0 = self.concept_annotations.concept(members[0])
         return ConceptVariable(
-            names=name,
+            name=name,
             members=list(members),
             type=c0.type,
             size=c0.cardinality,
@@ -350,7 +350,7 @@ class BaseModel(nn.Module, ABC):
         """A single (non-plate) :class:`ConceptVariable` for concept ``name``."""
         c = self.concept_annotations.concept(name)
         return ConceptVariable(
-            names=c.name,
+            name=c.name,
             type=c.type,
             size=c.cardinality,
         )
