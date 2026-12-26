@@ -685,6 +685,29 @@ class TestGradientPolicy:
         mask = p.build_mask(p(torch.randn(B, F), concept_grads=grads), torch.tensor(ALL), quantile=0.0)
         assert torch.equal(mask, torch.tensor([[1.0, 1.0, 0.0]] * B))
 
+    def test_unit_gradient_keeps_backward_finite(self):
+        def context(predictions, *_):
+            loss = 0.5 * predictions.square().sum()
+            grads, = torch.autograd.grad(loss, predictions, create_graph=True)
+            return {"concept_grads": grads}
+
+        module = InterventionModule(nn.Identity(), DoIntervention(0.0), ALL,
+                                    GradientPolicy(), quantile=0.0, build_context=context)
+        x = torch.tensor([[1.0, 0.5, 0.25]], requires_grad=True)
+        out = module(x)
+        assert torch.equal(out, torch.tensor([[0.0, 0.5, 0.25]]))
+        out.sum().backward()
+        assert torch.equal(x.grad, torch.tensor([[0.0, 1.0, 1.0]]))
+
+    def test_out_of_domain_scores_preserve_other_mask_gradients(self):
+        scores = torch.tensor([[-2.0, -1.0, 0.25, 0.5]], requires_grad=True)
+        mask = GradientPolicy().build_mask(scores, quantile=0.0)
+        assert torch.equal(mask, torch.tensor([[0.0, 1.0, 1.0, 1.0]]))
+        mask.sum().backward()
+        assert torch.equal(scores.grad[0, :2], torch.zeros(2))
+        assert torch.isfinite(scores.grad).all()
+        assert scores.grad[0, 2] > 0
+
     def test_without_gradients_returns_zeros(self):
         p = GradientPolicy()
         concepts = torch.randn(B, F)
