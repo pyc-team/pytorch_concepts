@@ -1,0 +1,38 @@
+# =============================================================
+# Robots as text (Skirzyński et al., NeurIPS 2026): one description per robot
+# render, generated with concept-benchmark, with the paper's text split (65/20/15,
+# grouped by robot, stratified on the label).
+# Code and docs: https://github.com/ustunb/concept-benchmark
+# =============================================================
+defaults:
+  - _commons
+  - _self_
+
+name: robots_text
+
+datamodule:
+  _target_: torch_concepts.data.datamodules.concept_benchmark.RobotsDataModule
+  modality: text
+  generation_seed: 1014
+  generator_kwargs:
+    template_complexity: high   # or low / medium
+
+  label_descriptions:
+    head_is_square: "the text describes a square head"
+    body_is_square: "the text describes a square body"
+    has_knees: "the text describes knee joints"
+    has_antennae: "the text describes antennae"
+    ears_is_triangle: "the text describes triangular ears"
+    mouth_is_open: "the text describes an open mouth"
+    foot_is_pointy: "the text describes pointy feet"
+    glorp: "the robot is a Glorp (otherwise a Drent)"
+
+  splitter:
+    _target_: torch_concepts.data.splitters.native.NativeSplitter
+
+default_task_names: [glorp]
+
+backbone:
+  _target_: torch_concepts.backbone.TextBackbone
+  name: sentence-transformers/all-MiniLM-L6-v2
+  freeze: True

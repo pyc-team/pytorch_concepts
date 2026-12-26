@@ -1,0 +1,44 @@
+# =============================================================
+# Robots with the paper's automated concept sets: concepts labeled by CLIP
+# (machine_labeled), written by an LLM (llm_written) or single CLIP words
+# (clip_words). The model trains on machine_labeled; the expert's and the LLM's
+# intervention answers come with every batch (concepts.generated).
+# Code and docs: https://github.com/ustunb/concept-benchmark
+# =============================================================
+defaults:
+  - _commons
+  - _self_
+
+name: robots_machine_labeled
+
+datamodule:
+  _target_: torch_concepts.data.datamodules.concept_benchmark.RobotsDataModule
+  name: robots-human-concepts
+  ai_concepts: [machine_labeled, llm_written, clip_words]
+  intervention_sources: [expert, llm]
+  concept_source: machine_labeled
+
+  label_descriptions:
+    head_shape: "a robot with a round head"
+    body_shape: "a robot with a round body"
+    has_knees: "a robot with knee joints"
+    has_antennae: "a robot with antennae"
+    ears_shape: "a robot with triangular ears"
+    mouth_type: "a robot with an open mouth"
+    foot_shape_flat_trapezoid: "a robot with flat trapezoid-shaped feet"
+    foot_shape_flat_square: "a robot with flat square feet"
+    foot_shape_flat_5sided: "a robot with flat five-sided feet"
+    foot_shape_pointy_rounded: "a robot with pointy rounded feet"
+    foot_shape_pointy_square: "a robot with pointy square feet"
+    foot_shape_pointy_4sided: "a robot with pointy four-sided feet"
+    glorp: "the robot is a Glorp (otherwise a Drent)"
+
+  splitter:
+    _target_: torch_concepts.data.splitters.native.NativeSplitter
+
+default_task_names: [glorp]
+
+backbone:
+  _target_: torch_concepts.backbone.ImageBackbone
+  name: resnet18
+  freeze: True
