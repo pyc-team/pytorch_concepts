@@ -159,7 +159,7 @@ Base Classes
    :toctree: generated
    :nosignatures:
 
-   BaseConceptLayer
+   ConceptLayer
    BaseGraphLearner
    InterventionStrategy
    ConceptInterventionStrategy

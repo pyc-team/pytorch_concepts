@@ -175,14 +175,14 @@ once per configuration and read from disk afterwards.
      count, an image size or a transform.
    - ``cache_ignore``: arguments that don't, e.g. which concept is the task.
 
-   ``root`` and ``concept_subset`` go in neither. If you forget an argument, you
-   get a warning when the class is defined. When in doubt, use ``cache_keys``:
+   ``root``, ``concept_subset`` and ``label_descriptions`` go in neither. If you
+   forget an argument, you get a warning when the class is defined. When in doubt, use ``cache_keys``:
    an extra key only costs a rebuild, while a missing one silently serves data
    built with other values.
 
    Key values must be plain data (numbers, strings, lists, dicts, arrays,
-   tensors) or objects whose ``repr`` shows all their settings, such as
-   torchvision transforms.
+   tensors), functions, or objects whose ``repr`` shows all their settings, such
+   as torchvision transforms. A function is identified by its name and source code.
 
 
 .. dropdown:: DataModule

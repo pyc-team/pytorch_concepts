@@ -218,7 +218,7 @@ API Reference
         :shadow: lg
         :class-card: sd-border-primary
 
-        Stateless operations: CaCE, NCC, differentiable selection.
+        Stateless operations: TCAV, NCC, differentiable selection.
 
 .. grid:: 1 1 2 2
     :margin: 3 0 0 0

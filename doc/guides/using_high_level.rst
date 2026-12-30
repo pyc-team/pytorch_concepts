@@ -14,13 +14,13 @@
 Out-of-the-box Models
 =====================
 
-The High-Level API gives you concept-based models out-of-the-box. 
-It is the right entry point if you just want a model that works without assembling it yourself.
+The High-Level API provides concept-based models out-of-the-box.
+It is the right entry point for users who need a model without assembling it themselves.
 
 Working at this level involves three building blocks:
 
 - **Models** — ready-to-use interpretable concept-based models.
-- **Losses & Metrics** — objectives and metrics with automatic type-aware routing.
+- **Losses & Metrics** — objectives and metrics defined for each concept type.
 - **Training** — a manual |pytorch_logo| PyTorch loop, or automatic |pl_logo| Lightning training.
 
 All of them are configured with :class:`~torch_concepts.Annotations`, which describe your
@@ -32,8 +32,8 @@ Expand each block below for an explanation and an example.
 .. dropdown:: Models
     :icon: rocket
 
-    |pyc_logo| PyC provides ready-to-use interpretable models. Each wraps a mid-level
-    probabilistic model with a backbone; more models will be added over time.
+    |pyc_logo| PyC provides ready-to-use interpretable models. Each of them combines a backbone with a
+    mid-level probabilistic model.
 
     - :class:`~torch_concepts.nn.ConceptBottleneckModel` — the standard CBM.
     - :class:`~torch_concepts.nn.ConceptEmbeddingModel` — expressive CBM with concept embeddings (CEM).
@@ -45,10 +45,10 @@ Expand each block below for an explanation and an example.
     - :class:`~torch_concepts.nn.BlackBoxModel` — non-interpretable baseline for comparison.
 
     All models take an ``input_size``, ``annotations``, and model-specific parameters.
-    A forward pass returns an :class:`~torch_concepts.nn.InferenceOutput` whose ``params``
-    are keyed by quantity — ``out.logits`` for binary/categorical, ``out.loc``/``out.scale``
-    for Normal — each sliceable by variable name (``out.logits['c1']``). A ``query`` list
-    controls which variables are computed.
+    The ``query`` argument lists the variables to compute. A forward pass returns an
+    :class:`~torch_concepts.nn.InferenceOutput` with the predicted parameters: ``out.logits`` for
+    binary and categorical variables, ``out.loc`` and ``out.scale`` for normally distributed ones. Each of
+    them can be indexed by variable name, e.g. ``out.logits['c1']``.
 
     .. code-block:: python
 
@@ -82,8 +82,8 @@ Expand each block below for an explanation and an example.
     :icon: flame
 
     :class:`~torch_concepts.nn.ConceptLoss` and :class:`~torch_concepts.nn.ConceptMetrics` are
-    **type-aware**: they automatically route each concept to the right objective/metric based on
-    its type (binary, categorical, continuous).
+    **type-aware**, i.e., each concept is evaluated with the objective or the metrics configured for its
+    type (binary, categorical or continuous).
 
     **Basic usage.** Pass one loss per type:
 
@@ -98,15 +98,13 @@ Expand each block below for an explanation and an example.
            continuous=torch.nn.MSELoss(),
        )
 
-    Terms can also be stacked and weighted per type, extra terms added on top of
-    concept supervision, and custom terms written against the output — see
-    :doc:`Losses <using_loss>` for the full contract.
+    Several terms can be combined and weighted for each type, and other terms can be added to concept
+    supervision. See :doc:`Losses <using_loss>` for details.
 
-    **Metrics.** :class:`~torch_concepts.nn.ConceptMetrics` follows the same type-aware pattern.
-    Each type accepts a ``dict`` of ``name → torchmetrics.Metric`` — any
-    `torchmetrics <https://torchmetrics.readthedocs.io>`_ metric works (or custom metrics can be designed). 
-    For categorical concepts, pass a ``(MetricClass, kwargs)`` tuple so the right ``num_classes`` is
-    inferred automatically from the annotations:
+    **Metrics.** :class:`~torch_concepts.nn.ConceptMetrics` takes a dictionary of metrics for each type.
+    Any `torchmetrics <https://torchmetrics.readthedocs.io>`_ metric can be used, including custom ones.
+    For categorical concepts, pass a ``(MetricClass, kwargs)`` tuple, and ``num_classes`` is set
+    automatically from the annotations:
 
     .. code-block:: python
 
@@ -203,11 +201,11 @@ Expand each block below for an explanation and an example.
        trainer = Trainer(max_epochs=100)
        trainer.fit(model, datamodule=datamodule)
 
-    The step builds the query for you: training observes the concepts (so that certain 
-    inference strategies can do teacher-forcing, e.g., IndependentInference), while
-    validation and test leave them latent so evaluation measures the model unaided.
-    Override ``prepare_query`` (or ``prepare_evidence``), both of which take the full batch
-    and the split as ``step``, to change what a split observes.
+    The query is built automatically at each step. During training it includes the ground-truth
+    concepts, which engines such as :class:`~torch_concepts.nn.IndependentInference` use for teacher
+    forcing. During validation and test the ground-truth concepts are not provided to the model.
+    To change this behavior, override ``prepare_query`` or ``prepare_evidence``. Both receive the batch
+    and the current split (``step``).
 
 
 .. dropdown:: Putting It Together: Concept Bottleneck Model

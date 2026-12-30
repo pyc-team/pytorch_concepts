@@ -37,48 +37,30 @@ Design Principles
 Configuration-Driven Experimentation
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Conceptarium uses YAML configuration files to define all experiment parameters. No Python coding required:
+All the parameters of an experiment are defined in YAML configuration files:
 
-- **Models**: Select and configure any |pyc_logo| PyC model (CBM, CEM, CB-VAE, BlackBoxModel, etc.)
+- **Models**: Select and configure a |pyc_logo| PyC model (CBM, CEM, CB-VAE, BlackBoxModel, etc.)
 - **Datasets**: Use built-in datasets (CUB-200, CelebA, ...) or add custom ones
 - **Training**: Configure optimizer, scheduler, and Lightning Trainer settings
-- **Tracking**: Automatic logging to |wandb_logo| W&B for visualization and comparison
+- **Tracking**: Optional logging to |wandb_logo| W&B for visualization and comparison
 
 Large-Scale Sweeps
 ^^^^^^^^^^^^^^^^^^
 
-Run multiple experiments with single commands using |hydra_logo| Hydra's multi-run capabilities:
+Run multiple experiments with a single command using |hydra_logo| Hydra's multi-run capabilities:
 
 .. code-block:: bash
 
-   # Test 3 datasets × 2 models × 5 seeds = 30 experiments
-   python run_experiment.py dataset=celeba,cub,colormnist model=cbm,cem seed=1,2,3,4,5
+   # 3 datasets × 2 models × 5 seeds = 30 experiments
+   python run_experiment.py dataset=celeba,cub,dag_asia model=cbm,cem seed=1,2,3,4,5
 
-Or by creating custom sweep configuration files:
-
-.. code-block:: yaml
-
-   # conceptarium/conf/my_sweep.yaml
-   defaults:
-       - _default    # Inherit the base settings
-       - _self_      # This file's parameters override
-   
-   hydra:
-       job:
-           name: experiment_name
-       sweeper:
-           # standard grid search
-           params:
-               seed: 1
-               dataset: celeba, cub, colormnist, ...
-               model: blackbox, cbm, cem, ...
-
-All runs are automatically organized, logged, and tracked.
+A sweep can also be saved in a configuration file, as described in *Running Experiments* below.
+The outputs of each run are saved in a separate folder.
 
 Hierarchical Composition
 ^^^^^^^^^^^^^^^^^^^^^^^^
 
-Configurations inherit and override using ``defaults`` for maintainability:
+A configuration inherits the settings listed under ``defaults`` and specifies only what changes:
 
 .. code-block:: yaml
 
@@ -87,17 +69,14 @@ Configurations inherit and override using ``defaults`` for maintainability:
      - _default    # Inherit the base settings
      - _self_      # This file's parameters override
 
-   # Only specify what's different
    model:
        model_cls:
            optim_kwargs:
                lr: 0.05 # Override learning rate
 
-This keeps configurations concise and reduces duplication.
-
 
 Detailed Guides
-^^^^^^^^^^^^^^^
+---------------
 
 .. dropdown:: Installation and Basic Usage
    :icon: rocket
@@ -134,7 +113,8 @@ Detailed Guides
    
       python run_experiment.py --config-name sweep_blackbox
    
-   Override parameters from command line:
+   Override parameters from command line. The other parameters keep the values in
+   ``conf/sweep.yaml``, including its lists of datasets and models:
    
    .. code-block:: bash
    
@@ -153,15 +133,14 @@ Detailed Guides
 .. dropdown:: Concept Generation
    :icon: workflow
 
-   Use the :doc:`concept generation pipeline <using_generation>` to discover
-   concepts with an LLM and score images with CLIP. The current
-   ``run_experiment.py`` does not read a concept-generation config group or call
-   the pipeline automatically. The example below shows explicit Hydra
-   instantiation for a custom preparation script.
+   The :doc:`concept generation pipeline <using_generation>` discovers
+   concepts with an LLM and scores images with CLIP. ``run_experiment.py`` does
+   not call the pipeline, so it must be run in a separate script. This example
+   configures the pipeline with Hydra.
 
-   Install the repository's ``data`` extras and set ``OPENAI_API_KEY`` before
-   using this provider. Save this configuration as ``concept_pipeline.yaml``
-   alongside your script:
+   The example needs the ``data`` extras of PyC and, for the OpenAI model, the
+   environment variable ``OPENAI_API_KEY``. Save this configuration as
+   ``concept_pipeline.yaml`` alongside your script:
 
    .. code-block:: yaml
 
@@ -204,25 +183,26 @@ Detailed Guides
       )
       print(list(generated))  # ['CLIPAnnotator']
 
-   Here native task labels remain selected for training, while generated scores
-   are available in ``dataset.generated_concepts``. To train on generated
-   supervision, use ``use_as_gt=True`` and configure the model, losses, and task
-   names for that selected schema. Selecting generated values does not append
-   native task columns; a supervised task still needs its labels explicitly
-   included in the training data.
+   With ``use_as_gt=False``, the original labels of the dataset are still used
+   for training, and the generated scores are available in
+   ``dataset.generated_concepts``. With ``use_as_gt=True``, the generated scores
+   replace all the original labels, including those of the task. The labels of a
+   supervised task must then be added to the training data, and the model, losses
+   and task names must be configured for the generated concepts.
 
-   When adapting the runner, perform image annotation after creating the
-   datamodule and before ``maybe_precompute_embeddings`` replaces images with
-   embeddings. Finalize the selected supervision before fitting scalers and
-   calling ``update_config_from_data`` or constructing the model and metrics.
-   If discovery uses dataset samples, pass the actual training indices to
-   ``generation_indices`` and make the prompt respect them. This example's
-   prompt uses only task class names.
+   To add the pipeline to a copy of ``run_experiment.py``:
 
-   For several annotators, inspect ``generated.keys()`` and specify
-   ``generated_gt_name`` when selecting one source. Routing, aggregation, and
-   split-specific annotation follow the same rules as the Python pipeline;
-   see :doc:`using_generation`.
+   - Annotate the images after creating the datamodule and before
+     ``maybe_precompute_embeddings``, which replaces the images with embeddings.
+   - Select the generated concepts before ``datamodule.setup``, which fits the
+     scalers, and before creating the metrics and the model.
+   - If the prompt uses samples of the dataset, use only training samples: pass
+     their indices as ``generation_indices``, which a callable prompt receives as
+     ``indices``. The prompt above uses only the class names.
+
+   With several annotators and ``use_as_gt=True``, choose one of the names in
+   ``generated.keys()`` with ``generated_gt_name``. See :doc:`using_generation`
+   for the other options of the pipeline.
 
 .. dropdown:: Understanding Configurations
    :icon: file-code
@@ -243,11 +223,10 @@ Detailed Guides
       │   └── ...                
       ├── loss/                  # Loss function configs
       │   ├── standard.yaml      # Type-aware losses
-      │   ├── composite.yaml     # Concepts and tasks weighted, plus an L1 term
+      │   ├── weighted.yaml      # Separate weights for concepts and tasks
       │   └── ...                
       ├── metrics/               # Metric configs
-      │   ├── standard.yaml      # Type-aware metrics
-      |   └── ...
+      │   └── standard.yaml      # Type-aware metrics
       └── model/                 # Model configurations
           ├── _commons.yaml      # Shared model parameters
           ├── blackbox.yaml      # Black-box baseline
@@ -337,33 +316,11 @@ Detailed Guides
         name: resnet50
         freeze: True
    
-   **Example - CelebA Dataset**
-   
-   .. code-block:: yaml
-   
-      # conf/dataset/celeba.yaml
-      defaults:
-        - _commons
-        - _self_
-   
-      name: celeba
-      
-      datamodule:
-        _target_: torch_concepts.data.datamodules.celeba.CelebADataModule
-        splitter:
-          _target_: torch_concepts.data.splitters.native.NativeSplitter
-        label_descriptions: null
-      
-      # Predict attractiveness from facial attributes
-      default_task_names: [Attractive]
-      
-      backbone:
-        _target_: torch_concepts.backbone.ImageBackbone
-        name: resnet50
-        freeze: True
-   
    Backbone embeddings are computed once and cached. This is controlled by
-   ``precompute_embeddings`` in ``conf/_default.yaml`` (``True`` by default).
+   ``precompute_embeddings`` in ``conf/_default.yaml`` (``True`` by default) and
+   requires a frozen backbone. The datasets ``colormnist`` and ``fashionmnist``
+   have a trainable backbone (``freeze: False``). To use them, set
+   ``precompute_embeddings=false``, or ``dataset.backbone.freeze=true``.
    
    **Common Dataset Parameters**
    
@@ -374,8 +331,8 @@ Detailed Guides
       datamodule:
         batch_size: 512          # Training batch size
         seed: ${seed}            # Seed of the train/val/test split
-        val_size: 0.1            # Validation split fraction
-        test_size: 0.2           # Test split fraction
+        val_size: 0.1            # Validation split fraction (not used with NativeSplitter)
+        test_size: 0.2           # Test split fraction (not used with NativeSplitter)
         max_samples: null        # null = use all samples
         concept_subset: null     # null = use all concepts
         scalers: null            # Scalers fitted on the training split
@@ -395,7 +352,7 @@ Detailed Guides
       python run_experiment.py dataset=celeba 'dataset.datamodule.concept_subset=[Smiling,Young,Attractive]'
       
       # Change validation split
-      python run_experiment.py dataset.datamodule.val_size=0.2
+      python run_experiment.py dataset=dag_asia dataset.datamodule.val_size=0.2
    
    In a custom sweep file:
    
@@ -520,6 +477,8 @@ Detailed Guides
         _target_: torch.nn.BCEWithLogitsLoss
       categorical:
         _target_: torch.nn.CrossEntropyLoss
+      continuous:
+        _target_: torch.nn.MSELoss
    
    **Metrics Configuration**
    
@@ -554,15 +513,15 @@ Detailed Guides
       # Change learning rate
       python run_experiment.py model.model_cls.optim_kwargs.lr=0.001
       
-      # Enable per-concept metrics
-      python run_experiment.py metrics.per_concept=true
+      # Disable per-concept metrics
+      python run_experiment.py metrics.per_concept=false
 
       # Change encoder architecture
       python run_experiment.py model.latent_encoder.hidden_size=256 \
                                model.latent_encoder.n_layers=3
 
-      # Weight concepts and tasks separately, plus an L1 term
-      python run_experiment.py loss=composite
+      # Weight concepts and tasks separately
+      python run_experiment.py loss=weighted
    
    In a custom sweep file:
    
@@ -614,7 +573,7 @@ Detailed Guides
    .. code-block:: bash
    
       # Sweep over datasets
-      python run_experiment.py dataset=celeba,cub,colormnist
+      python run_experiment.py dataset=celeba,cub,dag_asia
       
       # Sweep over models
       python run_experiment.py model=cbm,cem,c2bm
@@ -631,7 +590,7 @@ Detailed Guides
           model=cbm,cem \
           seed=1,2,3
    
-   This runs 2 × 2 × 3 = 12 experiments.
+   The last command runs 2 × 2 × 3 = 12 experiments.
    
    **Custom Sweep Configuration**
    
@@ -648,7 +607,7 @@ Detailed Guides
           name: my_sweep
         sweeper:
           params:
-            dataset: celeba,cub,colormnist
+            dataset: celeba,cub,dag_asia
             model: cbm,cem
             seed: 1,2,3,4,5
             model.model_cls.optim_kwargs.lr: 0.0001,0.001
@@ -674,6 +633,7 @@ Detailed Guides
    
    .. code-block:: bash
    
+      pip install hydra-joblib-launcher
       python run_experiment.py \
           --multirun \
           hydra/launcher=joblib \
@@ -685,6 +645,7 @@ Detailed Guides
    
    .. code-block:: bash
    
+      pip install hydra-submitit-launcher
       python run_experiment.py \
           --multirun \
           hydra/launcher=submitit_slurm \
@@ -708,7 +669,7 @@ Detailed Guides
               └── 14-30-15_my_experiment/
                   ├── 0/                          # First run
                   │   ├── .hydra/                 # Hydra configuration
-                  │   │   ├── config.yaml         # Full resolved config
+                  │   │   ├── config.yaml         # Composed configuration
                   │   │   ├── hydra.yaml          # Hydra settings
                   │   │   └── overrides.yaml      # CLI overrides
                   │   ├── checkpoints/            # Model checkpoints
@@ -722,7 +683,7 @@ Detailed Guides
    
    Each run directory contains:
    
-   - **Checkpoints**: ``checkpoints/epoch=<epoch>-step=<step>.ckpt`` - Best model based on validation metric
+   - **Checkpoints**: ``checkpoints/epoch=<epoch>-step=<step>.ckpt`` - Model with the lowest value of ``trainer.monitor`` (``val_loss`` by default)
    - **Configuration**: ``.hydra/config.yaml`` - Full configuration used for this run
    - **Console output**: ``<hydra.job.name>.log`` - Messages logged during the run
 
@@ -860,8 +821,7 @@ Detailed Guides
       dataset:
         datamodule:
           batch_size: ${math:"2 ** 9"}        # 512
-
-      checkpoint_dir: ${cache:checkpoints}    # <PyC cache>/checkpoints
+          root: ${cache:my_dataset}           # <PyC cache>/my_dataset
 
    **Required Values**
 
@@ -905,6 +865,8 @@ Detailed Guides
           --config-name ablation_study \
           model.latent_encoder.hidden_size=64,128,256,512
 
+   Each value has its own output folder, for example ``14-30-15_ablation_64/0``.
+
 .. dropdown:: Best Practices
    :icon: checklist
    
@@ -939,30 +901,35 @@ Detailed Guides
    
    6. **Monitor with W&B**
       
-      - Enable W&B logging for all experiments
-      - Use tags to organize runs
+      - Enable W&B logging with ``trainer.logger=wandb``
+      - Set ``notes`` to group related runs: it is added to the W&B group name
    
    7. **Save Important Checkpoints**
       
-      - Set ``trainer.save_top_k`` appropriately
-      - Copy important checkpoints out of temp directories
+      - Set ``trainer.save_top_k`` to the number of best checkpoints to keep
+      - Set ``trainer.save_last=true`` to also keep the last checkpoint
 
 .. dropdown:: Troubleshooting
    :icon: tools
    
    **Common Issues**
    
-   **Error: "Could not find dataset config"**
+   **Error: "Could not find 'dataset/your_dataset'"**
    
    - Check that ``conf/dataset/your_dataset.yaml`` exists
    - Verify the filename matches what you're passing to ``dataset=``
    
-   **Error: "Missing _target_ in config"**
+   **Error: "Error locating target" or "'dict' object has no attribute ..."**
    
    - Ensure your config has ``_target_`` pointing to the class
    - Check for typos in the class path
    
-   **Error: "Validation loss not improving"**
+   **Error: "precompute_embeddings=True requires a frozen backbone"**
+   
+   - Set ``precompute_embeddings=false`` to train the backbone
+   - Or freeze it: ``dataset.backbone.freeze=true``
+   
+   **The validation loss does not improve**
    
    - Check learning rate: try ``model.model_cls.optim_kwargs.lr=0.0001``
    - Increase patience: ``trainer.patience=50``
@@ -978,15 +945,15 @@ Detailed Guides
    
    - Reduce batch size: ``dataset.datamodule.batch_size=128``
    - Reduce model size: ``model.latent_encoder.hidden_size=64``
-   - Enable gradient checkpointing (model-specific)
    
    **Debugging**
    
-   Print the configuration without running:
+   Print the configuration without running. The lists of values in a sweep file are
+   not applied, so give the dataset and the model:
    
    .. code-block:: bash
    
-      python run_experiment.py --cfg job
+      python run_experiment.py --cfg job dataset=celeba model=cbm
    
    Include Hydra's own settings:
    

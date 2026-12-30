@@ -1,27 +1,15 @@
 Quickstart
 ==========
 
-This page trains a first interpretable model in a few minutes. It assumes |pyc_logo| PyC is
-installed with the ``data`` extra (see :doc:`installation`).
+This page trains a first interpretable model in a few minutes. The model is a **concept bottleneck
+model** (CBM): it predicts the concepts from the input, and then the task from the concepts alone.
+For an introduction to concepts, see :doc:`Why PyC? </index>`.
+
+The code assumes |pyc_logo| PyC is installed with the ``data`` extra (see :doc:`installation`).
 
 .. |pyc_logo| image:: https://raw.githubusercontent.com/pyc-team/pytorch_concepts/refs/heads/master/doc/_static/img/logos/pyc.svg
    :width: 20px
    :align: middle
-
-
-Concepts and tasks
-------------------
-
-A **concept** is a property of the input that a person can name and check: the digit in an
-image, or its color. A **task** is what the model must finally predict, for example whether
-the digit is even. A **concept bottleneck model** (CBM) predicts the concepts from the input,
-and then the task from the concepts alone. This makes the model inspectable (which concepts
-did it see?) and correctable: an expert can fix a wrong concept at test time, and the task
-prediction follows. Fixing a concept in this way is called an **intervention**.
-
-PyC describes the concepts of a dataset with :class:`~torch_concepts.Annotations`: their names,
-their types (binary or categorical) and their number of classes. Datasets provide them, and
-models are built from them.
 
 
 1. Load the data
@@ -29,7 +17,9 @@ models are built from them.
 
 Color-MNIST tints MNIST digits red or green. Its concepts are ``digit`` (10 classes) and
 ``color`` (2 classes); its task, ``parity`` (1 if the digit is even), is stored as one more
-concept. MNIST (~60 MB) is downloaded on first use.
+concept. The names, types and numbers of classes of the concepts are in ``datamodule.annotations``,
+an :class:`~torch_concepts.Annotations` object that the model takes as input. MNIST (~60 MB) is
+downloaded on first use.
 
 .. code-block:: python
 
@@ -118,7 +108,7 @@ categorical one.
 5. Intervene on a concept
 -------------------------
 
-The task is predicted from the concepts alone, so revealing the true digit should fix the
+The task is predicted from the concepts alone, so providing the true digit should correct the
 parity mistakes. :func:`~torch_concepts.nn.intervention` replaces the predicted digit with
 the true one in every forward pass inside the ``with`` block. The digit is predicted as
 logits, so the true class becomes a large logit.
@@ -139,7 +129,8 @@ The output should be close to::
    digit accuracy 0.92, parity accuracy 0.96
    parity accuracy with the true digit 1.00
 
-Every parity mistake came from a misread digit: once the digit is right, so is the task.
+With the true digit, the parity accuracy reaches 1.00. The errors on the task were therefore caused by
+errors on the digit.
 
 
 Where next

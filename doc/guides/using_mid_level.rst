@@ -44,9 +44,8 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     - :class:`~torch_concepts.EmbeddingVariable` — a vector-valued node (e.g. the raw input or a
       latent representation). It is continuous by default.
 
-    A variable is defined by its name, its ``type`` — the values it takes: ``"binary"``,
-    ``"categorical"`` or ``"continuous"`` — and its ``size`` (scalar) or ``shape``
-    (multi-dimensional, e.g. an image tensor). The distribution over those values is chosen by
+    A variable is defined by its name, its ``type`` (``"binary"``, ``"categorical"`` or
+    ``"continuous"``) and its ``size``, or its ``shape`` if it is multi-dimensional, e.g. an image. The distribution over those values is chosen by
     the variable's CPD (see *Factors* below).
 
     .. code-block:: python
@@ -62,12 +61,12 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
        cancer   = ConceptVariable("cancer",   type="binary")
 
     Passing a list of names creates **independent variables** (one node per concept in the
-    graph). To group several concepts under a **single node** — one factor covers all of them
-    — use a *plate* variable with ``members``:
+    graph). To group several concepts under a **single node**, use a *plate* variable with
+    ``members``. A single factor then covers all of them:
 
     .. code-block:: python
 
-       # One graph node; members are addressed individually for fine-grained parent wiring
+       # One graph node with two members
        binary_concepts = ConceptVariable("binary_concepts", type="binary",
                                          members=["smoking", "cancer"])
 
@@ -89,23 +88,23 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     function over a set of variables. This guide focuses on CPDs, while
     potentials are covered in the :doc:`Markov network example </auto_examples/mid_level/07_markov_network>`.
 
-    Each ``ParametricCPD`` names its distribution — a ``torch.distributions`` class that can
-    describe its variable's type, such as ``Bernoulli`` for a binary variable or
-    :class:`~torch_concepts.distributions.Delta` for a deterministic continuous one — and
-    declares its ``parents``, which is exactly how the directed graph structure is defined.
-    The same variable can get a different family in another CPD, e.g. in a variational guide.
-    The ``parametrization`` dict keys must match the distribution's
-    constructor arguments (e.g., ``logits`` for a Bernoulli distribution). Parent-less (root) variables use a prior such as
-    :class:`~torch_concepts.nn.LearnablePrior`.
+    Each ``ParametricCPD`` takes the following arguments:
 
-    A CPD applies **no activation**: whatever a parametrization module emits is handed to the
-    distribution verbatim, so it must already lie in that parameter's domain — ``probs`` in
-    ``[0, 1]``, ``scale`` positive, and so on. Rather than remembering which squashing function
-    each parameter wants, compose a raw layer with
-    ``DefaultActivation(variable, param)``, which reads the standard choice for the variable's
-    type: a sigmoid for a binary variable's ``probs``, a softmax for a categorical one's, a
-    softplus for a continuous one's ``scale``, and the identity for an unconstrained parameter
-    such as ``logits`` or ``loc``.
+    - the variable;
+    - its distribution, i.e., a ``torch.distributions`` class compatible with the type of the variable,
+      such as ``Bernoulli`` for a binary variable, or
+      :class:`~torch_concepts.distributions.Delta` for a deterministic continuous one;
+    - its ``parents``, which define the structure of the directed graph;
+    - its ``parametrization``, a dictionary that maps each parameter of the distribution to the module
+      that computes it (e.g., ``logits`` for a Bernoulli distribution). Variables without parents use a
+      prior such as :class:`~torch_concepts.nn.LearnablePrior`.
+
+    A CPD applies **no activation** to the output of these modules, which must therefore be a valid
+    value of the parameter, e.g. in ``[0, 1]`` for ``probs`` and positive for ``scale``.
+    ``DefaultActivation(variable, param)`` provides the standard activation: a sigmoid for the
+    ``probs`` of a binary variable, a softmax for those of a categorical one, a softplus for the
+    ``scale`` of a continuous one, and the identity for unconstrained parameters such as ``logits`` or
+    ``loc``.
 
     .. code-block:: python
 
@@ -189,9 +188,9 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
 .. dropdown:: Inference
     :icon: telescope
 
-    An inference engine answers queries of the form *"give me these variables, given this
-    evidence"* via ``engine.query(query, evidence)``. |pyc_logo| PyC provides two families of
-    engines, which differ in how they treat evidence.
+    An inference engine computes the variables in ``query`` given the observed values in ``evidence``,
+    via ``engine.query(query, evidence)``. |pyc_logo| PyC provides two families of engines, which
+    differ in how they treat evidence.
 
     *Forward engines* evaluate the factors in topological order. Evidence on a variable affects only
     its descendants and is not propagated to its ancestors, which corresponds to an intervention
@@ -210,11 +209,11 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     distribution of its ancestors.
 
     - :class:`~torch_concepts.nn.BeliefPropagation` — differentiable sum-product marginals over any
-      factor graph (directed, undirected or mixed). Exact on trees, the standard approximation with
-      loops. This is the engine to *train* an undirected model with.
+      factor graph (directed, undirected or mixed). They are exact on trees and approximate on graphs
+      with loops. This engine can be used to train undirected models.
     - :class:`~torch_concepts.nn.PgmpyVariableElimination` — **exact** marginals on any factor
-      graph, via pgmpy. Evaluation only: it exports a static table per observation, so it carries
-      no gradients.
+      graph, computed with pgmpy. This engine is intended for evaluation only, as it does not provide
+      gradients.
     - :class:`~torch_concepts.nn.RejectionSampling`, :class:`~torch_concepts.nn.ImportanceSampling`
       and the Pyro-backed :class:`~torch_concepts.nn.VariationalInference` — approximate
       alternatives.
@@ -224,11 +223,15 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     :doc:`Seeing versus Doing </auto_examples/mid_level/04_causal_effects>` and
     :doc:`Inference Engines </auto_examples/mid_level/06_inference_engines>` compare them.
 
-    ``query`` accepts a **list** of variable names (predict them) or a **dict** mapping names to
-    ground-truth values, which can be used to do teacher forcing by certain inference strategies; unlike
-    ``evidence``, which clamps unconditionally and skips the CPD. The result
-    exposes per-variable distribution parameters in ``out.params[name]`` and samples (when applicable)
-    in ``out.samples[name]``. :class:`~torch_concepts.nn.BeliefPropagation` and
+    ``query`` accepts a **list** of variable names, or a **dict** that maps names to values. Forward
+    engines and ``VariationalInference`` can use these values for teacher forcing, i.e., the descendants
+    of a variable are computed from its ground-truth value instead of the predicted one. The variable
+    itself is still predicted, so that it can be supervised. The other engines return the probability of
+    the given values in ``out.probabilities``. A variable in ``evidence`` is instead fixed to its
+    observed value and is not predicted.
+
+    The output contains the distribution parameters of each variable in ``out.params[name]`` and, for
+    engines that draw samples, the sampled values in ``out.samples[name]``. :class:`~torch_concepts.nn.BeliefPropagation` and
     :class:`~torch_concepts.nn.PgmpyVariableElimination` report marginals as ``probs``:
     P(x=1) for a binary variable, the full distribution for a categorical one.
 

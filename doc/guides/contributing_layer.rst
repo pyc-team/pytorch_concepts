@@ -10,11 +10,10 @@
 Contributing a New Layer
 ========================
 
-|pyc_logo| PyC layers are the semantic primitives of the Low-Level API. Every layer extends
-:class:`~torch_concepts.nn.BaseConceptLayer` — a thin |pytorch_logo| PyTorch ``nn.Module``
-wrapper that standardises how inputs and outputs are described in terms of concepts,
-embeddings, and their cardinalities. New layers slot directly into both the Low-Level API and
-the mid-level :class:`~torch_concepts.nn.ParametricCPD` system.
+|pyc_logo| PyC layers are the building blocks of the Low-Level API. A concept layer extends
+:class:`~torch_concepts.nn.ConceptLayer`, a |pytorch_logo| PyTorch ``nn.Module`` whose
+constructor describes the inputs and outputs in terms of concepts and embeddings. A new layer
+can be used directly, or inside a :class:`~torch_concepts.nn.ParametricCPD` of the Mid-Level API.
 
 Expand each block below for a step-by-step walkthrough.
 
@@ -22,7 +21,7 @@ Expand each block below for a step-by-step walkthrough.
 .. dropdown:: Layer Interface
     :icon: code
 
-    All layers extend ``BaseConceptLayer``. The constructor accepts three dimension
+    The constructor of ``ConceptLayer`` accepts three dimension
     descriptors. For the *concept* dimensions you may pass an
     :class:`~torch_concepts.Annotations` object instead of an ``int`` to make the layer
     *semantics-aware*; ``in_embeddings`` is an unannotated feature width, so it is always
@@ -30,7 +29,7 @@ Expand each block below for a step-by-step walkthrough.
 
     .. code-block:: python
 
-       class BaseConceptLayer(ABC, torch.nn.Module):
+       class ConceptLayer(ABC, torch.nn.Module):
            def __init__(
                self,
                out_concepts: Union[int, Annotations],
@@ -44,9 +43,8 @@ Expand each block below for a step-by-step walkthrough.
     - ``self.in_embeddings_shape`` — ``int`` (or ``None`` if not passed)
     - ``self.out_concepts_shape``  — ``int``
 
-    These always hold plain integers regardless of whether you passed an ``Annotations``
-    object or an ``int`` for the concept dimensions, so you can use them directly in
-    ``nn.Linear`` / ``nn.Conv``.
+    They are plain integers also when the concept dimensions are given as ``Annotations``,
+    so you can pass them to layers such as ``nn.Linear``.
 
     **Naming convention.** Layer class names follow
     ``<OperationType><InputType>To<OutputType>``, e.g.:
@@ -57,14 +55,14 @@ Expand each block below for a step-by-step walkthrough.
 
     **forward keyword arguments** mirror the input types:
     use ``concepts=`` for concept-score tensors and ``embeddings=`` for embedding tensors.
-    This lets callers be explicit and lets ``ParametricCPD`` route inputs correctly.
+    ``ParametricCPD`` uses these names to pass each parent to the right argument.
 
 
 .. dropdown:: Minimal Example
     :icon: stack
 
-    Below is a complete new layer — a concept-score normaliser that applies
-    layer-norm before passing concepts through a linear map:
+    The layer below applies a layer normalization to the concept scores, followed by a
+    linear map:
 
     .. code-block:: python
 
@@ -73,10 +71,10 @@ Expand each block below for a step-by-step walkthrough.
        import torch
        import torch.nn as nn
        from torch_concepts import Annotations, AnnotatedTensor
-       from torch_concepts.nn.modules.low.base.layer import BaseConceptLayer
+       from torch_concepts.nn.modules.low.base.layer import ConceptLayer
 
 
-       class NormedConceptToConcept(BaseConceptLayer):
+       class NormedConceptToConcept(ConceptLayer):
            """Layer-normalised linear concept predictor.
 
            Applies layer-norm to the input concept scores before the linear map.
@@ -128,20 +126,24 @@ Expand each block below for a step-by-step walkthrough.
 .. dropdown:: Semantics-Aware Layers
     :icon: tag
 
-    Passing an :class:`~torch_concepts.Annotations` object for ``in_concepts`` or
-    ``out_concepts`` unlocks semantics-awareness:
+    With an :class:`~torch_concepts.Annotations` object as ``in_concepts`` or
+    ``out_concepts``, the layer knows the names and types of its concepts:
 
     - ``self.in_concepts`` (or ``out_concepts``) holds the full ``Annotations`` object.
     - ``self.in_concepts_shape`` still holds the corresponding integer (``annotations.size``).
     - Call ``self.annotate(x)`` (no arguments) to wrap the output as an
       ``AnnotatedTensor`` — this uses ``self.out_concepts`` if it is an ``Annotations``.
+    - With ``in_concepts`` as ``Annotations``, an ``AnnotatedTensor`` passed as ``concepts``
+      is read by name: the base class selects the concepts of the layer, in its order, and
+      ``forward`` receives a plain tensor. If ``forward`` also takes ``embeddings``, the
+      input must have the same concepts in the same order; otherwise an error is raised.
 
     Use the annotations inside the layer when you need per-concept branching, e.g. grouping
     columns by cardinality or type:
 
     .. code-block:: python
 
-       class TypeAwareConceptLayer(BaseConceptLayer):
+       class TypeAwareConceptLayer(ConceptLayer):
            def __init__(self, in_concepts: Annotations, out_concepts: int):
                super().__init__(in_concepts=in_concepts, out_concepts=out_concepts)
                # Build one head per concept type, from the columns of that type
@@ -152,17 +154,16 @@ Expand each block below for a step-by-step walkthrough.
            def forward(self, concepts: torch.Tensor) -> torch.Tensor:
                return self.binary_head(concepts[:, self.binary_idx])
 
-    :class:`~torch_concepts.nn.MixConceptEmbeddingToConcept` is the canonical example —
-    it requires ``Annotations`` for ``in_concepts`` so it can split columns by cardinality
-    and concept type.
+    For a complete example, see :class:`~torch_concepts.nn.MixConceptEmbeddingToConcept`. It
+    requires ``Annotations`` for ``in_concepts`` to split the columns by cardinality and
+    concept type.
 
 
 .. dropdown:: Using a Layer inside a ParametricCPD
     :icon: gear
 
-    Layers integrate directly into the Mid-Level API through
-    :class:`~torch_concepts.nn.ParametricCPD`. Pass your layer as the value under the
-    parameter key that the CPD's distribution expects:
+    In a :class:`~torch_concepts.nn.ParametricCPD`, a layer computes a parameter of the
+    distribution. Pass it in ``parametrization``, under the name of that parameter:
 
     .. code-block:: python
 
@@ -205,12 +206,8 @@ Expand each block below for a step-by-step walkthrough.
           from .modules.low.predictors.normed import NormedConceptToConcept
           __all__ = [..., "NormedConceptToConcept"]
 
-    3. **Document it.** Add an ``autoclass`` entry in ``doc/modules/low_level_api.rst``:
-
-       .. code-block:: rst
-
-          .. autoclass:: torch_concepts.nn.NormedConceptToConcept
-             :members:
+    3. **Document it.** Add the class name to the ``Encoders`` or ``Predictors``
+       autosummary table in ``doc/modules/low_level_api.rst``.
 
     4. **Test it.** Add a test in ``tests/nn/modules/low/`` that checks the output shape
        for both ``int`` and ``Annotations`` inputs, and that ``AnnotatedTensor`` is returned

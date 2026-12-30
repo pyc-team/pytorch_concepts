@@ -22,8 +22,8 @@
 User Guide
 ==========
 
-Welcome to the |pyc_logo| PyC User Guide! This guide walks you through building
-interpretable and causally transparent deep learning models with PyTorch Concepts.
+This guide describes how to build interpretable and causally transparent deep learning models
+with |pyc_logo| PyC.
 
 
 Three Levels of Control and Abstraction
@@ -67,7 +67,7 @@ increasing amounts of abstraction, and they build on top of one another.
         **(Mid-level)**
 
         Build interpretable probabilistic graphical models from concept variables 
-        and neural factors. Run probabilistic inferences over it.
+        and neural factors. Run probabilistic inferences over them.
 
         **Best for:** users who think in probabilistic terms, research in interpretable architectures.
 
@@ -82,7 +82,7 @@ increasing amounts of abstraction, and they build on top of one another.
         Use state-of-the-art concept-based models with one line of code. These models 
         can be trained with |pytorch_logo| PyTorch loops or automatically with |pl_logo| Lightning.
     
-        **Best for:** users who just want a model that works out of the box.
+        **Best for:** users who need a complete model without assembling it.
 
 .. grid:: 1
     :margin: 3 0 0 0
@@ -117,8 +117,8 @@ increasing amounts of abstraction, and they build on top of one another.
         :shadow: lg
         :class-card: sd-border-primary
 
-        Discover concepts with an LLM, annotate images with CLIP, and select
-        generated supervision for a dataset.
+        Generate concepts with an LLM, annotate images with CLIP, and use the resulting
+        labels to train a model.
 
         **Best for:** learning with concepts that have no manual annotations.
 
