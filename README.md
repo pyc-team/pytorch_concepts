@@ -61,7 +61,7 @@ Use `pip install --pre pytorch-concepts` for core-only (no data dependencies), o
 
 # Design Principles
 
-A few basic elements let you name concepts, compute them, train them and act on them. Here is what each one lets you do:
+PyC is based on a few basic elements, each shown below with a short example.
 
 <table>
 <tr>
@@ -78,33 +78,35 @@ A few basic elements let you name concepts, compute them, train them and act on 
 </tr>
 <tr>
 <td valign="top">
+<small>
 
 ```python
-import torch
-import torch_concepts as pyc
+from torch_concepts import Annotations
 
-ann = pyc.Annotations(
-    labels=["red", "shape", "size"],
-    types=[
-        "binary",
-        "categorical",
-        "continuous",
-    ],
+ann = Annotations(
+    labels=["round", "colour", "height"],
+    types=["binary", "categorical", "continuous"],
     cardinalities=[1, 3, 1],
 )
 ```
 
+</small>
 </td>
 <td valign="top">
+<small>
 
 ```python
-x = torch.randn(8, 5)
-c = pyc.AnnotatedTensor(x, ann)
+import torch
+from torch_concepts import AnnotatedTensor
 
-c["red"]     # slice by concept
+x = torch.randn(8, 5)
+c = AnnotatedTensor(x, ann)
+
+c["round"]   # slice by concept
 c.binary()   # slice by type
 ```
 
+</small>
 </td>
 </tr>
 <tr>
@@ -121,47 +123,59 @@ c.binary()   # slice by type
 </tr>
 <tr>
 <td valign="top">
+<small>
 
 ```python
-layer = pyc.nn.LinearEmbeddingToConcept(
+from torch_concepts.nn import LinearEmbeddingToConcept
+
+layer = LinearEmbeddingToConcept(
     in_embeddings=16,
     out_concepts=ann,
 )
-emb = torch.randn(8, 16)
-out = layer.annotate(layer(emb))
+out = layer.annotate(layer(embedding))
 ```
 
+</small>
 </td>
 <td valign="top">
+<small>
 
 ```python
-loss_fn = pyc.nn.ConceptLoss(
-    binary=torch.nn.BCEWithLogitsLoss(),
-    categorical=torch.nn.CrossEntropyLoss(),
-    continuous=torch.nn.MSELoss(),
+from torch import nn
+from torch_concepts.nn import ConceptLoss
+
+loss_fn = ConceptLoss(
+    binary=nn.BCEWithLogitsLoss(),
+    categorical=nn.CrossEntropyLoss(),
+    continuous=nn.MSELoss(),
 )
 ...
 loss = loss_fn(out, target)
 ```
 
+</small>
 </td>
 </tr>
 <tr>
 <td colspan="2" valign="top">
 
-**Interventions** edit concepts inside a `with` block: a strategy sets the new values, a policy picks where.
+**Interventions** edit concepts inside a `with` block.
 
 </td>
 </tr>
 <tr>
 <td colspan="2" valign="top">
+<small>
 
 ```python
+from torch_concepts.nn import DoIntervention, intervention
+
 # The layer outputs logits, so 10.0 corresponds to a probability close to 1
-with pyc.nn.intervention(layer, pyc.nn.DoIntervention(10.0), ["red"]):
-    out = layer(emb)  # "red" is set to true
+with intervention(layer, DoIntervention(10.0), ["round"]):
+    out = layer(embedding)  # "round" is set to true
 ```
 
+</small>
 </td>
 </tr>
 </table>

@@ -4,7 +4,7 @@
 
 # Conceptarium
 
-<img src="../doc/_static/img/logos/conceptarium.svg" width="20px" align="center"/> Conceptarium is a no-code framework for running large-scale experiments on concept-based models. This framework is intended for benchmarking or researchers in other fields who want to use concept-based models without programming knowledge. Conceptarium provides:
+<img src="../doc/_static/img/logos/conceptarium.svg" width="20px" align="center"/> Conceptarium is a no-code framework for running large-scale experiments on concept-based models. It is intended for benchmarking and for researchers in other fields who want to use concept-based models without writing code. Conceptarium provides:
 
 - **Configuration-driven experiments**: Use <img src="../doc/_static/img/logos/hydra-head.svg" width="20px" align="center"/> [Hydra](https://hydra.cc/) for flexible YAML-based configuration management and run sequential experiments on multiple <img src="../doc/_static/img/logos/pyc.svg" width="20px" align="center"/> PyC datasets and <img src="../doc/_static/img/logos/pyc.svg" width="20px" align="center"/> PyC models with a single command.
 
@@ -26,14 +26,14 @@
 
 ## Installation
 
-Clone the <img src="../doc/_static/img/logos/pyc.svg" width="20px" align="center"/> [PyC](https://github.com/pyc-team/pytorch_concepts) repository and navigate to the Conceptarium directory:
+Clone the <img src="../doc/_static/img/logos/pyc.svg" width="20px" align="center"/> [PyC](https://github.com/pyc-team/pytorch_concepts) repository:
 
 ```bash
 git clone https://github.com/pyc-team/pytorch_concepts.git
 cd pytorch_concepts
 ```
 
-To install all requirements and avoid conflicts, create the [conda](https://docs.conda.io/) environment from the repository root. It installs PyC with the Conceptarium dependencies:
+Create the [conda](https://docs.conda.io/) environment from the repository root. It installs PyC with the Conceptarium dependencies. Then move to the Conceptarium directory:
 
 ```bash
 conda env create -f environment.yml
@@ -115,7 +115,7 @@ Results and logging outputs are saved in `conceptarium/outputs/`:
 outputs/
 └── multirun/
     └── YYYY-MM-DD/
-        └── HH-MM-SS/
+        └── HH-MM-SS_my_experiment/
             ├── 0/  # First run
             ├── 1/  # Second run
             └── ...
@@ -187,8 +187,8 @@ backbone:
 Default parameters, common to all datasets, are in `_commons.yaml`, under `datamodule`:
 
 - **`batch_size`**: Training batch size (default: 512)
-- **`val_size`**: Validation set fraction (default: 0.1)
-- **`test_size`**: Test set fraction (default: 0.2)
+- **`val_size`**: Validation set fraction (default: 0.1). Not used by datasets with an official split, such as CUB and CelebA
+- **`test_size`**: Test set fraction (default: 0.2). Not used by datasets with an official split
 - **`concept_subset`**: List of specific concepts to use, including the task (default: all)
 
 Override them with their full path, e.g. `dataset.datamodule.batch_size=256`.
@@ -263,7 +263,7 @@ continuous:
 
 # Implementation
 
-Conceptarium is designed to be extensible and accomodate your own experimental setting. You can implement custom models and datasets by following the guidelines below.
+Conceptarium can be extended with custom models and datasets, as described below.
 
 
 ## Implementing Your Own Model
@@ -291,7 +291,7 @@ python run_experiment.py --config-name your_sweep
 
 ## Implementing Your Own Dataset
 
-Create your dataset in Conceptarium by following the guidelines given in [the PyC docs](https://pytorch-concepts.readthedocs.io/en/latest/guides/contributing_dataset.html).
+Create your dataset in <img src="../doc/_static/img/logos/pyc.svg" width="20px" align="center"/> PyC by following the guidelines given in [the PyC docs](https://pytorch-concepts.readthedocs.io/en/latest/guides/contributing_dataset.html).
 
 This involves the following steps:
 
