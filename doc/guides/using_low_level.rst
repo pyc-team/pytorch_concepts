@@ -27,7 +27,7 @@ The core building blocks of this API level are:
 - **Annotated Tensors** — tensors that carry their concept annotations along.
 - **PyC layers** — semantics-aware layers that produce concepts.
 - **Interventions** — modules to temporarily override layers.
-- **Functionals** — evaluation metrics and loss functions.
+- **Functionals** — evaluation metrics and other stateless operations.
 
 Expand each block below for an explanation and an example of how to use it.
 
@@ -38,8 +38,8 @@ Expand each block below for an explanation and an example of how to use it.
     :class:`~torch_concepts.Annotations` give semantic meaning to the concept dimension of a
     tensor, so that a concept can be referred to by name instead of by column index. They store the
     ordered ``labels``, their ``types`` (``binary``, ``categorical`` or ``continuous``), their
-    ``cardinalities`` (``1`` for a binary concept, the number of classes for a categorical one), and
-    optional ``metadata`` for each label.
+    ``cardinalities`` (``1`` for a binary or continuous concept, the number of classes for a
+    categorical one), and optionally the names of the ``states`` of each concept.
 
     .. code-block:: python
 
@@ -63,8 +63,9 @@ Expand each block below for an explanation and an example of how to use it.
     :class:`~torch_concepts.Annotations` describing one of its axes. By default this is the
     **last** axis. If the tensor has more than 2 dimensions, ``axis`` must be given explicitly, e.g.
     ``axis=1`` for the concept axis of a ``(batch, concepts, embedding)`` tensor.
-    Columns can then be selected **by concept name** or **by type**. The annotation is kept by any
-    operation that leaves the annotated axis unchanged, including ``.to(...)``.
+    Columns can then be selected **by concept name** or **by type**. The annotation is kept by
+    tensor methods and operators that leave the annotated axis unchanged, including ``.to(...)``.
+    ``torch.*`` functions and ``torch.nn`` modules return plain tensors.
 
     .. code-block:: python
 
@@ -150,8 +151,8 @@ Expand each block below for an explanation and an example of how to use it.
 
     ``pyc.nn.Sequential`` extends ``torch.nn.Sequential`` so that its **first module can accept
     multiple inputs** (e.g. ``concepts`` and ``embeddings``). Every subsequent module still
-    receives a single tensor. It also accepts an optional ``out_concepts: Annotations`` to
-    annotate its output as an ``AnnotatedTensor``:
+    receives a single tensor. It also accepts an optional ``out_concepts: Annotations``,
+    which its ``annotate`` method uses to turn an output into an ``AnnotatedTensor``:
 
     .. code-block:: python
 
@@ -159,11 +160,12 @@ Expand each block below for an explanation and an example of how to use it.
        pipeline = pyc.nn.Sequential(
            pyc.nn.MixConceptEmbeddingToConcept(in_concepts=annotations, in_embeddings=16, out_concepts=2),
            torch.nn.ReLU(),
-           out_concepts=annotations,   # output is an AnnotatedTensor
+           out_concepts=annotations,   # used by annotate()
        )
        concepts   = torch.rand(32, 2)
        embeddings = torch.randn(32, 2, 16)
        out = pipeline(concepts=concepts, embeddings=embeddings)   # first layer takes both inputs
+       out = pipeline.annotate(out)                               # AnnotatedTensor
 
     Graph learners are special layers that discover relationships between concepts:
 

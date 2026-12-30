@@ -94,8 +94,7 @@ declare, how they are matched, and where a term belongs.
       EntropyRegularizer`` works.
 
    3. **API reference** — add the class name to the autosummary table in
-      ``doc/modules/nn.loss.rst``, and a row to the built-in terms table in
-      ``doc/guides/using_loss.rst`` if it is generally useful.
+      ``doc/modules/nn.loss.rst``.
 
    4. **Tests** — add a case to ``tests/nn/modules/test_loss.py`` that builds a
       :class:`~torch_concepts.nn.ConceptLoss` with your term, runs a forward pass,

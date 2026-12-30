@@ -121,7 +121,7 @@ Expand each block below for an explanation and an example.
 
     **Annotated tensors as input.** ``ConceptLoss`` also accepts the predictions as an
     :class:`~torch_concepts.AnnotatedTensor`, e.g. the output of a low-level layer:
-    ``loss_fn(preds, c)``.
+    ``loss_fn(preds, c)``. The other PyC losses need the ``InferenceOutput`` of a model.
 
 
 .. dropdown:: ConceptSubset
@@ -239,7 +239,7 @@ Expand each block below for an explanation and an example.
        # OrthogonalityLoss          0.0521
 
     With |pl_logo| Lightning, the terms of a ``CompositeLoss`` are logged automatically alongside the
-    total, as ``{split}_{term_name}`` (e.g. ``train_kl``, ``val_recon``).
+    total, as ``{split}_{term_name}_loss`` (e.g. ``train_kl_loss``, ``val_recon_loss``).
 
     Common errors:
 
@@ -252,7 +252,7 @@ Expand each block below for an explanation and an example.
        * - ``ConceptLoss has terms for [...] but scored nothing``
          - The output contains no parameters, or the target no concepts, of the configured types. Check
            the ``param_for_discrete_var`` attribute of the model and the concepts in the target.
-       * - ``KeyError: 'x'``
+       * - ``KeyError: 'x'`` or ``Label 'x' not found in axis labels``
          - A term needs an entry that is missing from ``target``. In a manual loop, pass
            ``{'x': x, 'c': c}`` instead of ``c`` alone.
 
@@ -290,7 +290,7 @@ Expand each block below for an explanation and an example.
        trainer = Trainer(max_epochs=100)
        trainer.fit(model, datamodule=datamodule)
 
-    Each term is logged separately, as ``train_recon``, ``train_kl``, etc.
+    Each term is logged separately, as ``train_recon_loss``, ``train_kl_loss``, etc.
 
 
 Next Steps

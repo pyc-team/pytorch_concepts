@@ -172,9 +172,10 @@ Expand each block below for an explanation and an example.
            loss.backward()
            optimizer.step()
 
-    **PyTorch Lightning.** Pass ``lightning=True`` together with a ``loss`` (either a standard
-    |pytorch_logo| PyTorch loss or a |pyc_logo| :class:`~torch_concepts.nn.ConceptLoss`),
-    optional ``metrics``, and an optimizer; then hand the model and a datamodule to a ``Trainer``:
+    **PyTorch Lightning.** Pass ``lightning=True`` together with a ``loss`` (a |pyc_logo|
+    :class:`~torch_concepts.nn.ConceptLoss`, which wraps standard |pytorch_logo| PyTorch losses, or
+    another PyC loss), optional ``metrics``, and an optimizer; then hand the model and a datamodule
+    to a ``Trainer``:
 
     .. code-block:: python
 

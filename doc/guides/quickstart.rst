@@ -18,7 +18,7 @@ The code assumes |pyc_logo| PyC is installed with the ``data`` extra (see :doc:`
 Color-MNIST tints MNIST digits red or green. Its concepts are ``digit`` (10 classes) and
 ``color`` (2 classes); its task, ``parity`` (1 if the digit is even), is stored as one more
 concept. The names, types and numbers of classes of the concepts are in ``datamodule.annotations``,
-an :class:`~torch_concepts.Annotations` object that the model takes as input. MNIST (~60 MB) is
+an :class:`~torch_concepts.Annotations` object that the model takes as input. MNIST (~12 MB) is
 downloaded on first use.
 
 .. code-block:: python

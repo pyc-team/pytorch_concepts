@@ -23,7 +23,7 @@ datamodule:
 
   # Task label - formula-computed regression target
   label_descriptions:
-    color: "Color of the shape (fixed to 0 in dsprites)"
+    color: "Color of the shape (always 1 in dSprites)"
     shape: "Shape type (1=square, 2=circle, 3=heart)"
     scale: "Scale of the shape"
     orientation: "Orientation angle of the shape"

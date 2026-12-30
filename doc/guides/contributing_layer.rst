@@ -167,23 +167,25 @@ Expand each block below for a step-by-step walkthrough.
 
     .. code-block:: python
 
-       import torch_concepts as pyc
-       from torch_concepts import ConceptVariable
        from torch.distributions import Bernoulli
+       from torch_concepts import ConceptVariable
        from torch_concepts.nn import ParametricCPD
        from normed import NormedConceptToConcept   # the layer above
 
-       latent_var = pyc.EmbeddingVariable("latent", size=64)
-       concept    = ConceptVariable("smoking", type="binary")
+       genotype = ConceptVariable("genotype", type="categorical", size=3)
+       smoking  = ConceptVariable("smoking", type="binary")
 
        cpd = ParametricCPD(
-           concept,
+           smoking,
            Bernoulli,
-           parents=[latent_var],
+           parents=[genotype],
            parametrization={
-               "logits": NormedConceptToConcept(in_concepts=64, out_concepts=1),
+               "logits": NormedConceptToConcept(in_concepts=3, out_concepts=1),
            },
        )
+
+    The CPD passes the values of concept parents to the layer as ``concepts``, and those of
+    embedding parents as ``embeddings``.
 
     The ``parametrization`` dict key must match the distribution's constructor parameter
     (``logits`` or ``probs`` for ``Bernoulli``/``OneHotCategorical``, ``loc``/``scale`` for

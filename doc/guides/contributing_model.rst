@@ -84,13 +84,13 @@ example is a *bipartite* model, in which every concept is a parent of every task
    - ``self.task_names`` — task label names.
    - ``self.concept_cpd(variable, parents, first, second=None, activate=True, **kwargs)``
      — the CPD of a concept or task variable, in the family this model gives its type
-     (see *Configuring Distributions*), so your model works with whatever family a
-     user picks. ``first`` is the raw head of the family's main parameter (``logits``,
-     ``probs``, ``value`` or ``loc``); ``second`` is the scale head a continuous family
-     needs (a layer, or ``"copy"`` for a copy of ``first``). Each head gets its
-     parameter's activation. Other keyword arguments, such as ``aggregate``, go to
-     :class:`~torch_concepts.nn.ParametricCPD`. For a CPD with a fixed family, such
-     as a VAE's guide, call ``ParametricCPD`` directly.
+     (see *Configuring Distributions*), so that a user can change the family.
+     ``first`` is the raw head of the family's main parameter (``logits``, ``probs``,
+     ``value`` or ``loc``); ``second`` is the scale head a continuous family needs (a
+     layer, or ``"copy"`` for a copy of ``first``). Each head gets its parameter's
+     activation. Other keyword arguments, such as ``aggregate``, go to
+     :class:`~torch_concepts.nn.ParametricCPD`. For a CPD with a fixed family, such as
+     a VAE's guide, call ``ParametricCPD`` directly.
    - ``self.build_concept_variables(names, plate_name)`` — returns a list of
      ``ConceptVariable`` objects for the given concept names. The concepts of the same
      type and cardinality are grouped into a single variable, called a *plate*. If the

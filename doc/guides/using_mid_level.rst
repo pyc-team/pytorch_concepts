@@ -92,11 +92,12 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
 
     - the variable;
     - its distribution, i.e., a ``torch.distributions`` class compatible with the type of the variable,
-      such as ``Bernoulli`` for a binary variable, or
+      such as ``Bernoulli`` for a binary variable, ``OneHotCategorical`` for a categorical one, or
       :class:`~torch_concepts.distributions.Delta` for a deterministic continuous one;
     - its ``parents``, which define the structure of the directed graph;
     - its ``parametrization``, a dictionary that maps each parameter of the distribution to the module
-      that computes it (e.g., ``logits`` for a Bernoulli distribution). Variables without parents use a
+      that computes it (e.g., ``logits`` for a Bernoulli distribution), or a single module if the
+      distribution has only one parameter. Variables without parents use a
       prior such as :class:`~torch_concepts.nn.LearnablePrior`.
 
     A CPD applies **no activation** to the output of these modules, which must therefore be a valid
@@ -209,8 +210,9 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     distribution of its ancestors.
 
     - :class:`~torch_concepts.nn.BeliefPropagation` — differentiable sum-product marginals over any
-      factor graph (directed, undirected or mixed). They are exact on trees and approximate on graphs
-      with loops. This engine can be used to train undirected models.
+      factor graph (directed, undirected or mixed). They are exact on trees, if ``iters`` (5 by
+      default) is large enough for the messages to cross the graph, and approximate on graphs with
+      loops. This engine can be used to train undirected models.
     - :class:`~torch_concepts.nn.PgmpyVariableElimination` — **exact** marginals on any factor
       graph, computed with pgmpy. This engine is intended for evaluation only, as it does not provide
       gradients.
@@ -230,10 +232,13 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     the given values in ``out.probabilities``. A variable in ``evidence`` is instead fixed to its
     observed value and is not predicted.
 
-    The output contains the distribution parameters of each variable in ``out.params[name]`` and, for
-    engines that draw samples, the sampled values in ``out.samples[name]``. :class:`~torch_concepts.nn.BeliefPropagation` and
-    :class:`~torch_concepts.nn.PgmpyVariableElimination` report marginals as ``probs``:
-    P(x=1) for a binary variable, the full distribution for a categorical one.
+    Forward engines and ``VariationalInference`` return the distribution parameters of each variable
+    in ``out.params[name]``. ``AncestralSamplingInference`` and ``MAPForwardInference`` also return
+    the sampled or most likely values in ``out.samples[name]``. ``RejectionSampling`` and
+    ``ImportanceSampling`` return only ``out.probabilities``.
+    :class:`~torch_concepts.nn.BeliefPropagation` and
+    :class:`~torch_concepts.nn.PgmpyVariableElimination` report marginals as ``probs``: P(x=1) for a
+    binary variable, the full distribution for a categorical one.
 
     .. code-block:: python
 
