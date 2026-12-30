@@ -38,7 +38,9 @@ class ParametricCPD(ParametricFactor):
         ``dist.Bernoulli``, ``dist.Normal``, ``Delta``). It must be able
         to describe the variable's ``type``, and determines which
         parameters ``parametrization`` must produce and how engines propagate
-        and sample the variable. A list gives one family per
+        and sample the variable. Use ``OneHotCategorical`` for a categorical
+        variable: a plain ``Categorical`` is not supported, and some engines
+        return wrong results with it. A list gives one family per
         variable, only when ``variable`` is a list.
     parametrization : nn.Module or dict[str, nn.Module] or list of dict
         Required — no default is inferred. Accepts:
@@ -68,14 +70,19 @@ class ParametricCPD(ParametricFactor):
     trunk : nn.Module, optional
         A feature extractor shared by every parameter module. With a trunk the
         parents are aggregated and encoded **once**, and each entry of
-        ``parametrization`` maps those features to its parameter — so a
-        ``Normal``'s ``loc`` and ``scale`` behind a pretrained backbone cost one
-        pass through it, not two. Rejected on a root CPD, which has no inputs.
+        ``parametrization`` maps those features to its parameter, e.g. the
+        ``loc`` and the ``scale`` of a ``Normal`` behind one pretrained
+        backbone. Rejected on a root CPD, which has no inputs.
         An unbuilt :class:`LazyConstructor` head is then sized from the trunk's
         ``out_features``. See :class:`ParametricFactor`.
     dist_kwargs : dict or list of dict, optional
-        Extra keyword arguments forwarded to the distribution constructor
-        (e.g. ``{'temperature': 0.5}`` for the relaxed families).
+        Extra keyword arguments for the distribution constructor. A relaxed
+        family needs its temperature here, as a tensor, to score a value:
+        ``{'temperature': torch.tensor(0.5)}``. Its samples are drawn at the
+        temperature of the inference engine instead. The score is the relaxed
+        density, not the probability of a hard value, so
+        :class:`BeliefPropagation`, :class:`PgmpyVariableElimination` and the
+        evidence of :class:`ImportanceSampling` need the exact family.
 
     Raises
     ------
@@ -83,10 +90,10 @@ class ParametricCPD(ParametricFactor):
         If ``distribution`` is not a registered family, or cannot
         describe the variable (a ``Normal`` for a binary one, or a
         ``MultivariateNormal`` for a plate, whose members need one scalar per
-        element). If ``parametrization`` is omitted, is an empty dict, uses
-        parameter names the family does not accept, uses the single-module
-        shorthand for a multi-parameter family, or supplies a ``trunk`` on a
-        root CPD.
+        element). If ``parametrization`` is omitted for a single variable, is an
+        empty dict, uses parameter names the family does not accept, uses the
+        single-module shorthand for a multi-parameter family, or supplies a
+        ``trunk`` on a root CPD.
     TypeError
         If ``variable`` is neither a ``Variable`` nor a list of them, if
         ``distribution`` is not a class, if a parent is not a ``Variable``, or
@@ -99,7 +106,7 @@ class ParametricCPD(ParametricFactor):
     >>> import torch.nn as nn
     >>> from torch.distributions import Bernoulli
     >>> from torch_concepts.nn import (
-    ...     ConceptVariable, EmbeddingVariable, LearnablePrior)
+    ...     ConceptVariable, EmbeddingVariable, LearnablePrior, ParametricCPD)
     >>> z = ConceptVariable("z", type="binary", size=2)
     >>> prior = ParametricCPD(
     ...     variable=z,
@@ -463,19 +470,17 @@ class ParametricCPD(ParametricFactor):
         """Compute the conditional distribution parameters by processing 
         the parent values through the nn.Module(s).
 
-        Root CPDs are called with no parent values: the parametrization module
-        is called with no arguments and its output is returned under the named
-        parameter dict. Non-root CPDs receive a ``parent_values`` dict. 
+        ``parent_values`` maps the name of each parent, or of the plate that
+        holds it, to its value. A root CPD takes none, and its modules are
+        called with no arguments.
 
         NOTE: no activation is applied. Each module's output is used as the distribution
         parameter verbatim, so the module must already emit a value in the
         parameter's natural domain.
 
-        Returns a ``Dict[str, Tensor]`` in the canonical member layout
-        ``(*leading, n_members, *member_shape)`` — the single boundary where a
-        parametrization module's own output shape (a flat row, a Cholesky
-        matrix, an embedding matrix) is normalised, so nothing downstream has
-        to know which kind it was.
+        Returns a ``Dict[str, Tensor]`` with one entry per parameter, in the
+        canonical member layout ``(*leading, n_members, *member_shape)``,
+        whatever the output shape of the module.
         """
         if self.is_root:
             # Root CPD: no parents expected.
@@ -520,7 +525,8 @@ class ParametricCPD(ParametricFactor):
 
         A root CPD's parametrization produces a single batch-less prior; this
         runs it and expands each parameter to ``(*leading, *param_shape)``.
-        The expansion is a broadcast view, not a copy.
+        The expansion is a broadcast view, not a copy. The parameter of a prior
+        with ``broadcast=False`` is returned without leading dimensions.
         """
         if isinstance(leading, int):
             leading = (leading,)
@@ -535,8 +541,7 @@ class ParametricCPD(ParametricFactor):
     # ---- unified factor-graph interface (see ParametricFactor) --------------
     @property
     def name(self) -> str:
-        """This factor's key: the child variable's name (keeps ``BayesianNetwork``'s
-        historical ``{child_name: cpd}`` factor keying)."""
+        """The name of the child variable, under which a model registers this CPD."""
         return self.variable.name
 
     @property
@@ -577,10 +582,7 @@ class ParametricCPD(ParametricFactor):
         # Get the log-probability of the child value under the conditional distribution.
         return d.log_prob(child.to(next(iter(params.values())).dtype))
 
-    # ---- member addressing (delegates to Variable; kept for back-compat) -----
-    # Slicing a member's column span is a pure function of the variable's own
-    # column layout, so the logic lives on ``Variable``. These thin delegators
-    # preserve the historical CPD-level API every inference backend already calls.
+    # ---- member addressing (delegates to Variable) --------------------------
     def clamp_members(
         self, value: torch.Tensor, observed: Dict[str, torch.Tensor]
     ) -> torch.Tensor:

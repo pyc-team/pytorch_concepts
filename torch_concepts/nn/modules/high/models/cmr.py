@@ -72,17 +72,24 @@ class CMRTaskLoss(PyCLoss):
 class ConceptMemoryReasoner(BipartiteModel):
     """A concept-based model with learned rules and instance-wise selection.
 
-    The model keeps the standard bipartite concept-task structure but introduces
-    three latent objects inside the PGM:
+    Each task has a set of learned logic rules over the concepts. A rule gives each
+    concept a role: positive literal, negative literal, or irrelevant. The task
+    prediction averages the outcomes of the rules, weighted by a selector that
+    depends on the input. Besides the concepts and the tasks, the model has three
+    variables that can be queried:
 
-    - ``rule_selector``: per-task categorical rule weights predicted from the
-      latent representation;
-    - ``rule_roles``: decoded concept role probabilities from the learned
-      memory, representing propositional logic rules;
-    - ``tasks_with_rec``: an auxiliary reconstruction-aware task output.
+    - ``rule_selector``: for each task, the logits of a categorical distribution
+      over its rules, predicted from the latent representation;
+    - ``rule_roles``: for each rule, the probabilities of the three roles of every
+      concept, decoded from a learned memory;
+    - ``tasks_with_rec``: a second task prediction, where each rule is also weighted
+      by how well it reconstructs the concepts. :class:`CMRTaskLoss` uses it during
+      training.
+
+    Unlike the other models, CMR reports its concepts and tasks as ``probs``.
 
     Args:
-        input_size: Number of input features.
+        input_size: Shape of the raw input, before the backbone if any.
         annotations: Dataset annotations containing binary concepts and tasks.
         task_names: Name or names of the task labels.
         n_rules: Number of rules stored per task.
@@ -93,9 +100,20 @@ class ConceptMemoryReasoner(BipartiteModel):
         reset_selector_every_n_epochs: If set, reinitialize the rule selector
             before every Nth training epoch, excluding epoch zero.
         rec_weight: Non-negative exponent applied to each rule reconstruction
-            probability.
+            probability in ``tasks_with_rec``.
         hard_roles_at_eval: If true, use the argmax one-hot role assignment in
             evaluation mode.
+        inference: Evaluation inference engine class.
+        inference_kwargs: Keyword arguments of the evaluation engine.
+        train_inference: Training inference engine class. Defaults to
+            ``inference``.
+        train_inference_kwargs: Keyword arguments of the training engine.
+        lightning: If true, add Lightning training capabilities.
+        plate: ``None`` and ``True`` group the concepts into a single variable,
+            called a plate, and the tasks likewise. ``False`` uses one variable per
+            concept and supports a single task only.
+        **kwargs: Forwarded to :class:`BaseModel` (e.g. ``backbone``,
+            ``latent_size``, and the Lightning training arguments).
 
     References:
         Debot et al. "Interpretable Concept-Based Memory Reasoning", NeurIPS 2024.
@@ -180,7 +198,7 @@ class ConceptMemoryReasoner(BipartiteModel):
         )
 
     def prepare_query(self, batch, step="train"):
-        """Include both CMR task paths in the standard query."""
+        """Add ``tasks_with_rec`` to the standard query."""
         return {**super().prepare_query(batch, step), "tasks_with_rec": None}
 
     def _rule_selector_network(self) -> nn.Module:
@@ -201,7 +219,7 @@ class ConceptMemoryReasoner(BipartiteModel):
         return True
 
     def on_train_epoch_start(self) -> None:
-        """Reset the selector on the schedule used by the original CMR code."""
+        """Reset the rule selector every ``reset_selector_every_n_epochs`` epochs."""
         parent_hook = getattr(super(), "on_train_epoch_start", None)
         if parent_hook is not None:
             parent_hook()
@@ -215,7 +233,7 @@ class ConceptMemoryReasoner(BipartiteModel):
         concepts = self.build_concept_variables(
             self.intermediate_concept_names, "concepts"
         )
-        # Every head here is bound to ``probs`` (see ``param_for_discrete_var``).
+        # The heads output ``probs`` (see ``param_for_discrete_var``).
         concept_cpds = [
             self.concept_cpd(
                 c,
@@ -308,15 +326,13 @@ class ConceptMemoryReasoner(BipartiteModel):
 
         rec_tasks = EmbeddingVariable(
             "tasks_with_rec",
-            # The same quantity as ``tasks``, scored through a different head.
             type=tasks[0].type,
             shape=tasks[0].shape,
         )
         rec_cpd = self.concept_cpd(
             rec_tasks,
             parents=[*concepts, selector, roles],
-            # The same layer as the task head, at a non-zero reconstruction
-            # weight: that weight is the only difference between the two paths.
+            # The same layer as the task head, with a reconstruction weight.
             first=RuleConceptEmbeddingToConcept(
                 out_concepts=n_tasks,
                 in_concepts=n_concepts,

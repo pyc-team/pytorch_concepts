@@ -1,28 +1,19 @@
 """Concept Bottleneck Generative Model (CBGM), the VAE variant.
 
-Where the discriminative models run ``input → latent → concepts → tasks``, this
-one runs the generative direction ``z → concepts → input`` (Ismail et al.,
-ICLR 2024). A latent ``z ~ N(0, I)`` produces per-concept state embeddings; each
-concept is decoded from its own embeddings; the embeddings are mixed by the
-predicted concept probabilities (the CEM mixture, reused verbatim); and the
-resulting bottleneck — the ``k`` mixed concept contexts plus one *unsupervised*
-context — is decoded back into the observation.
+The model generates the observation from concepts, in the direction
+``z → concepts → input``. A latent ``z ~ N(0, I)`` produces the embeddings of each
+concept, and each concept is predicted from its own embeddings. The embeddings of a
+concept are then mixed by the value of the concept into one context embedding, as in
+the Concept Embedding Model. The decoder maps the ``k`` context embeddings, and one
+additional *unsupervised* context embedding, to the observation.
 
-The model is assembled by a single builder, :meth:`_build_model`, and shares the
-CEM's level factories: concepts and their embeddings are grouped identically by
-:meth:`~torch_concepts.nn.modules.high.base.model.BaseModel.build_concept_variables`
-and
-:meth:`~torch_concepts.nn.modules.high.base.model.BaseModel.build_concept_embedding_variables`,
-so the two lists align element-by-element.
+Inference is variational, with a guide ``q(z | input)`` that approximates the
+posterior of ``z``. The :class:`~torch_concepts.nn.VariationalInference` engine
+requires ``pyro-ppl``.
 
-Inference is variational: the guide ``q(z | input)`` is registered with the Pyro
-:class:`~torch_concepts.nn.VariationalInference` engine, which therefore requires
-``pyro-ppl``.
-
-References
-----------
-Ismail et al. "Concept Bottleneck Generative Models", ICLR 2024.
-https://openreview.net/forum?id=L9U5MJJleF
+References:
+    Ismail et al. "Concept Bottleneck Generative Models", ICLR 2024.
+    https://openreview.net/forum?id=L9U5MJJleF
 """
 
 from typing import Optional
@@ -54,75 +45,67 @@ class ConceptBottleneckVAE(DirectedGraphModel):
 
     Generative process ``z → concepts → input``, trained as a VAE through a
     variational guide ``q(z | input)``. The concept bottleneck layer
-    (:class:`~torch_concepts.nn.MixConceptEmbeddings`) sits between the
-    two halves of the decoder, so intervening on a concept steers the generated
-    output.
+    (:class:`~torch_concepts.nn.MixConceptEmbeddings`) lies between ``z`` and the
+    decoder, so intervening on a concept changes the generated output.
 
-    Parameters
-    ----------
-    input_size : int
-        Dimensionality of one observation (the generated variable).
-    annotations : Annotations
-        Concept annotations (labels, cardinalities, types). Every concept is
-        supervised; there are no task variables.
-    encoder : nn.Module
-        The guide's trunk, mapping an observation (``input_size``) to the
-        features its ``loc``/``scale`` readouts share. Any feature extractor
-        goes here — this model takes no ``backbone``, since the guide reads the
-        raw observation.
-    decoder : nn.Module
-        The post-concept-bottleneck network, mapping the flattened bottleneck
-        (``embedding_size * (n_concepts + 1)``) to ``input_size`` values. The
-        observation is a ``Delta``.
-    latent_size : int, default 64
-        Dimensionality of ``z``.
-    embedding_size : int, default 16
-        Width ``m`` of a single context embedding.
-    use_unknown : bool, default True
-        Whether the bottleneck carries the *unsupervised* context. ``True`` is
-        the paper's ``w = [w_1, ..., w_k, w_{k+1}]``. ``False`` removes the slot
-        entirely, shrinking the bottleneck to ``m * k`` and making the
-        orthogonality penalty vacuous.
-    concepts_to_decoder : bool, default False
-        Also feed the concept scores to the decoder, so an intervention reaches 
-        the concept directly rather than only through the state embedding it selects. 
-        Widens the decoder's input by `sum(cardinalities)``.
-    context_net_kwargs : dict, optional
-        Arguments for the default ``MLPEmbeddingEncoder`` context network
-        mapping 'z' to the context embeddings — ``hidden_size``
-        (defaults to ``latent_size``//2), ``n_layers``, ``activation``,
-        ``norm``, ``dropout``.
-    inference, inference_kwargs, train_inference, train_inference_kwargs
-        Inference engine configuration. Defaults to
-        :class:`~torch_concepts.nn.VariationalInference`, with the guide on
-        ``z`` injected into ``inference_kwargs['latents']``.
-    lightning : bool, default False
-        If True, adds Lightning training capabilities.
-    plate : bool or None, default False.
-    **kwargs
-        Forwarded to :class:`BaseModel`.
+    Args:
+        input_size (int): Dimensionality of one observation (the generated variable).
+        annotations (Annotations): Concept annotations (labels, cardinalities, types).
+            Every concept is supervised; there are no task variables.
+        encoder (nn.Module, optional): Feature extractor of the guide. It maps an
+            observation (``input_size``) to features, from which two linear layers
+            predict the ``loc`` and ``scale`` of ``z``. This model takes no
+            ``backbone``: any feature extractor goes here. Defaults to the identity.
+        decoder (nn.Module, optional): Maps the flattened bottleneck to ``input_size``
+            values, which are the reconstruction (``input`` has a ``Delta``
+            distribution). The bottleneck is ``embedding_size * (n_concepts + 1)`` wide.
+            ``use_unknown`` and ``concepts_to_decoder`` change this width. Defaults to
+            the identity.
+        latent_size (int, optional): Dimensionality of ``z``. Defaults to ``64``.
+        embedding_size (int, optional): Width ``m`` of a single context embedding.
+            Defaults to ``16``.
+        use_unknown (bool, optional): Whether the bottleneck includes the unsupervised
+            context embedding. ``True`` is the paper's ``w = [w_1, ..., w_k, w_{k+1}]``.
+            ``False`` removes ``w_{k+1}``: the bottleneck is ``m * k`` wide, and the
+            orthogonality penalty, which reads ``w_{k+1}``, cannot be used. Defaults to
+            ``True``.
+        concepts_to_decoder (bool, optional): Whether the decoder also reads the concept
+            values, concatenated after the context embeddings. Widens the decoder's
+            input by ``sum(cardinalities)``. Defaults to ``False``.
+        context_net_kwargs (dict, optional): Arguments of the ``MLPEmbeddingEncoder``
+            networks that map ``z`` to the embeddings: ``hidden_size`` (default
+            ``latent_size // 2``), ``n_layers``, ``activation``, ``norm``, ``dropout``.
+        inference, inference_kwargs, train_inference, train_inference_kwargs: Inference
+            engine configuration. Defaults to
+            :class:`~torch_concepts.nn.VariationalInference`. The model adds the guide
+            on ``z`` to the engine arguments, as ``latents``.
+        lightning (bool, optional): If True, adds Lightning training capabilities.
+            Defaults to ``False``.
+        plate (bool or None, optional): ``None`` or ``True`` groups concepts of the same
+            type and cardinality into one variable. ``False`` creates one variable per
+            concept. Defaults to ``False``.
+        **kwargs: Forwarded to :class:`BaseModel`.
 
-    Examples
-    --------
-    >>> import torch
-    >>> from torch_concepts.annotations import Annotations
-    >>> from torch_concepts.nn import ConceptBottleneckVAE, MLP
-    >>>
-    >>> ann = Annotations(labels=['digit', 'color'], cardinalities=[10, 2],
-    ...                   types=['categorical', 'categorical'])
-    >>> model = ConceptBottleneckVAE(
-    ...     input_size=784, annotations=ann,
-    ...     encoder=MLP(784, 128, 32),
-    ...     # The decoder's output is the reconstruction, unactivated.
-    ...     decoder=MLP(3 * 8, 128, 784),
-    ...     latent_size=32, embedding_size=8,
-    ... )  # doctest: +SKIP
-    >>> out = model(query=list(model.pgm.variables), input=torch.rand(4, 784))  # doctest: +SKIP
+    Example:
+        >>> import torch
+        >>> from torch_concepts.annotations import Annotations
+        >>> from torch_concepts.nn import ConceptBottleneckVAE, MLP
+        >>>
+        >>> ann = Annotations(labels=['digit', 'color'], cardinalities=[10, 2],
+        ...                   types=['categorical', 'categorical'])
+        >>> model = ConceptBottleneckVAE(
+        ...     input_size=784, annotations=ann,
+        ...     encoder=MLP(784, 128, 32),
+        ...     # The decoder's output is the reconstruction, unactivated.
+        ...     decoder=MLP(3 * 8, 128, 784),
+        ...     latent_size=32, embedding_size=8,
+        ... )  # doctest: +SKIP
+        >>> out = model(query=list(model.pgm.variables), input=torch.rand(4, 784))  # doctest: +SKIP
 
-    See Also
-    --------
-    torch_concepts.nn.MixConceptEmbeddings : the concept bottleneck layer
-    torch_concepts.nn.functional.concept_orthogonality : the orthogonality penalty
+    See Also:
+        - :obj:`~torch_concepts.nn.MixConceptEmbeddings`: the concept bottleneck layer
+        - :obj:`~torch_concepts.nn.functional.concept_orthogonality`: the orthogonality
+          penalty
     """
 
     supported_concept_types = frozenset({"binary", "categorical", "continuous"})
@@ -177,9 +160,7 @@ class ConceptBottleneckVAE(DirectedGraphModel):
 
         self.pgm = self._build_model()
 
-        # The guide q(z | input). Whether the engine's discrete draws are soft or
-        # hard is not set here: it follows from the family the model gives the
-        # concepts' CPDs (see `variable_distributions`).
+        # The guide q(z | input).
         guide = {"latents": {"z": self._build_guide()}}
         self.setup_inference(
             inference,
@@ -189,8 +170,7 @@ class ConceptBottleneckVAE(DirectedGraphModel):
         )
 
     def __repr__(self):
-        # The base reports `backbone`, which this model has none of: the guide's
-        # trunk is `encoder`, and the bottleneck's width is what sizes `decoder`.
+        # This model has no `backbone` to report.
         fields = (
             f"input_size={self.input_size}, "
             f"latent_size={self.latent_size}, "
@@ -210,7 +190,7 @@ class ConceptBottleneckVAE(DirectedGraphModel):
     def _resolve_graph(self) -> ConceptGraph:
         """Build the edgeless concept graph.
 
-        A CBGM's concepts are conditionally independent given ``z``
+        The concepts of a CBGM are conditionally independent given ``z``.
         """
         labels = list(self.concept_names)
         return ConceptGraph(
@@ -223,16 +203,12 @@ class ConceptBottleneckVAE(DirectedGraphModel):
     # ------------------------------------------------------------------
 
     def prepare_query(self, batch, step='train'):
-        """Always query **every** variables. During train, observe concepts.
-        During validation and test, do not observe any variables.
+        """Query every variable of the model.
 
-        Widens the base concept-only query
-        (:meth:`~torch_concepts.nn.modules.high.base.model.BaseModel.prepare_query`):
-        :class:`~torch_concepts.nn.VariationalInference` requires all variables
-        in the query — observed ones with values, latents absent or ``None`` —
-        and the generative loss terms need the ones it would otherwise leave out:
-        ``input`` for the reconstruction and ``mixing``/``unknown`` for the
-        orthogonality penalty.
+        The concepts have their ground truth during training and ``None`` during
+        validation and test. All other variables are ``None``. The input is always
+        observed, since it is passed as evidence. The generative loss terms read
+        ``input`` (reconstruction), ``mixing`` and ``unknown`` (orthogonality penalty).
         """
         return {
             **{name: None for name in self.pgm.variables},
@@ -246,19 +222,13 @@ class ConceptBottleneckVAE(DirectedGraphModel):
     def _build_guide(self) -> ParametricCPD:
         """The variational posterior ``q(z | input)``, a Normal CPD on ``z``.
 
-        The feature extractor is the CPD's **trunk**, not part of either
-        parameter's head: ``loc`` and ``scale`` are two small linear readouts of
-        the same features, so the backbone runs once per step. Sharing is safe
-        here because both heads are independently learnable ``Linear`` layers —
-        put the *scoring* layer in a trunk instead and the scale would collapse
-        to a fixed function of the location.
+        ``encoder`` is the trunk of the CPD, i.e. the network shared by its
+        parameters. ``loc`` and ``scale`` are two linear readouts of its features.
         """
         z = self.pgm.variables["z"]
         observed = self.pgm.variables["input"]
 
-        # Width of the trunk's output: declared when the encoder exposes it
-        # (MLP, nn.Linear), else measured with a dry run — the trick
-        # `backbone.py` uses for torchvision models.
+        # Width of the encoder's output, measured with a dry run if not declared.
         width = getattr(self.encoder, "out_features", None)
         if width is None:
             with torch.no_grad():
@@ -278,16 +248,14 @@ class ConceptBottleneckVAE(DirectedGraphModel):
     def _build_model(self) -> BayesianNetwork:
         """Assemble the CBGM Bayesian network.
 
-        ``z → {embeddings, unknown} → concepts → context → input``: the standard
-        Normal prior on ``z`` produces one embedding matrix per concept group
-        plus one unsupervised context; each group's concepts are decoded from
-        their embeddings; the concept bottleneck layer mixes them and appends the
-        unsupervised context; the decoder turns that bottleneck into the
-        observation's distribution parameters.
+        The variables are ``z``, the concept embeddings, ``unknown`` (the
+        unsupervised context embedding), the concepts, ``mixing`` (the context
+        embeddings of the concepts) and ``input``. ``z`` has a standard Normal prior
+        and is the parent of the embeddings and of ``unknown``. Each concept is
+        predicted from its embeddings, and ``mixing`` from both. The decoder reads
+        ``mixing`` and ``unknown``, and the concepts if ``concepts_to_decoder``.
 
-        With ``use_unknown=False`` the unsupervised context is left out of the
-        graph entirely — variable, encoder and decoder parent alike — so the
-        decoder reads the ``k`` mixed concept contexts and nothing else.
+        With ``use_unknown=False`` the graph has no ``unknown`` variable.
         """
 
         # --- variables ---

@@ -2,29 +2,28 @@
 Concept Whitening layers.
 
 Concept Whitening (CW) replaces a normalization layer (e.g. BatchNorm) with a
-module that (1) whitens the latent representation — zero mean, identity
-covariance — and (2) rotates it with an orthogonal matrix so that each of the
-first ``n_concepts`` axes aligns with a pre-defined concept.
+module that (1) whitens the latent representation to zero mean and identity
+covariance, and (2) rotates it with an orthogonal matrix, so that chosen axes
+align with pre-defined concepts.
 
 Two layers are provided:
 
-- :class:`ConceptWhitening`: a plain ``torch.nn.Module`` faithful to the
-  paper — a concept-agnostic, drop-in normalization layer that preserves the
-  embedding dimension and whose axes can be aligned to concepts.
-- :class:`WhitenedEmbeddingToConcept`: a
-  :class:`~torch_concepts.nn.BaseConceptLayer` encoder that wraps
-  :class:`ConceptWhitening` and returns only the concept axes, for CBM-style
-  pipelines.
+- :class:`ConceptWhitening`: the normalization layer of the paper, a plain
+  ``torch.nn.Module``. It preserves the embedding dimension, and its axes can be
+  aligned to concepts.
+- :class:`WhitenedEmbeddingToConcept`: a concept encoder that wraps
+  :class:`ConceptWhitening` and returns only the concept axes, for use in a
+  Concept Bottleneck Model (CBM).
 
-This is a minimal 2D-embedding adaptation of the official implementation
-(`IterNormRotation`) released with the paper, which builds on IterNorm:
+The layers are adapted from the official implementation (``IterNormRotation``)
+released with the paper, which builds on IterNorm:
+
 - https://github.com/zhiCHEN96/ConceptWhitening
 - https://github.com/huangleiBuaa/IterNorm
 
-Differences from the original: inputs are flat embeddings ``(..., d)`` instead
-of conv feature maps, a single whitening group is used, and only the ``mean``
-concept-activation mode is implemented. Whitening uses plain differentiable
-ops, so autograd replaces the hand-written backward of the original.
+Differences from the official implementation: inputs are flat embeddings
+``(..., d)`` instead of convolutional feature maps, a single whitening group is
+used, and only the ``mean`` concept-activation mode is available.
 """
 from typing import Union
 
@@ -44,22 +43,17 @@ class ConceptWhitening(torch.nn.Module):
     concept ``j``. The embedding dimension is preserved, so the layer can
     replace a BatchNorm anywhere in a backbone or
     :class:`~torch_concepts.nn.Sequential` without introducing a bottleneck.
+    Any output axis can be aligned to a concept.
 
-    The layer itself is concept-agnostic: any output axis can be aligned via
-    :meth:`align`. Which (and how many) axes are designated as concepts is
-    decided by the caller — typically :class:`WhitenedEmbeddingToConcept`,
-    which designates the first ``out_concepts`` axes and slices them.
+    The rotation is a buffer: the optimizer of the main loss does not update it.
+    It is aligned separately, in two steps:
 
-    The concept axes are not supervised by the main loss: the whitening
-    matrix and the rotation are buffers, invisible to the optimizer. The
-    rotation is aligned separately — gradients of the concept-alignment
-    objective are accumulated on auxiliary concept batches (forward passes
-    inside :meth:`align`) and ``R`` is then updated with a Cayley-transform
-    curvilinear search on the Stiefel manifold (Wen & Yin, 2013), exactly as
-    in the original implementation. As in the original training script,
-    alignment runs in eval mode (:meth:`align` takes care of this for the
-    layer itself), so concept batches do not pollute the running whitening
-    statistics.
+    1. Forward passes on batches of concept examples inside :meth:`align`
+       accumulate the gradient of the alignment objective. They use the running
+       whitening statistics without updating them.
+    2. :meth:`update_rotation_matrix` updates ``R`` with a curvilinear search
+       on the orthogonal matrices (Wen & Yin, 2013), as in the official
+       implementation.
 
     Typical training loop::
 
@@ -92,13 +86,13 @@ class ConceptWhitening(torch.nn.Module):
 
     References:
         - Chen, Bei & Rudin. "Concept whitening for interpretable image
-        recognition", Nature Machine Intelligence 2020. https://www.nature.com/articles/s42256-020-00265-z
+          recognition", Nature Machine Intelligence 2020. https://www.nature.com/articles/s42256-020-00265-z
 
         - Huang et al. "Iterative Normalization: Beyond Standardization towards
-        Efficient Whitening", CVPR 2019. https://arxiv.org/abs/1904.03441
+          Efficient Whitening", CVPR 2019. https://arxiv.org/abs/1904.03441
 
         - Wen & Yin. "A feasible method for optimization with orthogonality
-        constraints", Mathematical Programming 2013. https://link.springer.com/article/10.1007/s10107-012-0584-1
+          constraints", Mathematical Programming 2013. https://link.springer.com/article/10.1007/s10107-012-0584-1
     """
 
     def __init__(
@@ -185,14 +179,13 @@ class ConceptWhitening(torch.nn.Module):
 
     def align(self, axis_index: int):
         """
-        Context manager: forward passes inside accumulate alignment
-        gradients for output axis ``axis_index`` instead of behaving
-        normally.
+        Context manager in which forward passes also accumulate the alignment
+        gradient of output axis ``axis_index``.
 
-        The layer is switched to eval mode for the duration of the context
-        (and restored on exit), so that concept batches are whitened with
-        the running statistics without updating them — as in the original
-        implementation.
+        The input should be a batch of examples of the concept to align. The
+        layer is in eval mode inside the context, so these examples are
+        whitened with the running statistics and do not update them. The
+        previous mode is restored on exit.
         """
         if not 0 <= axis_index < self.in_features:
             raise ValueError(
@@ -218,8 +211,8 @@ class ConceptWhitening(torch.nn.Module):
         Update the rotation matrix from the accumulated alignment gradients
         using a Cayley-transform curvilinear search (Wen & Yin, 2013).
 
-        Port of ``IterNormRotation.update_rotation_matrix`` from the official
-        Concept Whitening repository, for a single whitening group.
+        Args:
+            num_updates: Number of successive updates of the rotation matrix.
         """
         G = self.sum_G / self.counter  # G[:, j] / counter[j]
         R = self.running_rot.clone()
@@ -262,11 +255,11 @@ class WhitenedEmbeddingToConcept(BaseConceptLayer):
     """
     Concept encoder based on Concept Whitening.
 
-    Wraps a :class:`ConceptWhitening` layer and returns only the concept-aligned axes, 
-    so it can be used as a CBM-style bottleneck encoder in PyC pipelines. Note that,
-    unlike the paper's setting where the task head sees the full whitened
-    embedding, this discards the residual ``in_embeddings - out_concepts``
-    axes; use the wrapped :attr:`encoder` directly to keep them.
+    Wraps a :class:`ConceptWhitening` layer and returns only its first ``out_concepts``
+    axes, so that it can be used as the encoder of a concept bottleneck. The other
+    ``in_embeddings - out_concepts`` axes are discarded, whereas in the paper the task
+    head receives the full whitened embedding. To keep them, call the wrapped
+    :attr:`encoder` directly.
 
     Alignment is delegated to the wrapped layer::
 
@@ -277,7 +270,7 @@ class WhitenedEmbeddingToConcept(BaseConceptLayer):
 
     Args:
         in_embeddings: Number of input embedding features.
-        out_concepts: Number of output concept representations.
+        out_concepts: Number of output concept representations, or their annotations.
         **kwargs: Additional keyword arguments for :class:`ConceptWhitening`.
 
     Example:

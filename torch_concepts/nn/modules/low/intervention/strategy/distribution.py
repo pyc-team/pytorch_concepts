@@ -11,7 +11,8 @@ class DistributionIntervention(ConceptInterventionStrategy):
 
     Args:
         dist: One distribution shared by all outputs, or a list with one
-            distribution per output (length ``F``).
+            distribution per output. Samples must be on the scale of the layer
+            output, e.g. logits.
 
     Example:
         >>> import torch

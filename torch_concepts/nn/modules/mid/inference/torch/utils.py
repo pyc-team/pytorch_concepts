@@ -1,8 +1,7 @@
 """Pure-PyTorch distribution utilities for the pytorch inference backend.
 
 Provides reparameterisable relaxed surrogates for discrete families, a
-deterministic-value dispatcher, and a sampler — all using only
-``torch.distributions`` without any Pyro dependency.
+deterministic-value dispatcher, and a sampler.
 
 Entry points:
 - :func:`build_relaxed_distribution` — reparameterisable surrogate distribution.
@@ -34,9 +33,9 @@ def build_relaxed_distribution(
     """Build a reparameterised distribution.
 
     Discrete families use their relaxed (Concrete / Gumbel-Softmax) counterpart,
-    whose ``rsample`` yields differentiable *soft* samples so that gradients flow
-    without a straight-through estimator. Continuous families fall back to the
-    exact distribution (which is already reparameterisable via ``rsample``).
+    whose ``rsample`` yields differentiable samples: *soft* ones, or hard ones
+    with a soft gradient for the straight-through families. Continuous families
+    use the exact distribution, which is already reparameterisable.
 
     ``validate_args`` is forwarded to the distribution constructors. Pass
     ``False`` when the relaxed samples will be scored with ``log_prob`` (e.g.
@@ -70,8 +69,8 @@ def _activate(cpd: ParametricCPD, param_name: str, value: torch.Tensor) -> torch
     """Map ``value`` from ``param_name`` into the primary parameter's domain.
 
     Identity if ``param_name`` already is the primary parameter. Otherwise
-    ``param_name`` is ``"logits"``, converted via
-    :class:`~torch_concepts.nn.DefaultActivation` (sigmoid, per-member softmax, ...).
+    ``param_name`` is ``"logits"``, converted by the activation that the family
+    declares for its primary parameter (sigmoid, per-member softmax, ...).
     """
     spec = spec_for(cpd.distribution)
     if param_name == spec.primary_param:

@@ -18,24 +18,22 @@ from .base import TorchBaseInference
 class ForwardInference(TorchBaseInference, ABC):
     """Abstract base class for torch based, forward-pass inference engines.
 
-    Concrete subclasses (:class:`DeterministicInference`,
-    :class:`AncestralSamplingInference`,
-    :class:`~.map_forward.MAPForwardInference`) implement :meth:`_resolve` to
-    decide how each variable is realised — by propagating its canonical
-    parameter, by ancestral sampling, or by taking the CPD's mode — and declare
-    their behaviour with the class attributes below. All shared logic
-    (topological traversal, evidence clamping, teacher forcing, temperature
-    schedule) lives here.
+    The pass visits the variables in topological order and computes a value for
+    each of them from its CPD, which its children then read. Concrete subclasses
+    implement :meth:`_resolve`, which computes this value:
+    :class:`DeterministicInference` takes the primary parameter of the
+    distribution, :class:`AncestralSamplingInference` a sample, and
+    :class:`MAPForwardInference` the mode.
+
+    An observed variable takes its given value and its CPD is skipped, so
+    evidence changes only the descendants of the variable, as an intervention
+    does. To condition on evidence, use e.g. :class:`BeliefPropagation`.
 
     Subclasses declare their behaviour with two class attributes:
 
     - :attr:`is_stochastic` — whether :meth:`_resolve` produces a *realisation*
-      rather than a propagated parameter. Controls whether realisations are
-      reported in ``out.samples``, the reported :attr:`mode`, and whether
-      :meth:`temperature_step` advances the temperature schedule. Set by the
-      sampling engines and by :class:`~.map_forward.MAPForwardInference`, whose
-      hard modes are realisations too (it overrides :attr:`mode` and ignores the
-      temperature).
+      (a sample or a mode) rather than a propagated parameter. Realisations are
+      reported in ``out.samples``. It also sets the default :attr:`mode`.
     - :attr:`name` — the engine name used in messages and ``repr``.
 
     Parameters
@@ -46,17 +44,20 @@ class ForwardInference(TorchBaseInference, ABC):
     p_int : float, optional
         Teacher-forcing probability in ``[0, 1]``; see
         :class:`~torch_concepts.nn.modules.mid.inference.base.BaseInference`.
-        ``1.0`` recovers sequential/independent CBM training, ``0.0`` joint
-        training, and an intermediate value the CEM-style random-intervention
-        (RandInt) regime. Only applies to query entries that carry a target.
+        ``1.0`` recovers independent CBM training, ``0.0`` joint training, and
+        an intermediate value the CEM-style random-intervention (RandInt)
+        regime. Only applies to the variables and plates whose target is in the
+        query; the target of a single plate member is ignored.
     initial_temperature : float, optional
         Starting temperature of the relaxed-discrete distributions. Ignored by
         the deterministic engines, which never sample.
     annealing : str or callable, optional
         Temperature schedule: ``'constant'``, ``'exponential'``, ``'linear'``,
-        or a custom ``f(step) -> float``. Advanced by :meth:`step`.
+        or a custom ``f(step) -> float``. Advanced by :meth:`temperature_step`.
     annealing_rate : float, optional
         Decay rate consumed by the built-in ``annealing`` schedules.
+    final_temperature : float, optional
+        Lower bound of the built-in ``annealing`` schedules.
     parallelize_levels : bool, optional
         Dispatch the variables of one topological level with ``torch.jit.fork``.
         This currently gives no speed-up; see :meth:`predict_level`.
@@ -71,7 +72,7 @@ class ForwardInference(TorchBaseInference, ABC):
 
     name = "ForwardInference"
 
-    #: Whether :meth:`_propagate` draws samples (vs. propagating a point estimate).
+    #: Whether :meth:`_resolve` produces realisations, reported in ``out.samples``.
     is_stochastic: bool = False
 
     def __init__(
@@ -114,11 +115,7 @@ class ForwardInference(TorchBaseInference, ABC):
 
     @property
     def mode(self) -> str:
-        """``"ancestral"`` for a sampling engine, ``"deterministic"`` otherwise.
-
-        Derived from :attr:`is_stochastic` — the engine's behaviour is fixed by
-        its class, not by a constructor flag.
-        """
+        """``"ancestral"`` if :attr:`is_stochastic`, ``"deterministic"`` otherwise."""
         return "ancestral" if self.is_stochastic else "deterministic"
 
     # ------------------------------------------------------------------
@@ -298,29 +295,30 @@ class ForwardInference(TorchBaseInference, ABC):
     ) -> InferenceOutput:
         """Run a forward pass in topological order, looping over variables.
 
-        A plate is a single variable: one forward produces all its members'
-        parameters stacked together. Each queried name reads its result from the
-        owning variable — the whole stacked output for the variable/plate name, or
-        a column slice for an individual member. Only variables in the ancestral
-        closure of the query run (evidence halts the upward walk), so the pass is
-        O(number of CPDs), independent of how many members a plate has.
+        Only the queried variables and their ancestors are computed, up to the
+        observed ones. A plate is a single variable, computed by one forward of
+        its CPD; its members can also be queried and observed by name.
+
+        In the output, ``params`` holds the distribution parameters of the
+        queried variables, except the fully observed ones, whose CPD is skipped.
+        ``samples``, for the engines that produce realisations, holds the value
+        of every variable whose CPD was evaluated, queried or not.
 
         A name should appear in either ``query`` or ``evidence``, not both.
 
-        Member (partial-plate) evidence is **value forcing**: the member's column
-        is overwritten after the plate is produced and the forced value propagates
-        to descendants, contributing no likelihood of its own.
+        Evidence on a plate member is **value forcing**: the CPD of the plate is
+        evaluated, the value of the member is overwritten, and the descendants
+        read the given value.
 
         Every tensor may carry any number of leading (batch-like) dimensions —
         ``(*leading, *event)`` — and the results come back with that same leading
         shape. The event always lives on the last axis.
 
         ``n_samples`` sets the batch size for an **unconditional** pass, where
-        neither the evidence nor the query carries a tensor to read one from —
-        i.e. every root is drawn from its own prior. Ignored otherwise, since the
-        supplied tensors already fix the leading shape. This is how a generative
-        model is sampled: query the variables of interest, supply no evidence,
-        and ask for ``n_samples`` draws.
+        neither the evidence nor the query carries a tensor. It is ignored
+        otherwise, since the supplied tensors already fix the leading shape. To
+        sample a generative model, query the variables of interest, supply no
+        evidence, and ask for ``n_samples`` draws.
         """
         query_names, cache, computed = self._run(
             query, evidence, layer_kwargs, n_samples
@@ -402,7 +400,7 @@ class ForwardInference(TorchBaseInference, ABC):
         The one behavioural difference between the forward engines: a point
         estimate (:class:`DeterministicInference`), a reparameterised draw
         (:class:`AncestralSamplingInference`), or the CPD's mode
-        (:class:`~.map_forward.MAPForwardInference`).
+        (:class:`MAPForwardInference`).
         """
 
     def _propagate(

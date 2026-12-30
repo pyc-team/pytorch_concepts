@@ -1,9 +1,8 @@
-"""Graph Concept Bottleneck Model — a CBM over an explicit DAG.
+"""Graph Concept Bottleneck Model, a CBM over an explicit DAG.
 
-A worked example that the :class:`~torch_concepts.nn.modules.high.base.homogen.HomogenGraphModel`
-assembler is genuinely extendible: a plain linear concept bottleneck defined over
-an arbitrary DAG (concepts may have concept parents) is obtained by supplying
-*only* the encoder and predictor layers — no embeddings, no custom assembly.
+A linear concept bottleneck model where concepts can have other concepts as parents.
+Root concepts are encoded from the latent, and internal concepts are predicted from
+their parents.
 """
 from typing import Optional, Union
 
@@ -20,20 +19,16 @@ class GraphConceptBottleneckModel(HomogenGraphModel):
     """Linear concept bottleneck over a DAG: root concepts encoded from the latent,
     internal concepts predicted from their parent concepts.
 
-    Parameters
-    ----------
-    input_size : int
-        Dimensionality of input features (after the backbone, if any).
-    annotations : Annotations
-        Concept annotations (labels, cardinalities, types).
-    graph : ConceptGraph
-        Directed acyclic graph over the concepts (node names must match labels).
-    inference, inference_kwargs, train_inference, train_inference_kwargs
-        Inference engine configuration (see :class:`ConceptBottleneckModel`).
-    lightning : bool, default False
-        If True, adds Lightning training capabilities.
-    **kwargs
-        Forwarded to :class:`BaseModel` (e.g. ``backbone``, ``latent_size``).
+    Args:
+        input_size (int or tuple): Shape of the raw input, before the backbone if any.
+        annotations (Annotations): Concept annotations (labels, cardinalities, types).
+        graph (ConceptGraph): Directed acyclic graph over the concepts. Its node names
+            must be the annotation labels, in the same order.
+        inference, inference_kwargs, train_inference, train_inference_kwargs: Inference
+            engine configuration (see :class:`ConceptBottleneckModel`).
+        lightning (bool, optional): If True, adds Lightning training capabilities.
+            Defaults to ``False``.
+        **kwargs: Forwarded to :class:`BaseModel` (e.g. ``backbone``, ``latent_size``).
     """
 
     supported_concept_types = frozenset({"binary", "categorical", "continuous"})

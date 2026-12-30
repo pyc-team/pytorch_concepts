@@ -8,21 +8,20 @@ class CallableConceptToConcept(BaseConceptLayer):
     """
     A predictor that applies a custom callable function to concept representations.
 
-    This predictor allows flexible task prediction by accepting any callable function
-    that operates on concept representations. It optionally includes learnable stochastic
-    bias parameters (mean and standard deviation) that are added to the output using
-    the reparameterization trick for gradient-based learning.
+    A stochastic bias can be added to the output. It is sampled from a Gaussian with
+    learnable mean and standard deviation, at every forward pass and also in eval mode.
 
     The module can be used to write custom layers for standard Structural Causal Models (SCMs).
 
     Args:
-        func: Callable function that takes concept probabilities and returns predictions.
+        func: Callable function that takes the input concepts, on the scale at which they
+              are passed to the layer, and returns predictions.
               Should accept a tensor of shape (batch_size, in_concepts) and return
               a tensor of shape (batch_size, out_concepts).
         use_bias: Whether to add learnable stochastic bias to the output. Default is True.
         init_bias_mean: Initial value for the bias mean parameter. Default is 0.0.
         init_bias_std: Initial value for the bias standard deviation. Default is 0.01.
-        min_std: Minimum standard deviation floor for numerical stability. Default is 1e-6.
+        min_std: Minimum standard deviation of the bias. Default is 1e-6.
 
     Examples:
         >>> import torch
@@ -48,8 +47,8 @@ class CallableConceptToConcept(BaseConceptLayer):
         >>> print(predictions.shape)
         torch.Size([32, 2])
 
-        References
-            Pearl, J. "Causality", Cambridge University Press (2009).
+    References:
+        Pearl, J. "Causality", Cambridge University Press (2009).
     """
 
     def __init__(
@@ -101,7 +100,7 @@ class CallableConceptToConcept(BaseConceptLayer):
         Forward pass through the predictor.
 
         Args:
-            concepts: Input concept logits of shape (batch_size, in_concepts).
+            concepts: Input concepts of shape (batch_size, in_concepts).
             *args: Additional positional arguments passed to the callable function.
             **kwargs: Additional keyword arguments passed to the callable function.
 

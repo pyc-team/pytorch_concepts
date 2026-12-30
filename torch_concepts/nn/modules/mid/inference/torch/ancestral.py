@@ -18,11 +18,11 @@ class AncestralSamplingInference(ForwardInference):
 
     Discrete variables are drawn from their relaxed (Concrete / Gumbel-Softmax)
     surrogate, and a temperature schedule controls its sharpness over the course
-    of training. Whether the propagated draw is **soft or hard** is a property of
-    the CPD's family, not of this engine: give the CPD a
-    ``Bernoulli`` / ``RelaxedBernoulli`` for a soft Concrete sample, or
-    ``RelaxedBernoulliStraightThrough`` for an exact bit with a soft gradient
-    (likewise ``OneHotCategorical`` / ``RelaxedOneHotCategoricalStraightThrough``).
+    of training. The family of the CPD decides whether the propagated draw is
+    **soft or hard**: ``Bernoulli`` and ``RelaxedBernoulli`` give a soft Concrete
+    sample, and Pyro's ``RelaxedBernoulliStraightThrough`` an exact bit with a
+    soft gradient. The same holds for ``OneHotCategorical``,
+    ``RelaxedOneHotCategorical`` and ``RelaxedOneHotCategoricalStraightThrough``.
 
     Parameters
     ----------
@@ -33,7 +33,7 @@ class AncestralSamplingInference(ForwardInference):
         ground-truth value.  Defaults to ``0.0`` (never teacher-force).
     initial_temperature : float
         Starting temperature for relaxed-discrete samplers.  Defaults to
-        ``1.0`` (uniform-ish).
+        ``1.0``.
     annealing : str or callable
         Temperature schedule.  Built-in options: ``"constant"``,
         ``"exponential"``, ``"linear"``.  A custom callable
@@ -41,11 +41,9 @@ class AncestralSamplingInference(ForwardInference):
     annealing_rate : float
         Decay rate passed to the built-in annealing schedules.
     exact : bool
-        Draw from each CPD's **exact** family with a hard, non-reparameterised
-        sample instead of from the relaxed surrogate. Ignores a
-        relaxed family (``EXACT_FAMILY`` maps it to its hard counterpart) so
-        the draw does not depend on how the model was written. Not differentiable;
-        defaults to ``False``.
+        Draw a hard sample from each CPD's **exact** family instead of from the
+        relaxed surrogate. A relaxed family is replaced by its hard counterpart.
+        Not differentiable; defaults to ``False``.
     parallelize_levels : bool
         Dispatch the variables of a topological level with ``torch.jit.fork``,
         which currently gives no speed-up (see

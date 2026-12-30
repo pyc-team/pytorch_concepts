@@ -2,29 +2,23 @@
 
 A :class:`~torch_concepts.nn.modules.mid.factors.cpd.ParametricCPD` applies no
 activation: every parametrization module must already emit a value in its
-parameter's natural domain. That leaves the caller having to know which squashing
-function each parameter needs — sigmoid for a ``Bernoulli``'s ``probs``, a
-*per-member* softmax for a categorical's, softplus for a ``Normal``'s ``scale``,
-a Cholesky assembly for a ``MultivariateNormal``'s ``scale_tril``, and nothing at
-all for ``logits`` or ``loc``.
+parameter's natural domain. The activation needed depends on the parameter: a
+sigmoid for the ``probs`` of a ``Bernoulli``, a *per-member* softmax for those of
+a categorical, a softplus for the ``scale`` of a ``Normal``, a Cholesky factor for
+the ``scale_tril`` of a ``MultivariateNormal``, and none for ``logits`` or ``loc``.
 
-:class:`DefaultActivation` looks that answer up in the registry
-(:func:`~torch_concepts.nn.modules.mid.distributions.spec_for_param`) instead, so
-a head is written as a raw layer composed with the variable it parametrizes::
+:class:`DefaultActivation` selects it from the type of the variable and the name
+of the parameter (see
+:func:`~torch_concepts.nn.modules.mid.distributions.spec_for_param`)::
 
     ParametricCPD(
-        concepts, 
-        distribution=Bernoulli, 
+        concepts,
+        distribution=Bernoulli,
         parametrization={'probs': Sequential(
-            MLP(64, 128, concepts.size), DefaultActivation(concepts, 'probs'))
-        }
+            Linear(latent.size, concepts.size), DefaultActivation(concepts, 'probs'))
+        },
+        parents=[latent],
     )
-
-The activation follows from the variable's type and the parameter's name:
-``probs`` of a binary variable takes a sigmoid.
-
-Adding a family therefore stays a single registry entry: declare its
-``param_activations`` and every head built this way follows.
 """
 
 from __future__ import annotations
@@ -41,8 +35,7 @@ class DefaultActivation(nn.Module):
 
     The activation is resolved once, at construction, from the registry's
     :attr:`~torch_concepts.nn.modules.mid.distributions.DistributionSpec.param_activations`
-    and held as a child module — so it is part of ``state_dict()`` and follows
-    ``.to(device)`` like any other layer.
+    and held as a child module.
 
     Parameters
     ----------

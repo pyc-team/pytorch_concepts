@@ -1,4 +1,4 @@
-"""DeterministicInference — forward inference that evaluates MAP estimates."""
+"""DeterministicInference — forward inference that propagates distribution parameters."""
 from __future__ import annotations
 
 import warnings

@@ -9,19 +9,21 @@ from typing import List, Union
 
 
 class MixConceptEmbeddings(nn.Module):
-    """Mix each concept's state embeddings by its predicted score.
+    """Mix the state embeddings of each concept, weighted by the state probabilities.
 
-    The per-group mixture :math:`\\hat{c}_i w^+_i + (1 - \\hat{c}_i) w^-_i` of
-    "Concept Embedding Models" (Espinosa Zarlenga et al., NeurIPS 2022), returning
-    the mixed contexts ``(batch, n_groups, in_embeddings)``.
+    A binary concept with probability :math:`\\hat{c}_i` has one input embedding. A
+    learned layer (``Linear(m, 2m) + LeakyReLU``, with ``m = in_embeddings``) maps it
+    to a positive embedding :math:`w^+_i` and a negative embedding :math:`w^-_i`. The
+    output is :math:`\\hat{c}_i w^+_i + (1 - \\hat{c}_i) w^-_i`, as in "Concept
+    Embedding Models" (Espinosa Zarlenga et al., NeurIPS 2022).
 
-    A binary concept supplies one state embedding; the second is derived from it
-    by a learned ``Linear(m, 2m) + LeakyReLU``, with the score expanded to
-    ``[c, 1-c]`` to match.
+    A categorical concept has one input embedding per state. The output is their sum,
+    weighted by the state probabilities. The embedding of a continuous concept is
+    multiplied by its value.
 
     Args:
-        in_concepts: Annotations of the input concepts (their cardinalities and
-            types drive the grouping).
+        in_concepts: Annotations of the input concepts. Their types and
+            cardinalities define which embeddings are mixed together.
         in_embeddings: Number of embedding features per state.
 
     Example:
@@ -32,7 +34,7 @@ class MixConceptEmbeddings(nn.Module):
         >>> in_ann = Annotations(labels=['digit', 'color'], cardinalities=[10, 2])
         >>> layer = MixConceptEmbeddings(in_concepts=in_ann, in_embeddings=16)
         >>>
-        >>> concepts = torch.rand(4, 12)          # (batch, 10 + 2 state scores)
+        >>> concepts = torch.rand(4, 12)          # (batch, 10 + 2 state probabilities)
         >>> embeddings = torch.randn(4, 12, 16)   # (batch, states, m)
         >>> layer(concepts=concepts, embeddings=embeddings).shape
         torch.Size([4, 2, 16])
@@ -67,10 +69,15 @@ class MixConceptEmbeddings(nn.Module):
         concepts: torch.Tensor,
         embeddings: torch.Tensor,
     ) -> torch.Tensor:
-        """Preprocess inputs and compute per-group mixed embeddings.
+        """Compute the mixed embedding of each concept.
 
-        Handles the Bernoulli→Categorical expansion for cardinality-1 concepts
-        and returns ``c_mix`` of shape ``(batch, n_groups, in_embeddings)``.
+        Args:
+            concepts: Concept probabilities of shape ``(batch, n_states)``, where
+                ``n_states`` is the sum of the cardinalities.
+            embeddings: State embeddings of shape ``(batch, n_states, in_embeddings)``.
+
+        Returns:
+            torch.Tensor: Mixed embeddings of shape ``(batch, n_concepts, in_embeddings)``.
         """
         if len(self.mask_cardinality_1) > 0:
             embeddings_split = self.bernoulli_to_categorical_embedding_splitter(embeddings[:, self.mask_cardinality_1])
@@ -89,27 +96,25 @@ class MixConceptEmbeddings(nn.Module):
 
 class MixConceptEmbeddingToConcept(BaseConceptLayer):
     """
-    Concept predictor that mixes concept activations with embeddings.
+    Concept predictor that mixes concept probabilities with embeddings.
 
-    This predictor implements the Concept Embedding Model (CEM) task predictor that
-    combines concept activations with learned embeddings using a mixture operation.
-
-    Main reference: "Concept Embedding Models: Beyond the Accuracy-Explainability
-    Trade-Off" (Espinosa Zarlenga et al., NeurIPS 2022).
+    This predictor implements the Concept Embedding Model (CEM) task predictor.
+    :class:`MixConceptEmbeddings` computes one mixed embedding per concept, and a
+    linear layer maps the concatenated mixed embeddings to the output concepts.
 
     Attributes:
-        in_concepts (int): Number of input concepts.
-        in_embeddings (int): Number of embedding features.
-        out_concepts (int): Number of output concepts.
-        cardinalities (List[int]): Cardinalities for grouped concepts.
-        predictor (nn.Module): Linear predictor module.
+        in_concepts (Annotations): Input concepts.
+        in_embeddings (int): Number of embedding features per concept state.
+        out_concepts (int or Annotations): Output concepts, as given.
+        mixture (MixConceptEmbeddings): Mixture of the embeddings of each concept.
+        predictor (nn.Linear): Linear layer applied to the mixed embeddings.
 
     Args:
-        in_concepts: Number of input concepts.
-        in_embeddings: Number of embedding features (must be even).
-        out_concepts: Number of output concepts.
-        cardinalities: List of concept group cardinalities. Required — must
-            sum to ``in_concepts``.
+        in_concepts: Annotations of the input concepts. Their types and
+            cardinalities define which embeddings are mixed together.
+        in_embeddings: Number of embedding features per concept state.
+        out_concepts: Number of output concepts, or their annotations.
+        bias: Whether the linear layer has a bias (default: True).
 
     Example:
         >>> import torch
@@ -125,7 +130,7 @@ class MixConceptEmbeddingToConcept(BaseConceptLayer):
         ... )
         >>>
         >>> # Generate random inputs
-        >>> concepts = torch.randn(4, 10)  # batch_size=4, total logits (3+4+3=10)
+        >>> concepts = torch.rand(4, 10)  # batch_size=4, state probabilities (3+4+3=10)
         >>> embeddings = torch.randn(4, 10, 10)  # (batch, total_cardinality, emb_size)
         >>>
         >>> # Forward pass
@@ -170,8 +175,9 @@ class MixConceptEmbeddingToConcept(BaseConceptLayer):
         Forward pass through the predictor.
 
         Args:
-            concepts: Concept activations of shape ``(batch_size, in_concepts)``.
-            embeddings: Concept embeddings of shape ``(batch_size, in_concepts, in_embeddings)``.
+            concepts: Concept probabilities of shape ``(batch_size, n_states)``, where
+                ``n_states`` is the sum of the cardinalities of ``in_concepts``.
+            embeddings: Concept embeddings of shape ``(batch_size, n_states, in_embeddings)``.
 
         Returns:
             torch.Tensor: Output concepts of shape (batch_size, out_concepts).
@@ -184,21 +190,19 @@ class MixConceptEmbeddingToConcept(BaseConceptLayer):
 
 
 class MixSumConceptEmbeddingToConcept(BaseConceptLayer):
-    """Like :class:`MixConceptEmbeddingToConcept` but aggregates group
-    embeddings by **summing** across groups instead of flattening.
+    """Like :class:`MixConceptEmbeddingToConcept`, but the mixed embeddings are summed
+    over the concepts instead of concatenated.
 
-    The predictor therefore maps ``(batch, in_embeddings)`` → ``(batch, out_concepts)``
-    rather than ``(batch, n_groups × in_embeddings)`` → ``(batch, out_concepts)``,
-    which makes it group-count invariant and more parameter-efficient.
+    The linear layer therefore has ``in_embeddings`` inputs, whatever the number of
+    concepts.
 
     Args:
-        in_concepts: Annotations of the input concepts (their cardinalities and
-            types drive the grouping).
+        in_concepts: Annotations of the input concepts. Their types and
+            cardinalities define which embeddings are mixed together.
         in_embeddings: Number of embedding features per state.
-        out_concepts: Output width.
-        bias: Whether the predictor has a bias. ``False`` makes the layer exactly
-            a sum of per-group linear maps, since a bias on the summed mixture is
-            added once rather than once per group.
+        out_concepts: Number of output concepts, or their annotations.
+        bias: Whether the linear layer has a bias (default: True). With ``False``
+            the output is a sum of one linear term per concept.
     """
 
     def __init__(

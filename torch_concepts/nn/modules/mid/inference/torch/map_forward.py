@@ -78,10 +78,8 @@ class MAPForwardInference(ForwardInference):
     is_stochastic = True
 
     def __init__(self, pgm: BayesianNetwork, parallelize_levels: bool = False, **temperature_kwargs):
-        # Teacher forcing and the temperature schedule are training-time knobs
-        # with no meaning at test time, so neither is exposed: ``p_int`` is
-        # pinned to 0 (the model follows its own trajectory) and the
-        # temperature, which ``_resolve`` ignores, never advances.
+        # Teacher forcing has no meaning at test time, so ``p_int`` is pinned to
+        # 0. The temperature schedule is accepted and never read.
         super().__init__(pgm, p_int=0.0, parallelize_levels=parallelize_levels,
                          **temperature_kwargs)
 
@@ -106,12 +104,8 @@ class MAPForwardInference(ForwardInference):
     ) -> InferenceOutput:
         """Run the MAP sweep; see :meth:`ForwardInference.query` for the contract.
 
-        Wrapped in :func:`torch.no_grad` so the CPD forwards build no graph at
-        all, not just the mode step — nothing in ``out`` carries a ``grad_fn``.
-        ``BaseInference.__call__`` delegates here, so both entry points are
-        covered. This also covers ``parallelize_levels=True``, but only because
-        eager ``torch.jit.fork`` runs synchronously: were ``predict_level`` ever
-        scripted, grad mode would have to be propagated to the worker threads.
+        Runs under :func:`torch.no_grad`, so no tensor of the output carries a
+        ``grad_fn``.
         """
         return super().query(query, evidence, layer_kwargs)
 

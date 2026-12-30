@@ -2,12 +2,10 @@
 
 Estimates ``P(Q=q | E=e)`` for a :class:`BayesianNetwork` using a modular,
 user-defined proposal :math:`q_\\phi(z \\mid e)` (see :class:`BaseProposal`).
-Unlike :class:`RejectionSampling`, which draws from the prior and rejects on the
-evidence, this engine draws the non-evidence variables from a proposal that is
-*conditioned on the evidence* and corrects the mismatch with importance weights.
-This is the right tool when the evidence sits on the leaves while the query
-variables sit near the roots: there is no forward path to propagate the
-observation, but a proposal can be built to approximate the posterior directly.
+The non-evidence variables are drawn from the proposal, which can depend on the
+evidence, and importance weights correct for its difference from the model. It is
+suited to evidence on the leaves with query variables near the roots, where
+:class:`RejectionSampling` may reject most samples.
 
 Algorithm
 ---------
@@ -18,7 +16,7 @@ Let ``z`` denote the non-evidence variables (query ``Q`` and hidden ``H``).
    obtaining values for every variable and the joint log-density ``log q``.
 2. Score the model joint with the evidence clamped::
 
-       log p(z, e) = sum_{i in E} log p(e_i | PA_i)        # exact distribution
+       log p(z, e) = sum_{i in E} log p(e_i | PA_i)        # distribution of the CPD
                    + sum_{i in z} log p(x_i | PA_i)        # relaxed distribution
 
 3. Importance log-weight ``log w = log p(z, e) - log q``.
@@ -32,9 +30,8 @@ Inputs / Outputs
 ``query`` maps each query variable to its **target** tensor ``q`` (shape
 ``(*leading, *event)``, with at least one leading batch-like dimension);
 ``evidence`` maps each observed variable to ``e``. Query variables must be
-discrete (Bernoulli / Categorical / OneHotCategorical families). Evidence may be
-continuous. ``out.probabilities`` is a ``(*leading,)`` tensor of
-``P(Q=q | E=e)``.
+binary or categorical. Evidence may be continuous. ``out.probabilities`` is a
+``(*leading,)`` tensor of ``P(Q=q | E=e)``.
 """
 
 from __future__ import annotations
@@ -91,6 +88,12 @@ def _soft_match(
 class ImportanceSampling(TorchBaseInference):
     """Importance-sampling estimator of ``P(Q=q | E=e)``.
 
+    The samples are drawn from a proposal and weighted by the model. They are
+    relaxed, so the estimate, returned in ``out.probabilities``, is differentiable.
+    With :class:`MutilatedNetworkProposal` it approaches the exact value as the
+    temperature goes to zero and ``n_samples`` grows. With a proposal that differs
+    from the model, a very low temperature biases the estimate.
+
     Parameters
     ----------
     pgm : BayesianNetwork
@@ -101,7 +104,7 @@ class ImportanceSampling(TorchBaseInference):
         while the PGM is shared by reference.
     n_samples : int
         Number of importance samples drawn per observation (default ``1000``).
-    initial_temperature, annealing, annealing_rate
+    initial_temperature, annealing, annealing_rate, final_temperature
         Relaxation-temperature schedule for the differentiable discrete
         distributions; see
         :func:`~torch_concepts.nn.modules.mid.inference.utils.make_temperature_schedule`.
@@ -164,9 +167,9 @@ class ImportanceSampling(TorchBaseInference):
     ) -> torch.Tensor:
         """``log p(z, e)`` over all variables, evidence clamped.
 
-        Evidence variables are scored with their **exact** distribution (a
-        fixed observed value is in-support and the exact likelihood is what the
-        weight requires). Non-evidence variables are scored with the **relaxed**
+        Evidence variables are scored with the distribution of their CPD, which
+        should be an exact family: with a relaxed one the score is a density and
+        not the likelihood that the weight requires. Non-evidence variables are scored with the **relaxed**
         distribution, matching the proposal's family so the ``p / q`` ratio is
         consistent. Returns a ``(batch_size,)`` tensor.
         """
@@ -208,10 +211,14 @@ class ImportanceSampling(TorchBaseInference):
     ) -> InferenceOutput:
         """Estimate ``P(Q=q | E=e)`` for a batch via importance sampling.
 
-        Query and evidence accept plate-member names. Whole-variable evidence is
-        conditioning; member evidence is **value forcing** — the member's column
-        is forced on the sampled plate value, scored identically by proposal and
-        model, contributing no likelihood of its own.
+        Query and evidence accept plate-member names. The estimate conditions on
+        the evidence on whole variables only. Evidence on a plate member is
+        **value forcing**: it overwrites the value of the member in every sample.
+        With :class:`MutilatedNetworkProposal` it has no effect on the weights, so
+        it acts as an intervention. With another proposal it also changes the
+        weights, and the estimate is neither an intervention nor a conditional. To
+        condition on a member, use :class:`RejectionSampling`,
+        :class:`BeliefPropagation` or :class:`PgmpyVariableElimination`.
 
         Tensors may carry any number of leading (batch-like) dimensions. The
         estimator packs samples and observations into a single axis, so those

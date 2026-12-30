@@ -48,10 +48,8 @@ class Variable:
     Parameters
     ----------
     name : str or list of str
-        A single name builds one variable. A **list** of names builds one
-        independent variable per name and returns them as a list; the remaining
-        arguments are then either a single value (broadcast to every name) or a
-        per-name list of the same length.
+        Name of the variable, or a list of names to build several variables
+        (see above).
     type : {'binary', 'categorical', 'continuous'}
         The values the variable can take, as in
         :class:`~torch_concepts.annotations.Annotations`:
@@ -140,9 +138,8 @@ class Variable:
             )
         self.type: str = type
 
-        # A variable IS a plate: ``members`` names them, and by default it has
-        # exactly one, coinciding with the variable's own name. There is no
-        # second kind of variable, so there is no second branch below.
+        # Every variable has members. Without ``members`` it has a single one,
+        # with the variable's own name.
         if members is None:
             members = [self.name]
         else:
@@ -202,11 +199,10 @@ class Variable:
 
     @property
     def is_plate(self) -> bool:
-        """Whether the members were named explicitly rather than defaulted.
+        """Whether the variable has members with names of their own.
 
-        Note this is **not** ``n_members > 1``: a one-member plate is a real
-        thing (the high level builds one for a lone concept), and its member
-        carries its own name, distinct from the variable's.
+        A plate can have a single member, so this differs from
+        ``n_members > 1``.
         """
         return self.members != [self.name]
 
@@ -275,10 +271,10 @@ class Variable:
         """Reshape ``tensor`` so its last axes are exactly ``trailing``.
 
         Examples:
-        (8, 3, 4)   -> (8, 3, 4)      case 1: no change
-        (8, 12)     -> (8, 3, 4)      case 3: reshape of the last axis
-        (12,)       -> (3, 4)         case 3: no leading dim, reshape of the last axis
-        (2, 5, 12)  -> (2, 5, 3, 4)   case 3: arbitrary leading dims, reshape of the last axis
+        (8, 3, 4)   -> (8, 3, 4)      no change
+        (8, 12)     -> (8, 3, 4)      reshape of the last axis
+        (12,)       -> (3, 4)         no leading dim, reshape of the last axis
+        (2, 5, 12)  -> (2, 5, 3, 4)   arbitrary leading dims, reshape of the last axis
         (8, 7)      -> ValueError: cannot read a tensor of shape (8, 7) as (*leading, 3, 4)
 
         ``event_layout`` says ``tensor`` comes from outside the engine (see
@@ -346,9 +342,9 @@ class Variable:
 
         Evidence, query targets and a parametrization's outputs come in event
         layout ``(*leading, *shape)`` — a plate may also come member by member,
-        which is unambiguous with more than one member. :meth:`to_member` would
-        read a single-member ``(5, 1, 3)`` as an already-fitted cache with
-        leading ``(5,)``; here it is leading ``(5, 1)``.
+        which is unambiguous with more than one member. With a single member,
+        :meth:`to_member` reads ``(5, 1, 3)`` as already in the member layout,
+        with leading ``(5,)``; here its leading shape is ``(5, 1)``.
 
         PLAIN x: shape=(3,)
         (5, 1, 3)      -> (5, 1, 1, 3)   leading (5, 1)
@@ -390,10 +386,9 @@ class Variable:
     def to_flat(self, tensor: torch.Tensor) -> torch.Tensor:
         """A realisation as one flat row: ``(*leading, size)``.
 
-        The layout realisations are reported in, so that a variable with a
-        multi-dimensional event sits on the same annotated axis as every other.
-        :meth:`to_event` keeps the event's own rank instead, which is what a
-        parametrization module and a reported *parameter* want.
+        This is the layout of an engine's output, where a multi-dimensional
+        event is flattened onto the last axis. :meth:`to_event` keeps the rank
+        of the event, as a parametrization module expects.
         """
         leading = tensor.shape[: tensor.dim() + self.member_axis]
         return tensor.reshape(*leading, self.size)
@@ -411,10 +406,9 @@ class Variable:
     def flat_columns(self, members: Union[str, List[str]]) -> List[int]:
         """Column indices of ``members`` in the *flat* ``(*leading, size)`` event.
 
-        The flat layout is what leaves the mid level — the annotated output axis,
-        and the ``[B, F]` tensors the low-level intervention modules index — so
-        this is a boundary helper rather than the way members are addressed
-        internally (that is ``tensor.select(member_axis, index_of(name))``).
+        The flat layout is that of the engine outputs and of the ``[B, F]``
+        tensors that the low-level intervention modules index. In the member
+        layout, a member is ``tensor.select(member_axis, index_of(name))``.
         """
         if isinstance(members, str):
             members = [members]
@@ -426,10 +420,10 @@ class Variable:
         ]
 
     def member(self, name: str) -> "Variable":
-        """A handle to a single member.
+        """A handle to a single member, to use as a parent instead of the plate.
 
-        The handle carries the member's name, per-member size and the plate's type,
-        plus a back-reference to the owning plate so the graph routes the edge from it.
+        The handle has the name and the size of the member and the type of the
+        plate, and refers back to the plate.
         """
         self.index_of(name)  # rejects a name that is not one of ours
         view = type(self)(name, type=self.type, size=self.member_size)
@@ -488,9 +482,7 @@ class Variable:
     ) -> torch.Tensor:
         """One member's slice of ``tensor``, in event layout — a view, no copy.
 
-        ``tensor`` may be in either layout; it is read into the member layout
-        first, so a caller holding a flat row and one holding a cached value
-        get the same answer.
+        ``tensor`` may be in the event layout or in the member layout.
         """
         trailing = self.param_trailing_shape(param)
         fitted = self._fit(tensor, trailing)
@@ -501,21 +493,15 @@ class Variable:
     ) -> torch.Tensor:
         """Overwrite observed members with their observed values.
 
-        Evidence may cover only some of a variable's members, so this splices
-        the observed ones into a value the model produced for all of them. Both
-        sides are in member layout, so it is one masked write over the member
-        axis rather than a per-member column assignment.
-
-        The result is a fresh tensor: the caller caches ``value`` and reuses it
-        as a parent input downstream, so writing in place would corrupt that
-        cache and break autograd on the tensor the CPD produced.
+        ``value`` holds every member, in the member layout, and ``observed``
+        maps the name of each observed member to its value. ``value`` is not
+        modified: the result is a new tensor, or ``value`` itself when
+        ``observed`` is empty.
 
         Raises
         ------
         ValueError
-            If ``value`` is not in member layout. A flat ``(*leading, size)``
-            row would put the member axis on a batch axis and overwrite rows
-            instead of members.
+            If ``value`` is not in the member layout.
         """
         self._require_member_layout(value)
         if not observed:
@@ -542,7 +528,8 @@ class Variable:
 class ConceptVariable(Variable):
     """An interpretable random variable.
 
-    May be observed, latent, or deterministic (with a ``Delta`` CPD).
+    May be observed, latent, or, if continuous, deterministic (with a ``Delta``
+    CPD).
     """
 
 

@@ -1,7 +1,7 @@
-"""Single source of truth for the distribution families the mid level supports.
+"""Registry of the distribution families the mid level supports.
 
-Every piece of family-specific knowledge the mid level needs lives in one
-:class:`DistributionSpec` per family, collected in the :data:`SPECS` registry:
+Each family is described by one :class:`DistributionSpec`, collected in the
+:data:`SPECS` registry:
 
 ===========================  ==================================================
 Field                        Answers the question
@@ -24,20 +24,19 @@ Field                        Answers the question
                              (e.g. a Concrete family's temperature)?
 ===========================  ==================================================
 
-Adding a family is therefore a single registry entry rather than an edit spread
-across the models and every inference backend.
-
 A :class:`Variable` has a type (binary, categorical or continuous). Each CPD
 of that variable declares a distribution family for that type (a model
 and its variational guide can use different families for the same variable).
 
-A CPD's distribution **must** be one of the registered families:
-:meth:`ParametricCPD.__init__` resolves it through :func:`spec_for` and rejects
-anything else at construction time, as it does a family that cannot describe its
-variable's type. Because that is the single gate every CPD passes through, the
-rest of the mid level can look a spec up and rely on it existing, with no
-"unknown family" branch to carry. To support a new
-distribution, add its :class:`DistributionSpec` to :data:`SPECS` here.
+A CPD's distribution **must** be one of the registered families, and must be
+able to describe the type of its variable: :class:`ParametricCPD` raises a
+``ValueError`` otherwise.
+
+To support a new distribution, add its :class:`DistributionSpec` to
+:data:`SPECS`. The Pyro engines also need it in
+``build_relaxed_pyro_distribution`` and ``_PARAM_NAMES`` (``inference/pyro/utils.py``),
+and a relaxed family needs its exact counterpart in ``EXACT_FAMILY``
+(``inference/utils.py``).
 """
 
 from __future__ import annotations
@@ -112,9 +111,9 @@ def _relaxed_one_hot_st(params, temperature, validate_args):
 #
 # Each returns the ``nn.Module`` mapping a *raw* network output into one
 # parameter's domain, given the variable's event ``size`` and its per-member
-# width (equal, for a lone variable). Only the categorical and Cholesky factories
-# consult them. :class:`~torch_concepts.nn.DefaultActivation` is the only caller
-# — it is also how inference maps ``logits`` to ``probs``.
+# width (equal, for a lone variable). They are called by
+# :class:`~torch_concepts.nn.DefaultActivation`, and by the forward engines to
+# map ``logits`` to ``probs``.
 # ---------------------------------------------------------------------------
 def _sigmoid_activation(size: int, member_size: int) -> nn.Module:
     """A Bernoulli's ``probs``: one independent probability per bit."""
@@ -185,24 +184,17 @@ class DistributionSpec:
         ``Softplus``). A missing entry means the parameter is unconstrained
         (``logits``, ``loc``, a Delta's ``value``), so
         :class:`~torch_concepts.nn.DefaultActivation` resolves it to
-        ``nn.Identity``. Used at build time to compose a head, and at inference
-        time to turn ``logits`` into the ``primary_param``'s value — the two are
-        the same map, so a family declares it once (see
+        ``nn.Identity``. The forward engines also use it to turn ``logits`` into
+        the value of the ``primary_param`` (see
         :func:`~torch_concepts.nn.modules.mid.inference.torch.utils.propagated_value`).
     mode : callable, optional
-        Maps an *activated* parameter to the family's hard mode, operating on
-        the last axis and preserving its width — a Bernoulli's ``probs`` to
-        ``0.``/``1.`` bits, a categorical's row to a one-hot. ``None`` means the
-        family's ``primary_param`` already *is* the mode (a Normal's ``loc``, a
-        Delta's ``value``), so it is propagated unchanged. Because the parameter
-        is activated first the rule is parametrization-agnostic:
-        ``sigmoid(logits) > 0.5`` is ``logits > 0``, and ``argmax`` is invariant
-        under ``softmax``. Used by
-        :class:`~torch_concepts.nn.MAPForwardInference` through
-        :func:`~torch_concepts.nn.modules.mid.inference.torch.utils.mode_value`;
-        ``torch.distributions``' own ``.mode`` is unusable here (the relaxed
-        families, ``Delta`` and a categorical plate's ``TransformedDistribution``
-        all raise, and ``Categorical.mode`` returns a class index).
+        Maps an *activated* parameter (``probs``, never ``logits``) to the
+        family's hard mode, operating on the last axis and preserving its width:
+        a Bernoulli's ``probs`` to ``0.``/``1.`` bits, a categorical's row to a
+        one-hot. ``None`` means the family's ``primary_param`` already *is* the
+        mode (a Normal's ``loc``, a Delta's ``value``), so it is propagated
+        unchanged. Used by :class:`~torch_concepts.nn.MAPForwardInference`
+        through :func:`~torch_concepts.nn.modules.mid.inference.torch.utils.mode_value`.
     event_ndims : int
         How many trailing *parameter* axes the family absorbs as its own event.
         ``0`` for a univariate family (Bernoulli, Normal, Delta): every scalar
@@ -217,9 +209,10 @@ class DistributionSpec:
         means ``0`` — the parameter has exactly the member's event shape.
     relaxed : callable, optional
         ``(params, temperature, validate_args) -> Distribution`` building the
-        reparameterisable surrogate, **unwrapped**: the member-layout builder
-        adds the ``Independent`` wrap, uniformly for every family. ``None`` means the exact distribution is
-        already reparameterisable and is used directly.
+        reparameterisable surrogate, without the ``Independent`` wrapper, which
+        the caller adds. ``None`` means that the exact distribution is already
+        reparameterisable and is used directly, unless ``no_relaxed_reason`` is
+        set.
     no_relaxed_reason : str, optional
         Set when the family has no usable surrogate; the message explains what
         to do instead.
@@ -259,8 +252,8 @@ class DistributionSpec:
 
 
 # ---------------------------------------------------------------------------
-# The registry. Ordered most-specific-first: lookup falls back to an
-# ``issubclass`` scan, so a user subclass resolves to its nearest base family.
+# The registry. Lookup falls back to an ``issubclass`` scan in this order, so a
+# user subclass resolves to the first of its base families registered here.
 # ---------------------------------------------------------------------------
 _PROBS_OR_LOGITS = (frozenset({"probs"}), frozenset({"logits"}))
 
@@ -385,9 +378,8 @@ DEFAULT_DIST_KWARGS: Dict[type, dict] = {
 }
 
 
-# Families identified by name rather than identity. Pyro ships its own ``Delta``
-# which is not a subclass of ours but plays the same role, and the Pyro backend
-# has always matched it by name.
+# Families identified by name: Pyro's own ``Delta`` is not a subclass of ours but
+# plays the same role.
 _NAME_ALIASES: Dict[str, type] = {"Delta": Delta}
 
 
@@ -395,10 +387,9 @@ _NAME_ALIASES: Dict[str, type] = {"Delta": Delta}
 def _lookup(distribution: type) -> Optional[DistributionSpec]:
     """The spec for ``distribution``, or ``None`` if the family is unknown.
 
-    Resolution order: exact class, then nearest registered base class
+    Resolution order: exact class, then the first registered base class
     (``issubclass``, so a Pyro distribution resolves to its torch base), then a
-    name alias. Internal — every caller goes through :func:`spec_for`, which
-    turns the ``None`` into a helpful error.
+    name alias. Use :func:`spec_for`, which raises when the family is unknown.
     """
     spec = SPECS.get(distribution)
     if spec is not None:
@@ -412,10 +403,6 @@ def _lookup(distribution: type) -> Optional[DistributionSpec]:
 
 def spec_for(distribution: type, context: str = "") -> DistributionSpec:
     """The spec for ``distribution``; raises ``ValueError`` when unsupported.
-
-    Every distribution reaching the mid level must be a registered family —
-    :meth:`ParametricCPD.__init__` enforces this at the boundary — so this is
-    the only lookup by family callers need.
 
     Parameters
     ----------
@@ -457,10 +444,8 @@ def spec_for_param(variable_type: str, param: str, context: str) -> Distribution
     one, whether the CPD is a ``OneHotCategorical`` or its relaxed version), so
     the first one that has the parameter answers for all.
 
-    The single gate for "is this a real parameter name?" -- asked wherever a
-    caller turns a name into a shape or an activation. Keep it here: a name
-    that slips through is read with the wrong trailing rank and misplaces
-    the member axis silently.
+    Call it wherever a parameter name is turned into a shape or an activation:
+    an unknown name would otherwise misplace the member axis silently.
     """
     specs = [spec for spec in SPECS.values() if variable_type in spec.types]
     for spec in specs:

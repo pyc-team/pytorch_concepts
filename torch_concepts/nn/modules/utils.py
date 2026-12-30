@@ -12,13 +12,7 @@ TYPES = ("binary", "categorical", "continuous")
 
 
 def by_type(binary=None, categorical=None, continuous=None) -> Dict[str, Any]:
-    """``{concept type: item}`` for the types the caller actually gave.
-
-    The ``binary``/``categorical``/``continuous`` argument triple is the public
-    shape of both :class:`~torch_concepts.nn.ConceptLoss` and
-    :class:`~torch_concepts.nn.ConceptMetrics`; this is the plain dict they route
-    with internally.
-    """
+    """``{concept type: item}`` for the types that are not ``None``."""
     return {
         name: item
         for name, item in zip(TYPES, (binary, categorical, continuous))
@@ -34,7 +28,9 @@ def check_collection(annotations: Annotations,
     Ensures that:
     1. Required losses/metrics are present for each concept type
     2. Annotation structure (nested vs dense) matches concept types
-    3. Unused configurations are warned about
+
+    Losses/metrics for concept types that are not in the annotations are dropped
+    without a warning.
     
     Args:
         annotations (Annotations): Concept annotations with metadata.
@@ -146,9 +142,8 @@ def indices_to_mask(
     """
     Convert index-based interventions to mask-based format.
 
-    This helper translates interventions specified as (indices, values) pairs
-    into (mask, target) tensors, enabling uniform "mask-space" processing while
-    supporting intuitive index-based specifications for inference/practice.
+    Translates interventions given as concept indices and values into (mask,
+    target) tensors over all the concepts.
 
     Args:
         c_idxs: Concept indices to intervene on. Can be a list or tensor of shape [K].
@@ -163,7 +158,7 @@ def indices_to_mask(
         tuple: (mask, target) where:
             - mask: Binary tensor of shape [B, F] where 0 indicates intervention, 1 keeps prediction.
             - target: Target tensor of shape [B, F] with intervention values at specified indices.
-              Non-intervened positions are set to 0.0 (arbitrary, as they're masked out).
+              Non-intervened positions are set to 0.0.
 
     Example:
         >>> from torch_concepts.nn.modules.utils import indices_to_mask
@@ -251,14 +246,8 @@ _CLASS_CACHE = {}
 
 
 def with_training_mode(cls, lightning: bool = False):
-    """Create a combined class with BaseLearner mixin for Lightning training.
-    
-    This utility adds the BaseLearner mixin to any model class when
-    lightning=True.  The BaseLearner provides the Lightning training
-    loop.  Inference engine selection (train vs eval) is handled
-    automatically by the ``inference`` property on BaseModel, which
-    returns ``train_inference`` or ``eval_inference`` depending on
-    the module's train/eval mode (toggled by ``.train()``/``.eval()``).
+    """Add the BaseLearner mixin, which provides the Lightning training loop,
+    to a model class.
     
     Parameters
     ----------

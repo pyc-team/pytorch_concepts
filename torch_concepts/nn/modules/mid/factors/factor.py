@@ -119,8 +119,8 @@ class ParametricFactor(nn.Module, ABC):
         The trunk's own aggregation is resolved from its ``forward`` signature
         by the same PyC-vs-standard rule as a parameter module. A single
         callable ``aggregate`` applies to it as usual; a **dict** ``aggregate``
-        must key it under ``'__trunk__'``, since the parameter modules no longer
-        aggregate anything themselves.
+        must key it under ``'__trunk__'``. The entries for the parameter modules
+        are then ignored, since those modules take the output of the trunk.
 
     Raises
     ------
@@ -350,19 +350,17 @@ class ParametricFactor(nn.Module, ABC):
 
         - :class:`ParametricCPD` accepts ``parent_values`` and returns a
           named distribution-parameter dict (e.g. ``{"probs": ...}``).
-        - :class:`ParametricPotential` accepts clique variable values
-          and returns a named energy-parameter dict.
+        - :class:`ParametricPotential` accepts the values of the variables in
+          its scope and returns the energy, a tensor of shape ``(*leading,)``.
         """
 
     @property
     @abstractmethod
     def name(self) -> str:
-        """Stable key under which a :class:`ProbabilisticModel` registers this factor.
+        """Key under which a :class:`ProbabilisticModel` registers this factor.
 
-        A :class:`ParametricCPD` uses its child variable's name (so a
-        :class:`BayesianNetwork`'s ``factors`` keeps its historical
-        ``{child_name: cpd}`` keying); a :class:`ParametricPotential` uses an
-        explicit or scope-derived name.
+        A :class:`ParametricCPD` uses its child variable's name; a
+        :class:`ParametricPotential` uses an explicit or scope-derived name.
         """
 
     @property

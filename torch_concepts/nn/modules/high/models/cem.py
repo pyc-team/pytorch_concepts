@@ -3,23 +3,13 @@
 A bipartite model where each concept is represented by learned per-state
 embeddings (Espinosa Zarlenga et al., NeurIPS 2022): the input is mapped to
 per-concept embeddings, each concept is decoded from its embedding, and tasks
-are predicted by *mixing* concept activations with their embeddings.
+are predicted by *mixing* concept activations with their embeddings. A binary
+concept has a single embedding, from which the mixing layer derives the embeddings
+of its two states.
 
-The model is assembled by a single builder, :meth:`_build_model`. Both the
-concepts and their embeddings are grouped into the minimum number of plates by
-the shared factories
-:meth:`~torch_concepts.nn.modules.high.base.model.BaseModel.build_concept_variables`
-and
-:meth:`~torch_concepts.nn.modules.high.base.model.BaseModel.build_concept_embedding_variables`.
-Because both use the same grouping, the two lists align element-by-element:
-group ``i``'s embedding matrix produces group ``i``'s concept scores. A fully
-homogeneous level collapses to a single plate (one batched embedding matrix); a
-heterogeneous level splits into one plate per ``(type, cardinality)`` family.
-
-References
-----------
-Espinosa Zarlenga et al. "Concept Embedding Models: Beyond the
-Accuracy-Explainability Trade-Off", NeurIPS 2022. https://arxiv.org/abs/2209.09056
+References:
+    Espinosa Zarlenga et al. "Concept Embedding Models: Beyond the
+    Accuracy-Explainability Trade-Off", NeurIPS 2022. https://arxiv.org/abs/2209.09056
 """
 from typing import List, Optional, Union
 
@@ -45,39 +35,34 @@ from ..base.bipartite import BipartiteModel
 class ConceptEmbeddingModel(BipartiteModel):
     """Concept Embedding Model.
 
-    Root concepts are decoded from per-concept embeddings (produced from the
+    Concepts are decoded from per-concept embeddings (produced from the
     latent representation); tasks are predicted by mixing the parent concepts'
     activations with their embeddings. Works as a pure PyTorch module by default,
     or as a Lightning module when ``lightning=True``.
 
-    Parameters
-    ----------
-    input_size : int
-        Dimensionality of input features (after the backbone, if any).
-    annotations : Annotations
-        Concept annotations (labels, cardinalities, types).
-    task_names : Union[List[str], str]
-        Names of the task variables (a subset of the annotation labels).
-    embedding_size : int, default 8
-        Width of each per-state concept embedding.
-    inference, inference_kwargs, train_inference, train_inference_kwargs
-        Inference engine configuration (see :class:`ConceptBottleneckModel`).
-    lightning : bool, default False
-        If True, adds Lightning training capabilities.
-    plate : bool or None, default None
-        Per-level plate preference (forwarded to :class:`BaseModel` and consumed by
-        the level factories). ``None`` (default) and ``True`` group homogeneous
-        concepts into the minimum number of plates — even a lone concept becomes a
-        single-member plate. ``False`` uses one individual variable per concept.
-    **kwargs
-        Forwarded to :class:`BaseModel` (e.g. ``backbone``, ``latent_size``, and
-        the Lightning training arguments).
+    Args:
+        input_size (int or tuple): Shape of the raw input, before the backbone if any.
+        annotations (Annotations): Concept annotations (labels, cardinalities, types).
+        task_names (Union[List[str], str]): Names of the task variables (a subset of the
+            annotation labels).
+        embedding_size (int, optional): Width of each per-state concept embedding.
+            Defaults to ``8``.
+        inference, inference_kwargs, train_inference, train_inference_kwargs: Inference
+            engine configuration (see :class:`ConceptBottleneckModel`).
+        lightning (bool, optional): If True, adds Lightning training capabilities.
+            Defaults to ``False``.
+        plate (bool or None, optional): ``None`` and ``True`` group the concepts of the
+            same type and cardinality into a single variable, called a plate, and the
+            tasks likewise. ``False`` uses one individual variable per concept. Defaults
+            to ``None``.
+        **kwargs: Forwarded to :class:`BaseModel` (e.g. ``backbone``, ``latent_size``,
+            and the Lightning training arguments).
     """
 
     supported_concept_types = frozenset({"binary", "categorical", "continuous"})
     param_for_discrete_var = "logits"
 
-    # Per-type distribution policy: how this model models each concept type.
+    # Default distribution family of each concept type.
     variable_distributions = {
         'binary': Bernoulli,
         'categorical': OneHotCategorical,
@@ -113,7 +98,6 @@ class ConceptEmbeddingModel(BipartiteModel):
         self.axis_concepts = self.concept_annotations.subset(self.intermediate_concept_names)
         self.axis_tasks = self.concept_annotations.subset(self.task_names)
 
-        # One builder for both layouts (plate / individual, decided per group).
         self.pgm = self._build_model()
 
         # once self.pgm is built, we can set up the inference engines (train and eval)
@@ -125,21 +109,16 @@ class ConceptEmbeddingModel(BipartiteModel):
         )
 
     # ------------------------------------------------------------------
-    # Shared helpers
-    # ------------------------------------------------------------------
-    # ------------------------------------------------------------------
-    # Model assembly (written once for both layouts)
+    # Model assembly
     # ------------------------------------------------------------------
     def _build_model(self) -> BayesianNetwork:
         """Assemble the CEM Bayesian network: ``input → latent → embeddings → concepts → tasks``.
 
-        The concepts and their state embeddings are grouped identically (same
-        minimum-plate layout), so ``embeddings[i]`` holds ``concepts[i]``'s state
-        embeddings. Per group: ``latent`` produces the embedding matrix in one
-        batched layer; each concept is decoded with one score per state embedding;
-        tasks mix every concept's activation with its embedding. The mixer reads
-        concept cardinalities/types positionally, so it is given the concept axis in
-        the concatenation (group-member) order rather than annotation order.
+        The concepts and their state embeddings are grouped in the same way, so
+        ``embeddings[i]`` holds the state embeddings of ``concepts[i]``. For each
+        group, one linear layer maps ``latent`` to the embeddings, and each concept
+        is decoded with one score per state embedding. The tasks are predicted by
+        mixing the activation of every concept with its embeddings.
         """
         input_var, latent_var, input_cpd, latent_cpd = self._input_latent_block()
 
@@ -197,9 +176,9 @@ class ConceptEmbeddingModel(BipartiteModel):
         ordered_names = [m for cvar in concepts for m in cvar.members]
         reordered_axis = self.axis_concepts.subset(ordered_names)
 
-        # by default, the concatenation of concepts and embeddings is done along the last axis, 
-        # but the mixer expects the embeddings to be the second-last axis (the last axis is the concept states). 
-        # So we define a custom aggregation function to mix them correctly.
+        # By default, the values of the parents are concatenated along the last axis. The
+        # embeddings have shape (..., n_states, embedding_size) and must be concatenated
+        # along the states, the second-last axis.
         def mix_parents(concepts, embeddings):
             return {
                 "concepts": torch.cat(list(concepts.values()), dim=-1),

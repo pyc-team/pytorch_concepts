@@ -47,14 +47,7 @@ class PyroBaseInference(BaseInference):
     def _flatten_multidim_events(
         self, per_variable: Dict[str, Dict[str, torch.Tensor]]
     ) -> Dict[str, Dict[str, torch.Tensor]]:
-        """Report a multi-dimensional event as one flat row, as this backend always has.
-
-        The torch engines keep a parameter's own rank (an ``(n_states, emb)``
-        embedding stays a matrix); the Pyro engines have always flattened it onto
-        the annotated axis instead. Keeping that difference here rather than at
-        the distribution boundary means the member layout still reaches Pyro,
-        which is what makes a categorical plate ``k`` independent draws.
-        """
+        """Flatten the parameters of a multi-dimensional event onto the last axis."""
         out: Dict[str, Dict[str, torch.Tensor]] = {}
         for name, params in per_variable.items():
             var = self.pgm.variables.get(name)

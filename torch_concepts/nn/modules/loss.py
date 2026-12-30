@@ -33,19 +33,15 @@ def _get_forward_signature(module: nn.Module):
 
 
 def _filter_kwargs(kwargs: dict, accepted: set, has_var_keyword: bool) -> dict:
-    """The subset of ``kwargs`` a term's ``forward`` declares — the same contract
-    as ``torchmetrics.Metric._filter_kwargs``: declare what you want and get
-    exactly that, or take ``**kwargs`` and get everything. Signatures are read
-    once at construction, so no introspection happens here.
-    """
+    """The subset of ``kwargs`` that a term's ``forward`` declares, or all of them
+    if it takes ``**kwargs``."""
     if has_var_keyword:
         return dict(kwargs)
     return {k: v for k, v in kwargs.items() if k in accepted}
 
 
 def _unique_names(terms) -> List[str]:
-    """Class name per term, suffixed where one class appears twice — colliding
-    keys would drop a term from :meth:`CompositeLoss.breakdown` silently."""
+    """Class name per term, with a numeric suffix where one class appears twice."""
     names = [type(t).__name__ for t in terms]
     unique = []
     for i, name in enumerate(names):
@@ -57,20 +53,15 @@ def _unique_names(terms) -> List[str]:
 
 
 def _plain(tensor):
-    """``tensor`` without its annotation. Terms get plain tensors: the annotation
-    has done its job (aligning to the target by name) and every ``torch.*`` call
-    inside a term would otherwise re-enter ``__torch_function__`` to strip it
-    again — the largest cost in this module. ``ConceptMetrics`` does the same.
-    """
+    """``tensor`` without its annotation, which would slow down every ``torch.*``
+    call inside a term."""
     return getattr(tensor, "tensor", tensor)
 
 
 def _normalize_loss_terms(terms, weights):
     """Normalize loss terms and weights to consistent list form.
     
-    A ``None`` entry in ``terms`` is dropped **together with its weight**, so a
-    term can be switched off in place — ``[recon, kl, ortho if use_unknown else
-    None]``.
+    A ``None`` entry in ``terms`` is dropped together with its weight.
 
     Args:
         terms: A single nn.Module, a list of nn.Module (entries may be None),
@@ -108,10 +99,9 @@ def _concepts(target) -> AnnotatedTensor:
 def subset_output(output: InferenceOutput, names: List[str]) -> InferenceOutput:
     """An :class:`InferenceOutput` restricted to the concepts in ``names``.
 
-    Every quantity tensor is sliced by concept name via its annotations, so the
-    result carries whatever quantities those concepts report
-    (``logits``/``probs`` and/or ``loc``/``scale``). Used by the composite losses
-    to route a shared output to their sub-losses.
+    The result keeps every quantity these concepts report in ``params`` (e.g.
+    ``logits`` or ``loc``/``scale``). ``guide_params``, ``samples`` and
+    ``probabilities`` are not kept.
     """
     sub = InferenceOutput()
     for quantity, tensor in output.params.items():
@@ -126,58 +116,55 @@ def _variable_params(
 ) -> Dict[str, torch.Tensor]:
     """The quantities reported for one variable, as plain tensors.
 
-    ``InferenceOutput.params`` is quantity-keyed with every queried variable
-    concatenated on the annotated axis; ``params[name]`` is the variable-first
-    view of the same tensors (see :class:`ParamsDict`). The annotation is
-    dropped here: these go straight into a ``torch.distributions`` constructor.
+    They are passed to a ``torch.distributions`` constructor. See
+    :class:`ParamsDict` for ``params[name]``.
     """
     return {q: _plain(t) for q, t in params[name].items()}
 
 
 class PyCLoss(nn.Module):
-    """Base for every loss scored on a whole :class:`InferenceOutput`.
+    """Base class of the losses computed on a whole :class:`InferenceOutput`.
 
     Every subclass implements ``forward(input, target=None, model=None)``:
 
-    - ``input``: the :class:`InferenceOutput` of the queried variables; a loss
-      finds what it needs on it by concept name, concept type, or quantity.
-    - ``target``: a dict of batch tensors, the concept ground truth under
-      ``'c'``. A bare :class:`AnnotatedTensor` stands for the concepts.
-    - ``model``: the module being trained, for terms that need it (e.g. a
+    - ``input``: the :class:`InferenceOutput` of the queried variables. A loss
+      reads it by concept name, concept type or quantity (e.g. ``logits``).
+    - ``target``: a dict of batch tensors, with the concept ground truth under
+      ``'c'``. A single :class:`AnnotatedTensor` is taken as the concept ground
+      truth.
+    - ``model``: the module being trained, for losses that need it (e.g. a
       penalty on its weights).
 
-    Individual *terms* (``BCEWithLogitsLoss``, :class:`L1LogitRegularizer`, any
-    custom module) are **not** subclasses: they take plain tensors, and
-    :class:`ConceptLoss` is what dispatches to them.
+    Losses on plain tensors, such as ``BCEWithLogitsLoss`` or
+    :class:`L1LogitRegularizer`, are not subclasses. Pass them to
+    :class:`ConceptLoss`, which calls them with the tensors of one concept type.
     """
 
 
 class CompositeLoss(PyCLoss):
     """Weighted sum of any number of :class:`PyCLoss` terms.
 
-    The building block for objectives that are not a single concept term — an
-    ELBO, for instance, is a reconstruction term plus a KL term plus whatever
-    supervision and regularisation the model adds. Each term is called with the
-    same ``(input, target, model)``, so terms stay independent and reusable.
+    Use it for objectives with several terms. An ELBO, for instance, sums a
+    reconstruction term, a KL term and possibly a supervised concept term. Each
+    term is called with the same ``(input, target, model)``.
 
     Args:
         terms (list of nn.Module): The loss terms to sum. A ``None`` entry is
-            dropped with its weight, switching that term off in place.
+            dropped together with its weight and name.
         weights (list of float, optional): Per-term weights, one per entry of
-            ``terms``. Defaults to all
-            ``1.0``. A plain mutable list, so a schedule such as
-            :class:`~torch_concepts.nn.LossWeightWarmup` can rewrite one entry
-            mid-training.
+            ``terms``. Defaults to all ``1.0``. The ``weights`` attribute can be
+            modified during training, e.g. by
+            :class:`~torch_concepts.nn.LossWeightWarmup`.
         names (list of str, optional): Term names for the ``repr`` and for
-            :meth:`breakdown`. Defaults to each term's class name.
+            :meth:`breakdown`, one per entry of ``terms``. Defaults to each
+            term's class name.
 
-    Terms here see the **whole** output, so this is the place for a penalty on
-    something shared (a latent, an embedding, the evidence). A penalty on one
-    concept type's predictions belongs in that type's list on
-    :class:`ConceptLoss` instead.
+    Each term receives the **whole** output, so a penalty on an embedding or a
+    latent variable is added here. A penalty on the predictions of one concept
+    type is added to that type's list in :class:`ConceptLoss`.
 
     Example:
-        Concept supervision plus one output-level penalty:
+        Concept supervision plus a penalty on two embeddings:
 
         >>> import torch
         >>> from torch_concepts.nn import CompositeLoss, ConceptLoss, OrthogonalityLoss
@@ -189,8 +176,7 @@ class CompositeLoss(PyCLoss):
         >>> loss_fn
         CompositeLoss(ConceptLoss + 0.5*OrthogonalityLoss)
 
-        An ELBO — independent terms, named so the ``repr`` and
-        :meth:`breakdown` read the way you think about them:
+        An ELBO with concept supervision and named terms:
 
         >>> from torch_concepts.nn import (KLDivergenceLoss, NLLProbLoss,
         ...                                MSEReconstructionLoss)
@@ -239,10 +225,9 @@ class CompositeLoss(PyCLoss):
     def breakdown(self, input: InferenceOutput, target: dict=None, model: nn.Module=None) -> Dict[str, torch.Tensor]:
         """Each term's **weighted** contribution, keyed by term name.
 
-        :meth:`forward` returns exactly ``sum(breakdown(...).values())``, so the
-        two are interchangeable: call the loss for the scalar, or this for the
-        same computation with the addends kept apart. Use it when a total is not
-        enough — an ELBO whose KL has collapsed still looks fine summed.
+        :meth:`forward` returns the sum of these values. Use this method to
+        monitor the terms separately, e.g. to detect a KL term that collapses to
+        zero.
         """
         return {
             name: weight * term(input, target, model)
@@ -261,9 +246,10 @@ class CompositeLoss(PyCLoss):
 class MSEReconstructionLoss(PyCLoss):
     """Squared error between an observed variable and its prediction.
 
-    The reconstruction term for a ``Delta`` observation. Summed over the event, 
-    then reduced over the batch. Weight it ``0.5`` to get the ``sigma=1`` Gaussian 
-    NLL's gradients.
+    The reconstruction term for a variable with a ``Delta`` distribution. The
+    error is summed over the features of the variable, then reduced over the
+    batch. With weight ``0.5`` its gradients are those of the negative
+    log-likelihood of a Gaussian with unit variance.
 
     Args:
         variable (str): The reconstructed variable, read from ``input.value``.
@@ -297,9 +283,7 @@ class MSEReconstructionLoss(PyCLoss):
         return getattr(error, self.reduction)()
 
     
-#: Latent families this loss can build a ``kl_divergence`` for. A loss sees
-#: quantity-keyed tensors, never the CPD, so the family has to be read off the
-#: reported parameter names.
+#: Distribution family of a latent variable, given its parameter names.
 _KL_FAMILIES = {
     frozenset({"loc", "scale"}): dist.Normal,
     frozenset({"loc", "scale_tril"}): dist.MultivariateNormal,
@@ -314,29 +298,28 @@ def _as_mvn(d: dist.Distribution) -> dist.Distribution:
 
 
 class KLDivergenceLoss(PyCLoss):
-    """``KL(q ‖ p)`` between a variational guide and the model, per latent.
+    """``KL(q ‖ p)`` between the variational guide ``q`` and the prior ``p`` of
+    the latent variables.
 
-    The regularising half of the ELBO (Eq. 1 of the paper). Guide parameters are
-    read from ``input.guide_params``, the prior's from ``input.params``. The
-    per-dimension divergence is averaged over the batch, floored at
-    ``free_bits``, then summed over the dimensions — at the default
-    ``free_bits=0`` that is exactly Eq. 1, since summing and averaging commute.
+    The regularisation term of the ELBO. The parameters of the guide are read
+    from ``input.guide_params`` and those of the prior from ``input.params``. The
+    divergence of each latent dimension is averaged over the batch and floored at
+    ``free_bits``. The result is the sum over dimensions and latent variables.
 
     Args:
-        latents (list of str): Latent variable names to score.
-        distribution (type, optional): Family of both guide and prior. When
-            omitted, each side's family is read off its own parameter names,
-            which resolves the continuous families; a ``Normal`` against a
-            ``MultivariateNormal`` is compared as two ``MultivariateNormal``
-            distributions. Pass it when the names identify no single family
-            (every discrete family reports ``probs``/``logits``).
-        free_bits (float): Per-dimension floor in nats. A family whose event
-            is a whole row (a categorical, a ``MultivariateNormal``) is a single
-            dimension. ``0.0`` (default) leaves the term untouched. Above it, a dimension
-            whose batch-mean KL is already under the floor contributes a
-            constant, so its gradient vanishes and nothing pushes it further
-            onto the prior — the guard against posterior collapse, which a
-            learnable prior (a CVAE's ``conditional_prior``) makes more likely.
+        latents (list of str): Names of the latent variables.
+        distribution (type, optional): Distribution family of both guide and
+            prior. If omitted, the family is inferred from the parameter names:
+            ``loc`` and ``scale`` give a ``Normal``, ``loc`` and ``scale_tril`` a
+            ``MultivariateNormal``. If one side is a ``Normal`` and the other a
+            ``MultivariateNormal``, both are treated as ``MultivariateNormal``.
+            Required for discrete families, which all report ``probs`` or
+            ``logits``.
+        free_bits (float): Minimum contribution of each latent dimension, in
+            nats. Default ``0.0`` (no minimum). A dimension whose batch-averaged
+            KL is below the minimum gets no gradient from this term, which helps
+            to prevent posterior collapse. A categorical or ``MultivariateNormal`` latent
+            variable counts as a single dimension.
 
     Example:
         >>> from torch_concepts.nn import KLDivergenceLoss
@@ -391,21 +374,21 @@ class KLDivergenceLoss(PyCLoss):
 
 
 class OrthogonalityLoss(PyCLoss):
-    """Push a context away from an unsupervised residual by penalising their
-    absolute cosine similarity, via
-    :func:`~torch_concepts.nn.functional.concept_orthogonality`.
+    """Penalise the absolute cosine similarity between concept embeddings and an
+    unsupervised residual embedding.
+
+    Computed with :func:`~torch_concepts.nn.functional.concept_orthogonality`.
 
     Args:
-        variable (str): Variable to be made orthogonal to the residual. A
-            ``Delta`` variable in the PGM, so reported under ``value``. Assumed
-            dimensions are (*leading_dims, ``n_concepts``*``embedding_size``),
-            which cover both the case of a single embedding and the case of
-            multiple embeddings.
-        residual (str): The residual variable, likewise a ``Delta``.
-        n_concepts (int): How many equal blocks ``variable`` splits into, one
-            per concept.
-        reduction (str): Over the batch. ``'mean'`` (default) or ``'sum'``.
-        ``'sum'`` is Eq. 5 of the reference paper and scales with batch size.
+        variable (str): Name of the variable holding the concept embeddings,
+            concatenated along the last dimension:
+            ``(*batch, n_concepts * embedding_size)``. It must have a ``Delta``
+            distribution, since it is read from ``input.value``.
+        residual (str): Name of the residual variable, of shape
+            ``(*batch, embedding_size)``. Also a ``Delta``.
+        n_concepts (int): Number of concept embeddings in ``variable``.
+        reduction (str): ``'mean'`` (default) or ``'sum'`` over the batch.
+            ``'sum'`` is Eq. 5 of the reference paper.
 
     Example:
         >>> from torch_concepts.nn import OrthogonalityLoss
@@ -453,19 +436,15 @@ class OrthogonalityLoss(PyCLoss):
 class NLLProbLoss(nn.Module):
     """Categorical negative log-likelihood for a model that reports ``probs``.
 
-    ``CrossEntropyLoss`` expects logits and ``NLLLoss`` expects log-probabilities,
-    so neither can score a head that already emits normalised probabilities.
-    This takes the log first, with a floor so a zero probability does not become
-    ``-inf``. Use it as the ``categorical`` term of a
-    :class:`ConceptLoss` configured with ``categorical_param='probs'``.
+    ``CrossEntropyLoss`` expects logits and ``NLLLoss`` expects log-probabilities.
+    This loss takes probabilities. Use it as the ``categorical`` term of a
+    :class:`ConceptLoss`.
 
     Args:
-        eps (float): Lower bound applied before the log. Default ``1e-8``.
+        eps (float): Lower bound applied to the probabilities before the log.
+            Default ``1e-8``.
 
     Example:
-        The quantity is inferred, so a model reporting ``probs`` needs only the
-        matching term:
-
         >>> from torch_concepts.nn import ConceptLoss, NLLProbLoss
         >>> loss_fn = ConceptLoss(categorical=NLLProbLoss())
         >>> loss_fn
@@ -494,11 +473,11 @@ class ConceptLoss(PyCLoss):
     """
     Concept loss for concept-based models.
 
-    Routes to the appropriate loss function based on the concept type
-    (binary, categorical, continuous) read from the annotated model output.
-    Each type accepts either a single loss module or a list of loss modules
-    with optional per-term weights, enabling type-specific composition (e.g.
-    adding a regularizer only to binary concepts).
+    Applies a separate loss function to the concepts of each type (binary,
+    categorical, continuous), read from the annotated model output, and sums the
+    results. Each type accepts either a single loss module or a list of loss
+    modules with optional per-term weights (e.g. to add a regularizer only to
+    binary concepts).
 
     Args:
         binary (nn.Module or list of nn.Module, optional): Loss function(s)
@@ -517,18 +496,24 @@ class ConceptLoss(PyCLoss):
         continuous_weights (list of float, optional): Per-term weights when
             ``continuous`` is a list. Defaults to ``[1.0, ...]``.
         binary_param (str, optional): Output quantity to read binary predictions
-            from. ``None`` (default) takes the first of ``('logits', 'probs')``
-            the model reports; pass a name to force one.
+            from, ``'logits'`` or ``'probs'``. By default, the first of the two
+            that holds any concept of the target, whatever its type.
         categorical_param (str, optional): Same, for categorical predictions.
-        continuous_param (str, optional): Same, for continuous predictions, over
-            ``('loc', 'value')`` — ``loc`` for a ``Normal``, ``value`` for a
-            ``Delta``.
-        annotations (Annotations, optional): When given, the configured types are
-            checked against the concept types that actually exist, at
-            construction rather than at the first step.
+        continuous_param (str, optional): Same, for continuous predictions, with
+            ``'loc'`` (reported by a ``Normal``) and ``'value'`` (reported by a
+            ``Delta``).
+        annotations (Annotations, optional): Concept annotations of the data. When
+            given, a ``ValueError`` is raised if a concept type they contain has
+            no loss, and losses for other types are ignored.
+
+    .. warning::
+        If the model reports binary concepts under ``probs`` and categorical ones
+        under ``logits`` (or the reverse), set ``binary_param`` and
+        ``categorical_param``. With the defaults, both types are read from
+        ``logits`` and the concepts reported under ``probs`` are not scored.
 
     Example:
-        One loss per type — types the data does not have need no entry:
+        One loss per type. Types that the data does not contain can be omitted:
 
         >>> from torch_concepts.nn import ConceptLoss, L1LogitRegularizer
         >>> from torch.nn import BCEWithLogitsLoss, CrossEntropyLoss
@@ -539,8 +524,8 @@ class ConceptLoss(PyCLoss):
         >>> loss_fn
         ConceptLoss(binary=BCEWithLogitsLoss, categorical=CrossEntropyLoss)
 
-        Several terms on one type, weighted — here an L1 penalty added to the
-        binary concepts only, at half weight:
+        Several weighted terms on one type. Here an L1 penalty is added to the
+        binary concepts only:
 
         >>> loss_fn = ConceptLoss(
         ...     binary=[BCEWithLogitsLoss(), L1LogitRegularizer(scale=0.01)],
@@ -595,9 +580,7 @@ class ConceptLoss(PyCLoss):
         self.categorical_param = categorical_param
         self.continuous_param = continuous_param
 
-        # The categorical padding mask is only built when a term asks for it: it
-        # costs an allocation the size of the padded logits every step, and the
-        # usual term (``CrossEntropyLoss``) does not accept one.
+        # The categorical padding mask is only built when a term accepts it.
         self._wants_padding_mask = any(
             'padding_mask' in sig or has_var_kw
             for sig, has_var_kw in self._type_signatures.get('categorical', ())
@@ -657,19 +640,16 @@ class ConceptLoss(PyCLoss):
     def _prepare_categorical(self, cat_logits: torch.Tensor, cat_target: torch.Tensor):
         """Pad and stack categorical logits/targets for CrossEntropy-style terms.
 
-        ``cat_logits`` (logit-space) and ``cat_target`` (concept-space) are the
-        categorical slices from :meth:`AnnotatedTensor.categorical`, already in
-        the same concept order; per-concept widths come from ``cat_logits``'s
-        annotation.
+        ``cat_logits`` (one column per state) and ``cat_target`` (one column per
+        concept) hold the categorical concepts in the same order.
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor or None]:
                 ``(padded_logits, targets, padding_mask)`` ready for loss
                 functions like ``CrossEntropyLoss``. ``padding_mask`` is ``True``
                 for real logit positions and ``False`` for padding. It is ``None``
-                when there is nothing to mask (every concept has the same
-                cardinality) or when no term asked for it — building it costs an
-                allocation the size of ``padded_logits`` on every step.
+                when every concept has the same cardinality or when no term
+                accepts it.
         """
         cards = list(cat_logits.annotations.cardinalities)
 
@@ -716,23 +696,23 @@ class ConceptLoss(PyCLoss):
     ) -> torch.Tensor:
         """Total loss across all concept types.
 
-        Each type is read from the quantity the model reports for it (or from the
-        explicit ``*_param``) and aligned to the target by concept name;
-        variables the target has no truth for are skipped.
+        Predictions are aligned to the target by concept name. Predicted variables
+        that are not in the target are skipped.
 
         Args:
-            input (InferenceOutput or AnnotatedTensor): The model's output — or a
-                plain prediction tensor, whose annotation gives each concept's type.
+            input (InferenceOutput or AnnotatedTensor): The model's output, or a
+                single annotated tensor with the predictions of all the concepts.
             target (dict or AnnotatedTensor): Batch tensors with the concept
-                ground truth under ``'c'``, or the concept ground truth alone as an AnnotatedTensor.
-            model (nn.Module, optional): Unused; part of the :class:`PyCLoss` contract.
+                ground truth under ``'c'``, or the concept ground truth alone as an
+                AnnotatedTensor.
+            model (nn.Module, optional): Unused.
 
         Returns:
             torch.Tensor: Scalar loss.
 
         Raises:
-            ValueError: If no configured type matched anything in the output — a
-                zero loss with no gradient is never what the caller wanted.
+            ValueError: If the output has no supervised concept of a configured
+                type.
         """
         target = _concepts(target)
         if isinstance(input, AnnotatedTensor):
@@ -794,21 +774,19 @@ class ConceptLoss(PyCLoss):
 class ConceptSubset(PyCLoss):
     """``loss`` applied to a subset of the concepts, selected by name.
 
-    The piece that turns any concept loss into a *group* loss: wrap it, name the
-    group, and give the group a weight in a :class:`CompositeLoss`. That is how
-    concepts are weighted differently from tasks, or shallow concepts from deep
-    ones, without either idea needing its own machinery.
+    Combine several of them in a :class:`CompositeLoss` to give each group of
+    concepts its own weight, e.g. concepts and tasks. The loss is zero if the
+    output holds none of the selected concepts.
 
     Args:
         loss (PyCLoss): The loss to apply to the subset, e.g. a
             :class:`ConceptLoss`.
-        names (list of str, optional): The concepts in the group.
-        exclude (list of str, optional): The concepts *not* in the group; the
-            group is everything else the target covers. Use this for an
-            open-ended group (all concepts that are not tasks), since which
-            concepts exist is only known once a target arrives.
+        names (list of str, optional): The concepts in the subset.
+        exclude (list of str, optional): The concepts left out of the subset, which
+            then holds all the other concepts of the target.
 
-    Exactly one of ``names`` / ``exclude`` is required.
+    Exactly one of ``names`` / ``exclude`` is required. Every name given must be a
+    concept of the target.
 
     Example:
         One group, scored on its own:
@@ -818,9 +796,8 @@ class ConceptSubset(PyCLoss):
         >>> tasks = ConceptSubset(ConceptLoss(binary=BCEWithLogitsLoss()),
         ...                       names=['cancer'])
 
-        Two groups with their own weights — concepts against tasks. ``exclude``
-        makes the first group open-ended, so a concept added to the data later
-        lands in it without the loss being reconfigured:
+        Two groups with their own weights. The first holds every concept except
+        the task:
 
         >>> loss_fn = CompositeLoss(
         ...     terms=[ConceptSubset(ConceptLoss(binary=BCEWithLogitsLoss()),
@@ -850,7 +827,7 @@ class ConceptSubset(PyCLoss):
 
     def forward(self, input: InferenceOutput, target, model=None) -> torch.Tensor:
         c = _concepts(target)
-        # A name that is not a target concept (a typo, a plate name) raise here.
+        # A name that is not a target concept (a typo, a plate name) raises here.
         given = set(self.names if self.names is not None else self.exclude)
         assert given <= c.annotations.label_to_index.keys(), (
             f"ConceptSubset: {sorted(given - c.annotations.label_to_index.keys())} "
@@ -862,9 +839,7 @@ class ConceptSubset(PyCLoss):
 
         sub = subset_output(input, names)
         if not sub.params:
-            # None of this group's concepts is in the output — a depth level the
-            # query left out, say. It contributes nothing rather than making the
-            # whole objective fail.
+            # None of this group's concepts was queried: it contributes nothing.
             reference = next(iter(input.params.values()), None)
             return torch.zeros((), device=None if reference is None else reference.device)
 
@@ -877,9 +852,8 @@ class ConceptSubset(PyCLoss):
 class WeightedConceptLoss(CompositeLoss):
     """Concepts and tasks weighted separately.
 
-    Two :class:`ConceptSubset` groups — everything that is not a task, and the
-    tasks — summed with one weight each. The same loss configuration is used for
-    both groups.
+    Weighted sum of two :class:`ConceptSubset` losses: one on the tasks and one on
+    all the other concepts. Both use the same loss configuration.
 
     Args:
         concept_weight (float): Weight for the concept group.
@@ -900,8 +874,8 @@ class WeightedConceptLoss(CompositeLoss):
         >>> loss_fn
         WeightedConceptLoss(0.7*concepts + 0.3*tasks)
 
-        Mixed concept types, and the task worth twice the concepts. Both groups
-        get the same per-type configuration:
+        Mixed concept types, with the task weighted twice as much as the
+        concepts:
 
         >>> loss_fn = WeightedConceptLoss(
         ...     concept_weight=1.0, task_weight=2.0, task_names=['cancer'],
@@ -937,19 +911,20 @@ class WeightedConceptLoss(CompositeLoss):
 
 
 class DepthWeightedConceptLoss(CompositeLoss):
-    """Concept weights decaying with depth in a DAG.
+    """Concepts weighted by their depth in a DAG.
 
-    One :class:`ConceptSubset` group per depth level of ``graph``, weighted
-    ``source_weight * depth_decay ** d``. Values below 1 for ``depth_decay``
-    down-weight deeper concepts, above 1 up-weight them.
-
-    Concepts absent from the graph are scored at depth 0, so a graph that covers
-    only some of the annotated concepts still works.
+    The concepts at depth ``d`` are scored by one :class:`ConceptSubset` with
+    weight ``source_weight * depth_decay ** d``. The depth is the length of the
+    shortest path from a root (see
+    :meth:`~torch_concepts.ConceptGraph.get_levels`). Concepts
+    absent from the graph are scored at depth 0.
 
     Args:
         graph (ConceptGraph): DAG defining structure among concepts.
         source_weight (float): Weight at depth 0 (the graph sources). Default ``1.0``.
-        depth_decay (float): Factor applied per additional depth level. Default ``0.5``.
+        depth_decay (float): Factor applied per additional depth level. Values
+            below 1 give less weight to deeper concepts, values above 1 give them
+            more. Default ``0.5``.
         **loss_kwargs: Passed to :class:`ConceptLoss` for every level (``binary``,
             ``categorical``, ``continuous``, their ``*_weights`` and ``*_param``).
 
@@ -971,8 +946,7 @@ class DepthWeightedConceptLoss(CompositeLoss):
         >>> loss_fn
         DepthWeightedConceptLoss(depth_0 + 0.5*depth_1 + 0.25*depth_2)
 
-        A decay above 1 leans the other way — the downstream concepts matter
-        most, the sources are only supporting them:
+        A decay above 1 gives more weight to the downstream concepts:
 
         >>> loss_fn = DepthWeightedConceptLoss(
         ...     graph, source_weight=1.0, depth_decay=2.0,
@@ -1013,9 +987,9 @@ class DepthWeightedConceptLoss(CompositeLoss):
 class L1LogitRegularizer(nn.Module):
     """Penalise large logit magnitudes via L1 regularisation.
 
-    ``scale * mean(|input|)`` over the real (non-padded) positions. A *per-type*
-    term: it reads one type's predictions, so it belongs in that type's list on
-    :class:`ConceptLoss`, which hands it the ``padding_mask`` it declares.
+    Computes ``scale * mean(|input|)``. Use it as a term of :class:`ConceptLoss`
+    for one concept type. For categorical concepts with different cardinalities,
+    the padded positions are left out of the mean.
 
     Args:
         scale (float): Multiplicative factor applied to the L1 mean.
@@ -1036,7 +1010,7 @@ class L1LogitRegularizer(nn.Module):
         >>> loss_fn
         ConceptLoss(binary=[BCEWithLogitsLoss + 0.5*L1LogitRegularizer])
 
-        On both discrete types, each with its own strength:
+        On both discrete types, with different scales and weights:
 
         >>> from torch.nn import CrossEntropyLoss
         >>> loss_fn = ConceptLoss(

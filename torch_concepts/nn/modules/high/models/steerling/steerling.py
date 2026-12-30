@@ -1,9 +1,9 @@
 """
-Steerling model — PGM-backed concept bottleneck LM (recommended entry point).
+Steerling as a Bayesian network over concepts, latent features and tokens.
 
-:class:`SteerlingModel` is the high-level, test-time interface to Steerling.
-It builds on :class:`SteerlingLowLevelModel` but routes all computation through
-a :class:`~torch_concepts.nn.BayesianNetwork`, so concepts, latents, and
+:class:`SteerlingModel` is the high-level interface to Steerling, for inference
+only. It builds on :class:`SteerlingLowLevelModel` and runs all computation through a
+:class:`~torch_concepts.nn.BayesianNetwork`, so that concepts, latent features and
 tokens can be queried by name.
 """
 
@@ -39,54 +39,66 @@ logger = logging.getLogger(__name__)
 
 
 class SteerlingModel(SteerlingLowLevelModel):
-    """PGM-backed Steerling concept-bottleneck language model.
+    """Steerling concept-bottleneck language model with queries by name.
 
-    Same construction interface as :class:`SteerlingLowLevelModel`, but wraps
-    its modules in a :class:`~torch_concepts.nn.BayesianNetwork` so individual
-    variables (concepts, latents, tokens) can be queried by name. Unlike the
-    low-level model, :meth:`forward` returns a
-    :class:`~torch_concepts.nn.InferenceOutput` and takes an optional ``query``.
+    Wraps the modules of :class:`SteerlingLowLevelModel` in a
+    :class:`~torch_concepts.nn.BayesianNetwork`. :meth:`forward` takes the names of the
+    variables to compute and returns an :class:`~torch_concepts.nn.InferenceOutput`.
 
-    Internal PGM graph::
+    Variables of the network, each with its parents::
 
-                                          K ──┐
-                                              ▼
-        input  ──► k  (known concepts)    ──► k_hat ──────────────┐
-               ├──► u  (unknown concepts) ──► u_hat ──────────────┤
-               │                              ▲                   │
-               │                          U ──┘                   │
-               └────────────────────────────────────► epsilon ────► h_bar ──► new_token
+        parents                                variable             shape
+        (observed token ids)              ──►  input                (B, T, 1)
+        input                             ──►  h                    (B, T, D)
+        h                                 ──►  concepts             (B, T, n_known)
+        (model parameters)                ──►  embeddings           (n_known, D)
+        concepts, embeddings              ──►  k_hat                (B, T, D)
+        h                                 ──►  unknown_concepts     (B, T, n_unknown)
+        (model parameters)                ──►  unknown_embeddings   (n_unknown, D)
+        unknown_concepts,
+        unknown_embeddings                ──►  u_hat                (B, T, D)
+        h, k_hat, u_hat                   ──►  epsilon              (B, T, D)
+        k_hat, u_hat, epsilon             ──►  h_bar                (B, T, D)
+        h_bar                             ──►  new_token            (B, T, vocab)
 
-    Data-flow::
+    ``h`` is the hidden state of the backbone, and ``h_bar = k_hat + u_hat + epsilon``
+    its reconstruction from the concepts (see :class:`SteerlingLowLevelModel`). A
+    factorized unknown head has embeddings of shape ``(n_unknown + D, rank)``. Without
+    an unknown head, the variables ``unknown_concepts``, ``unknown_embeddings`` and
+    ``u_hat`` are absent.
 
-        input_ids        ──► backbone     ──► h          (B, T, D)        [evidence]
-        known_embeddings                  ──► K          (n_known,   D)   [evidence]
-        unknown_embeddings                ──► U          (n_unknown, D)   [evidence]
-        h                ──► k_cpd        ──► k          (B, T, n_known)
-        h                ──► u_cpd        ──► u          (B, T, n_unknown)
-        k, K             ──► k_hat_cpd    ──► k_hat      (B, T, D)
-        u, U             ──► u_hat_cpd    ──► u_hat      (B, T, D)
-        h, k_hat, u_hat  ──► epsilon_cpd  ──► eps        (B, T, D)
-        k_hat,u_hat,eps  ──► h_bar_cpd    ──► h_bar      (B, T, D)
-        h_bar            ──► token_cpd    ──► new_token  (B, T, vocab)
+    Single concepts can also be queried by name. The names of the known concepts are in
+    ``known_names``, in the form ``"<name>_<id>"``. The unknown concepts are named
+    ``"unknown_<i>"``.
+
+    Args:
+        annotations, graph: The model builds its own annotations and graph. Passing
+            either raises a ``ValueError`` if a concept head is pretrained. Otherwise
+            they are ignored.
+        inference: Inference engine class. Defaults to
+            :class:`~torch_concepts.nn.DeterministicInference`.
+        inference_kwargs: Keyword arguments of the inference engine.
+        train_inference, lightning: Not supported, since the model is for inference
+            only. A training engine or ``lightning=True`` raises a ``ValueError``.
+        **kwargs: Arguments of :class:`SteerlingLowLevelModel`, e.g. ``model_id`` or
+            ``use_epsilon_correction``.
 
     Example::
 
         model = SteerlingModel().to("cuda")
         model.eval()
 
-        # End-to-end: the default query returns known concepts + next token.
-        # Every queried variable that reports logits shares one annotated
-        # tensor, sliced by variable name.
+        # The default query returns the known concepts and the tokens.
         out = model(input_ids=input_ids)
         concept_logits = out.logits["concepts"]      # (1, T, n_known)
         token_logits   = out.logits["new_token"]     # (1, T, vocab)
 
-        # Query a single named concept (its logits)
-        logits = model(input_ids=input_ids, query=["food"]).logits["food"]  # (1, T, 1)
+        # Logits of a single concept
+        name = model.known_names[0]
+        logits = model(input_ids=input_ids, query=[name]).logits[name]  # (1, T, 1)
 
-        # Concept-based hidden-state reconstruction (query the latent explicitly).
-        # The latents are Delta variables, so they report `value`, not `logits`.
+        # Reconstruction of the hidden state from the concepts. The latent features
+        # have a Delta distribution, whose parameter is `value`.
         out = model(input_ids=input_ids, query=["h_bar"])
         h_bar = out.value["h_bar"]  # (1, T, D)
 
@@ -105,9 +117,6 @@ class SteerlingModel(SteerlingLowLevelModel):
         *args,
         **kwargs,
     ):
-        # SteerlingModel is a test-time model: it has no training 
-        # engine and builds its concept annotations internally 
-        # from the (pretrained) concept heads.
         if lightning:
             raise ValueError(
                 "SteerlingModel is a test-time model and does not support "
@@ -121,9 +130,7 @@ class SteerlingModel(SteerlingLowLevelModel):
             )
         super().__init__(*args, **kwargs)
 
-        # Concept annotations are derived from the concept heads, whose concept
-        # structure is fixed once those heads are pretrained. Refuse a
-        # caller-supplied annotations/graph in that case.
+        # Pretrained concept heads have a fixed set of concepts.
         concept_pretrained = [
             component
             for component in ("known_head", "unknown_head")
@@ -147,10 +154,8 @@ class SteerlingModel(SteerlingLowLevelModel):
         else:
             self.unknown_names = []
 
-        # ── High-level BaseModel API mirror ───────────────────────────────
-        # SteerlingModel builds a bipartite concept→token graph, 
-        # a backbone, and concept annotations built internally from the concept heads.
-        # NOTE: these are not used for now, but are retained for the high-level BaseModel API mirror.
+        # ── Attributes of the high-level models ───────────────────────────
+        # Not used by the computation of this model.
         self.concept_annotations = self._build_annotations()
         self.task_names = ["new_token"]
         self.graph = self._build_graph()
@@ -161,12 +166,11 @@ class SteerlingModel(SteerlingLowLevelModel):
         # FIXME: the `input` token should be a `Categorical` over the vocabulary, which 
         # is not yet supported in PyC. We cannot use `OneHotCategorical`, as (B,T,vocab) 
         # would be inefficient considering the backbone expects integer ids.
-        # Here, we model it as a Delta over the index and always require evidence over 'inputs'.
+        # Here, we model it as a Delta over the index and always require evidence over 'input'.
         input = EmbeddingVariable("input", size=1)
         h = EmbeddingVariable("h", size=self.latent_size)
         k = ConceptVariable("concepts", members=self.known_names, type="binary")
-        # Concept-embedding matrices are fixed model state (``TiedPrior`` roots,
-        # below), not evidence; their shape is fixed by the pretrained heads.
+        # The concept embeddings are parameters of the heads (``TiedPrior``, below).
         k_embs = EmbeddingVariable(
             "embeddings", shape=tuple(self.known_embeddings_shape)
         )
@@ -293,10 +297,8 @@ class SteerlingModel(SteerlingLowLevelModel):
     def _default_evidence(self, input_ids: torch.Tensor) -> dict:
         """Build the evidence dict for a forward pass.
 
-        Only ``input`` is observed: the token ids, shaped ``(B, T, 1)`` to match
-        the variable's ``(1,)`` event, kept integer for the backbone's embedding
-        lookup. The concept-embedding matrices are model state (root priors), not
-        evidence.
+        Only ``input`` is observed. It holds the integer token ids, with shape
+        ``(B, T, 1)``.
         """
         return {"input": input_ids.unsqueeze(-1)}
 
@@ -304,22 +306,11 @@ class SteerlingModel(SteerlingLowLevelModel):
         return ["concepts",  "new_token"]
     
     def _build_annotations(self) -> Annotations:
-        """Build concept annotations from the (pretrained) concept heads.
+        """Build the annotations of the concepts and of ``new_token``.
 
-        Mirrors the high-level :class:`BaseModel`, which receives an
-        :class:`~torch_concepts.annotations.Annotations` describing the concept
-        variables.  SteerlingModel's concepts are fixed — the known-concept CSV,
-        the ``unsup_i`` unknown concepts, and the categorical ``new_token`` — so
-        the annotation is constructed internally rather than supplied by a
-        datamodule.
-
-        The ``types`` + cardinalities below describe the concepts; the model
-        itself owns how each is modelled (``Bernoulli`` / sigmoid for the
-        binary known/unknown concepts and ``OneHotCategorical`` / softmax
-        for the categorical ``new_token``), set explicitly on its variables.
-
-        Returns:
-            Annotations: axis-1 annotation (labels, types, cardinalities).
+        The labels are the known concepts, the unknown concepts (``unknown_<i>``) and
+        ``new_token``. The concepts are binary. ``new_token`` is categorical, with one
+        state per token of the vocabulary.
         """
         from torch_concepts.annotations import Annotations
 
@@ -339,17 +330,13 @@ class SteerlingModel(SteerlingLowLevelModel):
     def _build_graph(self) -> ConceptGraph:
         """Build the bipartite concept→token graph.
 
-        Mirrors :class:`~torch_concepts.nn.modules.high.base.bipartite.BipartiteMixin`:
-        every concept (known + unknown) points to the single ``new_token`` task,
-        and ``new_token`` has no outgoing edges. Nodes are the concept-annotation
-        labels, in annotation order.
+        Every concept, known or unknown, points to the single task ``new_token``. The
+        nodes are the labels of the concept annotations, in the same order.
 
         Returns:
             ConceptGraph: the concept→token bipartite adjacency.
         """
-        # NOTE: `self.concept_annotations.labels`, not `self.concept_names` — the
-        # latter is a `SteerlingLowLevelModel` property naming only the known
-        # (supervised) concepts, whereas the graph spans known + unknown + task.
+        # `self.concept_names` contains only the known concepts.
         labels = list(self.concept_annotations.labels)
         missing = [t for t in self.task_names if t not in labels]
         assert not missing, (
@@ -376,13 +363,7 @@ class SteerlingModel(SteerlingLowLevelModel):
     # ------------------------------------------------------------------
     @property
     def inference(self):
-        """Active inference engine.
-
-        Mirrors :class:`~torch_concepts.nn.modules.high.base.model.BaseModel`,
-        which selects the engine by ``self.training``.  This is a test-time
-        model with no training engine, so the evaluation engine is always
-        returned.
-        """
+        """The inference engine. The model has no separate training engine."""
         if self.training and self.train_inference is not None:
             return self.train_inference
         return self.eval_inference
@@ -401,14 +382,18 @@ class SteerlingModel(SteerlingLowLevelModel):
 
         Args:
             input_ids: Token ids ``(B, T)``. Required when ``evidence`` is None.
-            query: Variable names to return. Defaults to :attr:`default_query`.
-            evidence: Observed variables. Defaults to the evidence built from
+            query: Names of the variables or concepts to return. Defaults to
+                ``["concepts", "new_token"]``.
+            evidence: Observed variables, by name. It must contain ``input``, the token
+                ids with shape ``(B, T, 1)``. Defaults to the evidence built from
                 ``input_ids``.
 
         Returns:
-            InferenceOutput: quantity-keyed ``params`` (``out.logits``,
-            ``out.value``, ...), each an annotated tensor sliceable by variable
-            name and token-aligned ``(B, T, ...)``.
+            InferenceOutput: the parameters of the queried variables. ``out.logits``
+            holds the logits of concepts and tokens, and ``out.value`` the latent
+            features. Both are indexed by variable name and have shape ``(B, T, ...)``,
+            except ``embeddings`` and ``unknown_embeddings``, which do not depend on
+            the input and have shape ``(1, size)``.
         """
         if query is None:
             query = self._default_query()
@@ -441,11 +426,11 @@ class SteerlingModel(SteerlingLowLevelModel):
         topk_concepts: int | None = None,
         verbose: bool = True,
     ) -> str:
-        """Procedurally unmask and generate tokens via the PGM bottleneck.
+        """Procedurally unmask and generate tokens after a text prompt.
 
-        At each step the PGM is queried for ``new_token`` probabilities at
-        all positions; the most confident masked position is filled with the
-        argmax token and the process repeats.
+        At each step the model is queried for the ``new_token`` logits at all
+        positions. The masked position with the highest token probability is filled
+        with its most probable token, and the process repeats.
 
         Args:
             prompt: Text prompt to condition on.
@@ -460,9 +445,8 @@ class SteerlingModel(SteerlingLowLevelModel):
         tokenizer = self.tokenizer
         mask_id = tokenizer.mask_token_id
 
-        # Special tokens that must never be generated (see the low-level
-        # generate): the mask token especially, which the LM scores highly at
-        # unfilled positions and would leave the slot still masked.
+        # Special tokens that must not be generated. The model gives a high score to
+        # the mask token at masked positions.
         banned_ids = [mask_id]
         if tokenizer.pad_token_id is not None:
             banned_ids.append(tokenizer.pad_token_id)

@@ -1,14 +1,9 @@
 
-"""Low-level Steerling model assembled from explicit PyTorch modules.
+"""Low-level Steerling model with concept prototypes.
 
-``SteerlingLowLevelModel`` wires the backbone, known/unknown concept heads,
-concept-embedding mixers, and language-model head into the same data flow used
-by Steerling:
-
-``input_ids -> hidden -> concept logits -> concept features -> token logits``.
-
-The model returns intermediate tensors as a dictionary so callers can inspect
-known concepts, unknown concepts, and reconstructed latent features.
+``SteerlingLowLevelModelPrototypes`` extends :class:`SteerlingLowLevelModel`. The
+logits of selected known concepts are replaced by scores that measure the similarity
+between each token and a set of example texts, called prototypes.
 """
 
 import logging
@@ -26,56 +21,32 @@ _ALL_COMPONENTS = ("backbone", "known_head", "unknown_head", "lm_head")
 
 
 class SteerlingLowLevelModelPrototypes(SteerlingLowLevelModel):
-    """Low-level Steerling concept-bottleneck language model.
+    """Steerling model that scores selected known concepts with prototypes.
 
-    Instantiates and wires all low-level Steerling modules internally.
-    Use :meth:`forward` for end-to-end prediction or the convenience methods
-    for intermediate representations.
+    The prototypes of a concept are texts ordered from the least to the most related
+    to the concept. Each prototype is represented by a hidden state of the backbone,
+    and is assigned a value. The values are evenly spaced from -15 (first prototype) to
+    15 (last prototype), which is the range of the concept logits. The score of a token
+    is the average of these values, weighted by a softmax over the negative Euclidean
+    distances between the hidden state of the token and the prototypes. At least two
+    prototypes per concept are needed.
 
-    Args:
-        pretrained_components: List of component names to load from the
-            Steerling Hub checkpoint, a subset of ``"backbone"``,
-            ``"known_head"``, ``"unknown_head"``, ``"lm_head"``. ``None``
-            loads nothing.
-        freeze_components: List of component names to freeze after loading;
-            ``None`` freezes nothing.
-        use_unknown: Whether to build the unsupervised "unknown" concept head.
-            When ``False``, the wrapper mirrors upstream's no-unknown-head
-            path (``composed ≈ hidden``) so the LM head sees the raw
-            backbone state.
-        model_id: Hugging Face model id or local path for Steerling weights.
-        config_source: Config source passed to ``resolve_steerling_configs``.
-        n_concepts, n_unknown_concepts, concept_dim, use_epsilon_correction:
-            Common concept-config knobs.  ``None`` (the default) reads the
-            value from the resolved config; any non-``None`` value wins over
-            ``concept_config_overrides``.
-        model_config_overrides: Optional model config overrides.
-        concept_config_overrides: Optional concept config overrides — the
-            escape hatch for any concept key without a dedicated kwarg (e.g.
-            ``factorize_unknown``, ``use_attention_known``).  Passing top-k
-            keys here (``topk_known``, ``unknown_topk``, ...) raises
-            :class:`NotImplementedError` — top-k inference is not implemented
-            yet.
-        dtype: dtype the modules are built in. ``None`` (default) resolves to
-            the config's ``torch_dtype``, then to ``bfloat16`` (Steerling ships
-            bf16 weights), so loading does not allocate a transient float32 copy.
+    The scores replace the logits of the concept in the output ``known_concepts``. The
+    reconstructed latent and the token logits do not depend on them.
 
-    Modules are constructed and loaded on CPU; move the model afterward with
-    the standard ``model.to(device)`` pattern.
+    The constructor arguments are those of :class:`SteerlingLowLevelModel`.
 
     Example::
 
-        model = SteerlingLowLevelModel().to("cuda")
+        model = SteerlingLowLevelModelPrototypes().to("cuda")
 
-        # End-to-end: tokens → concept bottleneck → next-token logits
-        out = model(input_ids)
-        logits = out["out_tokens"]                  # (B, T, vocab)
-
-        # Just concept activations
-        concepts = model.encode_concepts(input_ids) # (B, T, n_known)
-
-        # Concept-based hidden-state reconstruction
-        h_bar = out["reconstructed_latent"]         # (B, T, D)
+        # The keys are concept indices, the values are texts ordered from the least
+        # to the most related to the concept.
+        model.generate(
+            "As an Italian living abroad I miss",
+            n_new_tokens=20,
+            prototypes={0: ["an unrelated text", "a text about the concept"]},
+        )
     """
 
     # ------------------------------------------------------------------
@@ -87,22 +58,18 @@ class SteerlingLowLevelModelPrototypes(SteerlingLowLevelModel):
         input_ids: torch.Tensor,
         proto_h_dict: dict,
     ) -> dict[str, torch.Tensor | None]:
-        """End-to-end forward through the concept bottleneck.
-
-        Mirrors the upstream Steerling reference path
-        (``InterpretableCausalDiffusionLM.forward``) by decomposing the
-        reconstructed latent as ``h_bar = k_hat + u_hat + epsilon``, where
-        ``epsilon`` is computed by a :class:`~torch_concepts.nn.ResidualCorrectionOp`
-        configured at construction from the ``use_unknown`` and
-        ``use_epsilon_correction`` concept-config flags.
+        """Compute the token logits and the intermediate tensors.
 
         Args:
-            input_ids: Token ids, shape ``(B, T)``.
+            input_ids: Token ids of a single sequence, shape ``(1, T)``.
+            proto_h_dict: Maps the index of a known concept to the hidden states of
+                its prototypes, a tensor of shape ``(n_prototypes, D)`` ordered from
+                the least to the most related prototype.
 
         Returns:
-            Dict with ``out_tokens``, ``known_concepts``,
-            ``unknown_concepts``, ``known_mixed``, ``unknown_mixed``,
-            ``epsilon``, and ``reconstructed_latent``.
+            The same dictionary as :meth:`SteerlingLowLevelModel.forward`. In
+            ``known_concepts``, the logits of the concepts in ``proto_h_dict`` are
+            replaced by the prototype scores.
         """
         h = self.backbone(input_ids)
         k = self.known_head(h)
@@ -158,10 +125,14 @@ class SteerlingLowLevelModelPrototypes(SteerlingLowLevelModel):
         Args:
             prompt: Text prompt to condition on.
             n_new_tokens: Number of tokens to generate.
-            topk_concepts: If set, print this many top known concepts for each
-                newly filled token.
-            prototypes: Dictionary of concept-id -> list strings each of which represents a prototype of the concept.
-            verbose: Print each decoding step to stdout.
+            topk_concepts: Number of top known concepts to print for each newly
+                filled token, and for the text that precedes it.
+            prototypes: Maps the index of a known concept to its prototypes, a list of
+                strings ordered from the least to the most related to the concept. A
+                prototype is represented by the mean of the hidden states of its
+                tokens. Required.
+            verbose: Print each decoding step to stdout. The prompt and the prototypes
+                are printed in all cases.
 
         Returns:
             The generated continuation (excluding the prompt).
@@ -169,10 +140,8 @@ class SteerlingLowLevelModelPrototypes(SteerlingLowLevelModel):
         tokenizer = self.tokenizer
         mask_id = tokenizer.mask_token_id
 
-        # Special tokens that must never be generated (they would otherwise be
-        # picked as the argmax — the mask token in particular, which a masked
-        # diffusion LM scores highly at unfilled positions, leaving the slot
-        # still masked). Mirrors the reference Steerling generation loop.
+        # Special tokens that must not be generated. The model gives a high score to
+        # the mask token at masked positions.
         banned_ids = [mask_id]
         if tokenizer.pad_token_id is not None:
             banned_ids.append(tokenizer.pad_token_id)
@@ -207,8 +176,7 @@ class SteerlingLowLevelModelPrototypes(SteerlingLowLevelModel):
             token_logits = out["out_tokens"]                           # (1, T, vocab)
 
             # 2. Pick the most confident masked position, take argmax.
-            # Confidence = max softmax probability per position — the
-            # standard masked-diffusion convention (MaskGIT and successors).
+            # Confidence = max softmax probability per position.
             masked_positions = (input_ids[0] == mask_id).nonzero(as_tuple=False).squeeze(-1)
             if masked_positions.numel() == 0:
                 break

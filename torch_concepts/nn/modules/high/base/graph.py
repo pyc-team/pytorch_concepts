@@ -1,26 +1,19 @@
 """Graph-aware base classes for concept models.
 
-This module hosts the abstract layer of the high-level hierarchy that owns
-*everything related to the graph*: the :class:`~torch_concepts.ConceptGraph`
-that wires concepts together, its topological ordering, and the split between
-root concepts (encoded from the input) and internal concepts (predicted from
-their parents).
+This module contains the base classes that store the
+:class:`~torch_concepts.ConceptGraph` of a model, its topological ordering, and the
+split between root concepts (encoded from the input) and internal concepts
+(predicted from their parents).
 
 The hierarchy is::
 
     BaseModel
-    └── GraphModel (abstract)            # owns the graph + topology
+    └── GraphModel (abstract)                # stores the graph and its topology
         ├── DirectedGraphModel (abstract)    # graph is a DAG -> Bayesian network
-        └── UndirectedGraphModel (abstract)  # reserved for MRF / factor graphs
+        └── UndirectedGraphModel (abstract)  # placeholder, not implemented
 
-Only the *directed* branch is implemented today (all current models are Bayesian
-networks). The undirected branch is an explicit placeholder so that future
-Markov-random-field / factor-graph models have an obvious home.
-
-The actual graph -> ``BayesianNetwork`` assembly lives one level down, in
-:mod:`torch_concepts.nn.modules.high.base.homogen`, because it depends on the
-"homogeneous parametrization" assumption. ``GraphModel`` itself only stores and
-exposes the graph structure.
+These classes do not build the Bayesian network. For a model over an arbitrary
+DAG, :mod:`torch_concepts.nn.modules.high.base.homogen` builds it from the graph.
 """
 import copy
 from abc import ABC
@@ -42,28 +35,29 @@ from .model import BaseModel
 class GraphModel(BaseModel, ABC):
     """Abstract base for concept models backed by an explicit concept graph.
 
-    Owns the graph and derives the structural information every graph-based model
-    needs: a topological ordering of the nodes, the set of *root* nodes (no
-    parents, encoded from the input) and *internal* nodes (predicted from their
-    parents). Subclasses are responsible for turning this structure into a
+    Stores the graph and derives a topological ordering of the nodes, the set of
+    *root* nodes (no parents, encoded from the input) and the set of *internal*
+    nodes (predicted from their parents). Subclasses turn this structure into a
     concrete probabilistic model.
 
-    The graph is resolved in ``__init__`` via :meth:`_resolve_graph`, which runs
-    after the cooperative ``super().__init__()`` chain has set up annotations and
-    ``task_names``. Subclasses that *derive* their graph (e.g. the bipartite models
-    build it from ``task_names``) override ``_resolve_graph``; subclasses given an
-    explicit graph simply return it.
+    A subclass that derives its graph from other arguments overrides
+    :meth:`_resolve_graph`. For example, the bipartite models build it from
+    ``task_names`` and ignore ``graph``.
 
-    Attributes
-    ----------
-    graph : ConceptGraph
-        The concept dependency graph (a DAG for the directed branch).
-    graph_order : List[str]
-        Node names in topological order.
-    root_nodes : List[str]
-        Nodes with no parents (encoded directly from the input).
-    internal_nodes : List[str]
-        Nodes with at least one parent (predicted from other concepts).
+    Args:
+        graph (ConceptGraph, optional): Graph over the concepts. Its node names must be
+            the annotation labels, in the same order. Required unless the subclass
+            derives its own graph.
+        *args: Forwarded to :class:`BaseModel`.
+        **kwargs: Forwarded to :class:`BaseModel`.
+
+    Attributes:
+        graph (ConceptGraph): The concept dependency graph (a DAG for the directed
+            branch).
+        graph_order (List[str]): Node names in topological order.
+        root_nodes (List[str]): Nodes with no parents (encoded directly from the input).
+        internal_nodes (List[str]): Nodes with at least one parent (predicted from other
+            concepts).
     """
 
     def __init__(self, *args, graph: Optional[ConceptGraph] = None, **kwargs):
@@ -105,7 +99,8 @@ class GraphModel(BaseModel, ABC):
     def _validate_graph(self, graph: ConceptGraph) -> None:
         """Validate the graph against this model's assumptions.
 
-        The base class checks that node names match the concept annotations.
+        The base class checks that the node names are the annotation labels, in
+        the same order.
         The directed branch additionally enforces acyclicity.
         """
         assert list(graph.node_names) == list(self.concept_names), (
@@ -118,17 +113,12 @@ class GraphModel(BaseModel, ABC):
 class DirectedGraphModel(GraphModel, ABC):
     """Abstract base for *directed* graph models (Bayesian networks).
 
-    The concept graph must be a DAG; edges encode parent → child conditional
-    dependencies, and the assembled probabilistic model is a
-    :class:`~torch_concepts.nn.BayesianNetwork`. This is the only branch of the
-    hierarchy that is implemented today.
+    The concept graph must be a DAG. Edges encode parent → child conditional
+    dependencies, and the probabilistic model is a
+    :class:`~torch_concepts.nn.BayesianNetwork`.
 
     Concrete models build ``self.pgm`` in their own ``__init__`` (via a
-    ``_build_model`` method) and then call :meth:`setup_inference` to wire
-    inference. How the graph becomes variables and CPDs is left to the concrete
-    model: the bipartite models group each level into the minimum number of plates,
-    while the homogeneous graph assembler walks the DAG node-by-node (one variable
-    per node).
+    ``_build_model`` method) and then call :meth:`setup_inference`.
     """
 
     def _validate_graph(self, graph: ConceptGraph) -> None:
@@ -137,9 +127,8 @@ class DirectedGraphModel(GraphModel, ABC):
             "DirectedGraphModel requires a directed acyclic graph (DAG)."
         )
     
-    #: Distribution parameter used for discrete variables — ``"logits"`` or
-    #: ``"probs"``. Concrete models may override; defaults to ``"logits"`` so the
-    #: layer output is fed raw and activated by the distribution downstream.
+    #: Distribution parameter that the CPDs of discrete concepts output:
+    #: ``"logits"`` (default) or ``"probs"``.
     param_for_discrete_var: str = "logits"
 
     def _input_latent_block(self):
@@ -262,9 +251,8 @@ class DirectedGraphModel(GraphModel, ABC):
     def _activate(self, variable, param, head, activate=True) -> nn.Module:
         """Compose ``head`` with :class:`~torch_concepts.nn.DefaultActivation` for ``param``.
 
-        A no-op when ``activate`` is False, or when ``param`` is unconstrained
-        (``logits``, ``loc``, a Delta's ``value``) — ``head`` is then returned
-        untouched rather than wrapped in a ``Sequential`` that computes nothing.
+        ``head`` is returned unchanged when ``activate`` is False, or when
+        ``param`` is unconstrained (``logits``, ``loc``, a Delta's ``value``).
 
         ``head`` may be an unbuilt :class:`~torch_concepts.nn.LazyConstructor`,
         sized by the CPD once the parents are known (see
@@ -280,9 +268,7 @@ class DirectedGraphModel(GraphModel, ABC):
 class UndirectedGraphModel(GraphModel, ABC):
     """Placeholder for *undirected* graph models (Markov random fields).
 
-    Reserved for future use: undirected models would assemble a factor graph of
-    ``ParametricPotential`` factors rather than a directed Bayesian network of
-    ``ParametricCPD`` factors. No concrete model extends this branch yet.
+    Reserved for future use. No concrete model extends this class.
     """
 
     def _build_probabilistic_model(self):  # pragma: no cover - not implemented

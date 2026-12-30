@@ -15,25 +15,29 @@ class HyperlinearConceptEmbeddingToConcept(BaseConceptLayer):
 
     This predictor uses a (nonlinear) hypernetwork to generate per-sample weights
     from embeddings. These weights are then used in a linear layer to predict concept representations.
-    It also supports stochastic biases with learnable mean and standard deviation.
+
+    A stochastic bias is added to the output by default. It is sampled from a Gaussian with learnable
+    mean and standard deviation, at every forward pass and also in eval mode.
 
     Attributes:
         in_concepts (int): Number of input concept representations.
         in_embeddings (int): Number of embedding features.
         hidden_size (int): Hidden size of the hypernetwork.
-        out_concepts (int): Number of output concept representations.
+        out_concepts (int or Annotations): Output concepts, as given, or -1 if not given.
         use_bias (bool): Whether to use stochastic bias.
         hypernet (nn.Module): Hypernetwork that generates weights.
 
     Args:
         in_concepts: Number of input concept representations.
         in_embeddings: Number of embedding input features.
-        hidden_size: Hidden dimension of hypernetwork.
-        activation: Activation function for hypernetwork output (default: identity).
-        use_bias: Whether to add stochastic bias (default: False).
+        out_concepts: Output concepts (optional). The number of outputs is given by the second
+            dimension of the embeddings at each forward pass. This argument does not change it.
+        hidden_size: Hidden dimension of hypernetwork (default: 32).
+        activation: Activation function of the hidden layer of the hypernetwork (default: 'relu').
+        use_bias: Whether to add stochastic bias (default: True).
         init_bias_mean: Initial mean for bias distribution (default: 0.0).
         init_bias_std: Initial std for bias distribution (default: 0.01).
-        min_std: Minimum std to ensure stability (default: 1e-6).
+        min_std: Minimum std of the bias (default: 1e-6).
 
     Example:
         >>> import torch

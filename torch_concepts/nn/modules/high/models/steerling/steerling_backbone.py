@@ -1,13 +1,11 @@
 """Steerling transformer backbone for text feature extraction.
 
 ``CausalDiffusionTextBackbone`` wraps the official Steerling causal-diffusion
-transformer and exposes the PyC-friendly mapping ``input_ids -> hidden``.
-It is responsible only for token-level hidden states; concept scoring and
-concept mixing are handled by the Steerling encoder and mixer layers.
+transformer and maps token ids to hidden states.
 
 By default the backbone builds the Steerling-8B architecture from the Hub
-config and exposes the matching tokenizer. Weight loading and freezing are
-handled by the owning model.
+config and exposes the matching tokenizer. The weights are randomly initialised:
+:class:`SteerlingLowLevelModel` loads the pretrained weights.
 """
 
 from __future__ import annotations
@@ -79,16 +77,18 @@ class CausalDiffusionTextBackbone(nn.Module):
     returns final hidden states with shape ``(batch, sequence, n_embd)``.
 
     Args:
-        model_id: Hugging Face model id or local path used for default config,
-            and tokenizer.
-        config_source: Source used to resolve the default config when
+        config: Transformer config. If omitted, it is read from ``config_source``.
+        vocab_size: Vocabulary size of the transformer.
+        tokenizer_model_id: Hugging Face model id or local path of the tokenizer.
+        config_model_id: Hugging Face Hub model id of the config. Used only when
             ``config`` is omitted.
+        config_source: ``"hub"`` (default) reads the config from the Hub.
+            ``"steerling"`` uses the defaults of the installed ``steerling`` package.
+            Used only when ``config`` is omitted.
 
     Attributes:
-        out_features: Hidden size ``n_embd`` emitted by :meth:`forward`.
-        vocab_size: Vocabulary size used to instantiate the transformer.
-        tokenizer: Steerling tokenizer matching the configured model id.
-        model_id: Hub model id used for default config and tokenizer.
+        out_features: Hidden size ``n_embd`` returned by :meth:`forward`.
+        tokenizer: Tokenizer of ``tokenizer_model_id``, loaded on first access.
 
     Example:
         >>> backbone = CausalDiffusionTextBackbone()  # doctest: +SKIP
@@ -112,7 +112,7 @@ class CausalDiffusionTextBackbone(nn.Module):
         CausalDiffusionLM, CausalDiffusionConfig = _import_steerling_transformer()
 
         if config is None:
-            # fetch architecture hyperparams (hub JSON or local file)
+            # fetch architecture hyperparams (Hub config or package defaults)
             config, _, _ = resolve_steerling_configs(
                 config_source=config_source,
                 model_id=config_model_id,
@@ -147,7 +147,7 @@ class CausalDiffusionTextBackbone(nn.Module):
 
     @property
     def tokenizer(self):
-        """Tokenizer corresponding to ``model_id`` or the default Steerling model."""
+        """Tokenizer of ``tokenizer_model_id``, loaded on first access."""
         if self._tokenizer is None:
             self._tokenizer = get_steerling_tokenizer(self._tokenizer_model_id)
         return self._tokenizer

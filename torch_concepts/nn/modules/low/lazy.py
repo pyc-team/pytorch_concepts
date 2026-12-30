@@ -15,11 +15,9 @@ from torch_concepts import Annotations
 
 def _filter_kwargs_for_ctor(cls, **kwargs):
     """
-    Return only kwargs accepted by cls.__init__, skipping 'self'.
+    Return only the kwargs that cls.__init__ names explicitly.
 
-    This helper function filters keyword arguments to only include those
-    that are accepted by a class's constructor, preventing errors from
-    passing unsupported arguments.
+    Other keyword arguments are dropped, even if the constructor accepts ``**kwargs``.
 
     Args:
         cls: The class to check constructor signature for.
@@ -58,8 +56,8 @@ def instantiate_adaptive(module_cls, *args, drop_none=True, **kwargs):
     """
     Instantiate module_cls with only supported kwargs (optionally dropping None).
 
-    This function adaptively instantiates a module class by filtering the
-    keyword arguments to only include those accepted by the class constructor.
+    Keyword arguments that the constructor does not name explicitly are dropped,
+    even if it accepts ``**kwargs``.
 
     Args:
         module_cls: The module class to instantiate.
@@ -101,17 +99,20 @@ class LazyConstructor(torch.nn.Module):
     Args:
         module_cls: The class of the module to instantiate.
         *module_args: Positional arguments for module instantiation.
-        **module_kwargs: Keyword arguments for module instantiation.
+        **module_kwargs: Keyword arguments for module instantiation. Those that the
+            constructor of ``module_cls`` does not name explicitly are ignored
+            without an error, even if it accepts ``**kwargs``. Arguments equal to
+            ``None`` are ignored as well, so their default is used.
 
     Example:
         >>> import torch
         >>> from torch_concepts.nn import LazyConstructor
-        >>> from torch_concepts.nn import LinearConceptToConcept
+        >>> from torch_concepts.nn import MLPConceptToConcept
         >>>
-        >>> # Create a propagator for a predictor
+        >>> # Store the class and the arguments that are already known
         >>> lazy_constructor = LazyConstructor(
-        ...     LinearConceptToConcept,
-        ...     activation=torch.sigmoid
+        ...     MLPConceptToConcept,
+        ...     hidden_size=16
         ... )
         >>>
         >>> # Build the module when dimensions are known
@@ -163,9 +164,10 @@ class LazyConstructor(torch.nn.Module):
         feature dimensions and any additional arguments.
 
         Args:
-            out_concepts: Number of output concepts.
+            out_concepts: Number of output concepts. Also passed as ``out_features``.
             in_concepts: Number of input concepts (optional).
-            in_embeddings: Number of input embedding features (optional).
+            in_embeddings: Number of input embedding features (optional). Also
+                passed as ``in_features``.
             **kwargs: Additional keyword arguments for the module.
 
         Returns:
@@ -188,10 +190,8 @@ class LazyConstructor(torch.nn.Module):
             >>> print(type(module).__name__)
             LinearConceptToConcept
         """
-        # Instantiate the module using the stored class and kwargs
-        # The module is instantiated with the provided arguments
-        # We provide both torch_concepts naming and PyTorch standard naming
-        # to support both custom and standard PyTorch modules
+        # Both the torch_concepts and the PyTorch argument names are passed, to
+        # support PyC layers and standard PyTorch modules
         self.module = instantiate_adaptive(
             self._module_cls,
             *self._module_args,
@@ -234,7 +234,7 @@ class LazyConstructor(torch.nn.Module):
             >>> from torch_concepts.nn import LazyConstructor
             >>> from torch_concepts.nn import LinearConceptToConcept
             >>>
-            >>> # Create and build propagator
+            >>> # Create and build the module
             >>> lazy_constructor = LazyConstructor(LinearConceptToConcept)
             >>> _ = lazy_constructor.build(
             ...     out_concepts=3,

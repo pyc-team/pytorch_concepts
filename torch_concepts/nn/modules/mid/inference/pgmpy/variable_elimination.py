@@ -24,7 +24,7 @@ class PgmpyVariableElimination(PgmpyBaseInference):
     A drop-in replacement for :class:`~torch_concepts.nn.BeliefPropagation` at
     **evaluation** time: the same ``query`` / ``evidence`` contract, the same
     ``out.probs`` layout, but the answer is *exact* on a loopy graph rather than
-    the BP approximation. On a tree the two agree, BP being exact there too.
+    the BP approximation. On a tree the two agree if BP runs enough iterations.
     Unlike BP, a query may name several variables at once.
 
     A value in the query is a target, as for the sampling estimators:
@@ -35,13 +35,9 @@ class PgmpyVariableElimination(PgmpyBaseInference):
     queried variable: in a mixed query the values are ignored and
     ``out.probabilities`` stays ``None``.
 
-    Consumes the unified factor interface (``scope`` + ``log_potential``), so
-    directed (:class:`~..graph.bayesian_network.BayesianNetwork`), undirected
-    (:class:`~..graph.markov_network.MarkovNetwork`) and mixed graphs all run
-    through the same code path: each factor is enumerated into an unnormalised
-    table and handed to pgmpy as a ``DiscreteFactor``, which needs no
-    per-parent-configuration normalisation and so never has to know whether the
-    model was directed.
+    It runs on directed (:class:`BayesianNetwork`), undirected
+    (:class:`MarkovNetwork`) and mixed graphs: each factor is enumerated into an
+    unnormalised table and handed to pgmpy as a ``DiscreteFactor``.
 
     Runs under :func:`torch.no_grad` and crosses into NumPy, so **nothing here
     is differentiable** — train with :class:`BeliefPropagation` and evaluate
@@ -51,10 +47,10 @@ class PgmpyVariableElimination(PgmpyBaseInference):
 
     NOTE: as in BP, every **free** (non-evidence) variable must be discrete with
     finite cardinality; continuous variables are supported as **observed
-    evidence** feeding the factors' tables (the CRF case). Evidence is baked
-    into the tables by factor reduction, which is the only route continuous
-    evidence could take — pgmpy's own ``evidence=`` argument takes state names
-    and cannot express a ``Normal`` observation.
+    evidence** feeding the factors' tables (the CRF case).
+    A discrete variable needs a CPD with an exact family, ``Bernoulli`` or
+    ``OneHotCategorical``. Relaxed families are not supported yet: the marginals
+    are wrong, and no error is raised.
 
     Parameters
     ----------
@@ -64,10 +60,7 @@ class PgmpyVariableElimination(PgmpyBaseInference):
     Notes
     -----
     ``p_int`` and the temperature schedule are inherited from
-    :class:`BaseInference` and never read: this engine draws no samples and
-    realises no variable, so there is nothing to teacher-force or to relax.
-    There is likewise no ``iters`` / ``damping`` / ``tol`` — variable
-    elimination is exact, so there is nothing to converge.
+    :class:`BaseInference` and never read, since this engine draws no samples.
     """
 
     name = "PgmpyVariableElimination"

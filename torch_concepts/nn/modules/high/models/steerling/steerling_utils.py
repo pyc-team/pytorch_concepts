@@ -96,7 +96,7 @@ def load_steerling_weights(
     into the matching module via ``load_state_dict``.
 
     Args:
-        model_id: HuggingFace Hub model id or local path.
+        model_id: HuggingFace Hub model id.
         prefix: Key prefix, e.g. ``"known_head"``, ``"unknown_head"``, or
             ``"transformer"``. A trailing dot is added automatically.
         device: PyTorch device string passed to safetensors.
@@ -138,11 +138,11 @@ def _load_lm_head_weights(
     weight-tied checkpoint layouts.
 
     Args:
-        model_id: HuggingFace Hub model id or local path.
+        model_id: HuggingFace Hub model id.
         device: PyTorch device string passed to safetensors.
 
     Returns:
-        ``{"weight": tensor}`` ready for ``nn.Linear.load_state_dict``.
+        ``{"weight": tensor}``, the state dict of an ``nn.Linear`` without bias.
 
     Raises:
         KeyError: If none of the expected LM-head keys are found in the index.
@@ -188,25 +188,16 @@ _known_concept_names_cache: list | None = None
 
 
 def load_steerling_concept_names() -> list:
-    """Return an ordered list of unique known-concept labels.
+    """Return the names of the known concepts, ordered by concept index.
 
-    The catalog's known-concept names are auto-generated labels (not hand-picked
-    unique identifiers) and are not guaranteed unique — distinct concepts can
-    share a name, disambiguated only by ``concept_id`` (see
-    ``steerling.ConceptCatalog``; verified against the real catalog: ~1,900 of
-    the 33,732 known-concept names collide with at least one other concept).
-    Each label is therefore
-    ``"<concept_name>_<concept_id>"``, giving
-    :class:`~torch_concepts.distributions.ConceptVariable` a unique identifier
-    per concept. The list is ordered by ``concept_id`` so that ``names[i]``
-    corresponds to concept index ``i`` (verified to match the known-head's
-    logit/embedding row order — see ``steerling.SteerlingGenerator.concept_top_tokens``,
-    which indexes the same embedding table directly by ``concept_id``).
+    The names come from ``steerling.ConceptCatalog``, downloaded from the Hugging
+    Face Hub on first use. Different concepts can have the same name in the catalog,
+    so each returned name has the form ``"<concept_name>_<concept_id>"``, which is
+    unique. ``names[i]`` is the name of the concept with index ``i`` in the logits
+    and in the embeddings of the known head.
 
     Returns:
-        Ordered list of ``"<name>_<id>"`` strings, cached in-process. The
-        underlying catalog is loaded via ``steerling.ConceptCatalog`` (cached
-        on disk by ``huggingface_hub``).
+        List of ``"<concept_name>_<concept_id>"`` strings.
     """
     global _known_concept_names_cache
     if _known_concept_names_cache is not None:
@@ -230,9 +221,8 @@ def top_concepts(
 ) -> pd.DataFrame:
     """Map concept logits to the top-``k`` human-readable concept names.
 
-    A lightweight post-processing helper — no forward passes, just ranks the
-    logits and looks up names. Pass a single position
-    (e.g. ``out["known_concepts"][0, -1]``) or a whole sequence.
+    Pass the logits of a single position (e.g. ``out["known_concepts"][0, -1]``) or
+    of a whole sequence.
 
     Args:
         logits: Concept logits, shape ``(n_concepts,)`` for a single position

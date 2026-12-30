@@ -29,10 +29,9 @@ _Bucket = Tuple[Tuple[int, ...], torch.Tensor, torch.Tensor]
 class BeliefPropagation(TorchBaseInference):
     """Loopy belief propagation (sum-product) over a :class:`ProbabilisticModel`.
 
-    Consumes the unified factor interface (``scope`` + ``log_potential``), so
-    directed (:class:`~..graph.bayesian_network.BayesianNetwork`), undirected
-    (:class:`~..graph.markov_network.MarkovNetwork`) and mixed graphs all run
-    through the same code path. 
+    Computes the marginal of one variable (or plate member) given the evidence,
+    on a directed (:class:`BayesianNetwork`), undirected (:class:`MarkovNetwork`)
+    or mixed graph.
 
     On a tree, enough iterations make BP exact; with loops it is the
     standard approximation.
@@ -43,6 +42,9 @@ class BeliefPropagation(TorchBaseInference):
     NOTE: Every **free** (non-evidence) variable must be
     discrete with finite cardinality; continuous variables are supported as
     **observed evidence** feeding the factors' energies (the CRF case).
+    A discrete variable needs a CPD with an exact family, ``Bernoulli`` or
+    ``OneHotCategorical``. Relaxed families are not supported yet: the marginals
+    are wrong, and no error is raised.
 
     Parameters
     ----------
@@ -136,8 +138,13 @@ class BeliefPropagation(TorchBaseInference):
         query: Union[List[str], Dict[str, Optional[torch.Tensor]]],
         evidence: Dict[str, torch.Tensor],
     ) -> InferenceOutput:
-        """Run loopy BP and return the queried variable's marginal (and, if the
-        query carries a value, its probability in ``out.probabilities``)."""
+        """Run loopy BP and return the queried variable's marginal in ``out.probs``
+        (and, if the query carries a value, its probability in
+        ``out.probabilities``).
+
+        The marginal of a binary variable is ``P(x=1)``. A query with several
+        variables or plate members raises ``ValueError``.
+        """
         
         query = self._normalize_query(query)
         query, evidence = self._validate_containers(query, evidence)
@@ -404,11 +411,9 @@ class BeliefPropagation(TorchBaseInference):
         """The marginal ``P(x)`` as ``probs``, shaped by ``variable``'s type.
 
         ``belief`` is the un-normalised log-belief over the variable's discrete
-        states, shape ``(*leading, cardinality)``. BP computes exactly one
-        thing — a probability — so that is all this reports: a ``k``-way
-        categorical gets the full ``(*leading, k)`` distribution, and a binary
-        variable gets Bernoulli ``P(x=1)`` at ``(*leading, 1)``, since its
-        ``P(x=0)`` is redundant.
+        states, shape ``(*leading, cardinality)``. A ``k``-way categorical gets
+        the full ``(*leading, k)`` distribution, and a binary variable gets
+        ``P(x=1)`` at ``(*leading, 1)``.
         """
         probs = torch.softmax(belief, dim=-1)
         if enumerable_cardinality(variable) == 2 and variable.size == 1:

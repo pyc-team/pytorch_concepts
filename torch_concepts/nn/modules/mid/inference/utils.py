@@ -3,8 +3,8 @@
 Backend-agnostic helpers used by every engine, whichever backend it runs on:
 temperature schedules, event reshaping, exact distribution construction,
 teacher forcing, the discrete-state count and factor-table enumeration an
-enumeration-based engine needs, and plate unpacking for the engines that would
-rather not know about plates.
+enumeration-based engine needs, and plate unpacking for the engines that do not
+handle plates.
 """
 
 from __future__ import annotations
@@ -223,16 +223,9 @@ def factor_table(
     The result is shaped ``(*leading, *free_cards)`` — the state axes are
     appended after however many leading dimensions the query carries.
 
-    NOTE: folding the grid into the batch is transparent to any module that
-    acts **per element**, including ``nn.Dropout`` — its mask has the shape
-    of its input, so every cell of the table still gets an independent mask,
-    exactly as when the cells were scored one call at a time. What *does*
-    change is a module that couples across the batch (``BatchNorm`` in
-    training mode, or anything reducing over the batch axis): its statistics
-    are now taken over ``grid * leading`` rows rather than ``leading``. Such
-    a module makes ``log_potential`` batch-dependent, which is outside the
-    factor contract to begin with.
-
+    NOTE: the grid is scored as additional batch rows, so a factor should not
+    use a module that couples the rows of a batch: ``BatchNorm`` in training
+    mode would take its statistics over ``grid * leading`` rows.
     """
     free_cards = [enumerable_cardinality(handles[m]) for m in free_variables]
     if not free_cards:
@@ -336,11 +329,8 @@ def make_temperature_schedule(
     ``T0 * exp(-rate * step)``), ``'linear'`` (decays as ``T0 - rate * step``),
     or a user-supplied callable.
 
-    Both decays are clamped below at ``final_temperature``, so the schedule
-    reaches a floor and stays there rather than sliding towards zero: a relaxed
-    sample is only useful while its gradient is, and a temperature that keeps
-    shrinking eventually makes every draw a one-hot with a vanishing gradient.
-    Around ``0.1`` a Concrete draw already puts ~94% of its mass on one state.
+    Both decays are clamped below at ``final_temperature``. As the temperature
+    approaches zero, a relaxed sample becomes one-hot and its gradient vanishes.
     A user-supplied callable is returned untouched and is responsible for its
     own floor.
     """
@@ -392,9 +382,7 @@ def build_in_member_layout(
 
     Parameters are reshaped to ``(*leading, n_members, *member_shape)``, so the
     family sees **one member per batch row**: ``k`` members of ``m`` classes are
-    ``k`` independent categoricals rather than one distribution over ``k*m``
-    classes, and that now falls out of the layout instead of needing a fold,
-    build, wrap and reshape-back round trip.
+    ``k`` independent categoricals over ``m`` classes each.
 
     The member axis and the member's own event are then reinterpreted as the
     event, leaving ``batch_shape == (*leading,)`` — what a ``pyro.plate`` over
@@ -458,9 +446,8 @@ class _MemberSlice(nn.Module):
 def unpack_plates(pgm: ProbabilisticModel) -> ProbabilisticModel:
     """A copy of ``pgm`` with one ordinary variable per plate member.
 
-    For an engine that has no reason to know what a plate is — belief
-    propagation, say — this removes the concept entirely: every variable has one
-    member, so every factor scope entry is a single variable. Returns ``pgm``
+    Used by the engines that enumerate one variable at a time, such as belief
+    propagation: in the copy every variable has one member. Returns ``pgm``
     itself when it holds no plate. The copy of a subclass of
     ``BayesianNetwork``, such as a ``DynamicBayesianNetwork``, is a plain
     ``BayesianNetwork``.

@@ -5,18 +5,18 @@ from ...base.intervention import InterventionPolicy
 
 class UncertaintyInterventionPolicy(InterventionPolicy):
     """
-    Uncertainty-based intervention policy using distance from a maximum uncertainty point.
+    Uncertainty-based intervention policy.
 
-    This policy measures uncertainty as the distance of concepts from a
-    maximum uncertainty point. Values closer to this point are considered more uncertain,
-    while values further from this point are considered more certain.
+    Scores each concept by the distance of its value from a maximum uncertainty
+    point. The concepts closest to this point are the most uncertain and are
+    intervened on first.
 
     Attributes:
         max_uncertainty_point (float): The point where uncertainty is maximum.
 
     Args:
         max_uncertainty_point: The value representing maximum uncertainty (default: 0.0).
-            Values closer to this point are more uncertain, values further away are more certain.
+            Use 0.0 if the layer outputs logits and 0.5 if it outputs probabilities.
     """
 
     def __init__(
@@ -39,8 +39,7 @@ class UncertaintyInterventionPolicy(InterventionPolicy):
             x: Layer output of shape (batch_size, n_concepts).
 
         Returns:
-            torch.Tensor: Distance from max uncertainty point (certainty scores) of same shape as input.
-                Higher values indicate higher certainty (further from max uncertainty point).
-                Lower values indicate higher uncertainty (closer to max uncertainty point).
+            torch.Tensor: Distance from max uncertainty point, of same shape as input.
+                Higher values indicate higher certainty.
         """
         return (x - self.max_uncertainty_point).abs()
