@@ -1,8 +1,7 @@
 """Greyscale MNIST datasets with concept annotations.
 
-These datasets wrap ``torchvision.datasets.MNIST``, which already downloads and
-caches the raw IDX files, so nothing extra is written to disk: the images are
-assembled in memory and handed to :class:`ConceptDataset`.
+The raw files are downloaded and cached by ``torchvision.datasets.MNIST``. The
+images are assembled in memory, and no processed files are written to disk.
 
 See Also
 --------
@@ -96,15 +95,15 @@ class MNISTEvenOddDataset(ConceptDataset):
 class MNISTAdditionDataset(ConceptDataset):
     """Pairs of MNIST digits side by side, with their sum as the task.
 
-    Image ``i`` is paired with image ``-i`` (i.e. the ``i``-th from the end) and
+    Image ``i`` of the ``N`` MNIST images is paired with image ``N - 1 - i``, and
     the two are concatenated horizontally into a ``(1, 28, 56)`` image.
 
     Concepts:
         ``first_digit``, ``second_digit``: 10-way categorical, the two digits.
         ``sum``: 19-way categorical, their sum (0 to 18).
 
-    The concept graph records that both digits determine the sum. For the
-    partially-annotated variant of this task, hide the second digit with
+    In the concept graph, both digits are parents of the sum. To study
+    incomplete concepts, remove the second digit with
     ``concept_subset=['first_digit', 'sum']``.
 
     Args:
@@ -129,8 +128,7 @@ class MNISTAdditionDataset(ConceptDataset):
     ):
         self.root = root or default_root('mnist')
         images, digits = load_mnist(self.root, train)
-        # Pair each image with its mirror-index partner, so the two operands are
-        # different images without drawing any randomness.
+        # Pair image i with image N - 1 - i.
         first, second = images, images.flip(0)
         first_digit, second_digit = digits, digits.flip(0)
 
@@ -174,12 +172,12 @@ def _operator_glyphs() -> torch.Tensor:
 class MNISTArithmeticDataset(ConceptDataset):
     """Equations of two MNIST digits, with their result as a regression task.
 
-    Each image reads ``first op second``. The digits are paired as in
-    :class:`MNISTAdditionDataset` (image ``i`` with image ``-i``), after dropping
-    zeros so that nothing is divided by zero, and the operator cycles through
-    ``operators`` with the index. The ``(28, 84)`` equation is served padded to a
-    square ``(3, 84, 84)`` image, which ImageNet backbones resize and center-crop
-    whole.
+    Each image reads ``first op second``. The images of the digit 0 are removed,
+    to avoid divisions by zero, and the others are paired as in
+    :class:`MNISTAdditionDataset`. The operator cycles through ``operators`` with
+    the sample index. The ``(28, 84)`` image of the equation is padded to a square
+    and repeated over three channels, ``(3, 84, 84)``, the format expected by
+    ImageNet backbones.
 
     Concepts:
         ``first_digit``, ``second_digit``: continuous, the two digits (1 to 9).
@@ -191,7 +189,7 @@ class MNISTArithmeticDataset(ConceptDataset):
         operators: The operators to use, among ``'+'``, ``'-'``, ``'x'`` and
             ``'/'``. Default: all four.
         concept_subset: Optional subset of concept names.
-        label_descriptions: Optional ``{concept: description}`` map, kept as is.
+        label_descriptions: Optional dictionary mapping concept names to descriptions.
 
     Example:
         >>> from torch_concepts.data import MNISTArithmeticDataset

@@ -47,7 +47,7 @@ def _import_torchvision():
 N_CLASSES = 200
 
 URLS = [
-    # NOTE: we retrieve the .pkl split files from the CEM repository since I cannot find the m in the CBM repo.
+    # The .pkl split files of Koh et al., as provided in the CEM repository.
     "https://raw.githubusercontent.com/mateoespinosa/cem/main/cem/data/CUB200/class_attr_data_10",
     "https://data.caltech.edu/records/65de6-vp158/files/CUB_200_2011.tgz?download=1",
 ]
@@ -709,9 +709,10 @@ class CUBDataset(ConceptDataset):
     annotated with 112 binary semantic attributes selected by Koh et al.
     [CBM Paper] from the full set of 312 CUB attributes.
 
-    Official train / val / test splits from the pre-processed pickle files
-    are preserved; use :class:`~torch_concepts.data.splitters.NativeSplitter`
-    in the corresponding datamodule.
+    The files are downloaded on first use. The train / val / test splits are those
+    of the pre-processed pickle files of Koh et al. Use
+    :class:`~torch_concepts.data.splitters.NativeSplitter` to obtain them in a
+    datamodule.
 
     The concept vector per sample contains:
 
@@ -721,8 +722,10 @@ class CUBDataset(ConceptDataset):
     Parameters
     ----------
     root : str, optional
-        Root directory that contains ``class_attr_data_10/`` and
-        ``CUB_200_2011/``.  Defaults to ``~/.cache/pyc/cub`` (or ``$PYC_CACHE/cub``).
+        Root directory. It contains the content of the ``CUB_200_2011`` archive
+        (``images/``, ``attributes/``, ...) and the pickle files in
+        ``class_attr_data_10/``. Missing files are downloaded. Defaults to
+        ``~/.cache/pyc/cub`` (or ``$PYC_CACHE/cub``).
     image_size : int, optional
         Side length (px) images are resized to.  Defaults to 224.
     concept_subset : list of str, optional
@@ -730,8 +733,8 @@ class CUBDataset(ConceptDataset):
     label_descriptions : dict, optional
         Mapping from concept name to human-readable description.
     split : {'train', 'val', 'test'}, optional
-        Native CUB partition to keep. ``None`` keeps all partitions and
-        preserves datamodule/native-splitter behavior.
+        Split to keep. ``None`` (default) keeps all samples, as required by
+        ``NativeSplitter``.
     """
 
     cache_keys = ("image_size", "split")
@@ -946,7 +949,7 @@ class CUBDataset(ConceptDataset):
         return split_series[split_lower.str.startswith(split_name)].index.tolist()
 
     def _make_data(self) -> List[dict]:
-        """Build lightweight metadata records kept for LF-CBM-style examples."""
+        """Return the image path and the class label of each sample."""
         return [
             {
                 "img_path": img_path,

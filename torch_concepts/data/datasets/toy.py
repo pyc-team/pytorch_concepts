@@ -121,10 +121,10 @@ def _toy_problem(n_samples: int = 10, seed: int = 42) -> torch.Tensor:
     torch.manual_seed(seed + 1)
     B = torch.randint(0, 2, (n_samples,), dtype=torch.bool)
 
-    # Column C is true if B is true, randomly true/false if B is false
+    # Column C is the negation of B
     C = ~B
 
-    # Column D is true if A or C is true, randomly true/false if both are false
+    # Column D is true if both A and C are true
     D = A & C
 
     # Combine all columns into a matrix
@@ -178,8 +178,7 @@ class ToyDataset(ConceptDataset):
         Root directory to store/load the dataset files. If None, defaults to
         '~/.cache/pyc/{dataset_name}' (or '$PYC_CACHE/{dataset_name}'). Default: None
     seed : int, optional
-        Random seed for reproducible data *generation* (also determines the
-        on-disk cache filename). Default: 42
+        Random seed of the data generation. Default: 42
     n_gen : int, optional
         Number of samples to generate. Default: 10000
     concept_subset : list of str, optional
@@ -190,20 +189,18 @@ class ToyDataset(ConceptDataset):
     ----------
     input_data : torch.Tensor
         Input features tensor of shape (n_samples, n_features).
-    concepts : torch.Tensor
-        Concepts and tasks tensor of shape (n_samples, n_concepts + n_tasks).
-        Note: This includes both concepts and tasks concatenated.
+    concepts : AnnotatedTensor
+        Values of the concepts and of the task, of shape (n_samples, n_concepts).
     annotations : Annotations
         Metadata about concept names, cardinalities, and types.
-    graph : pandas.DataFrame
-        Directed acyclic graph representing concept-to-task relationships.
-        Stored as an adjacency matrix with concept/task names as indices.
+    graph : ConceptGraph
+        Directed acyclic graph over the concepts and the task.
     concept_names : list of str
         Names of all concepts and tasks in the dataset.
     n_concepts : int
         Total number of concepts and tasks (includes both).
-    n_features : tuple or int
-        Dimensionality of input features.
+    n_features : tuple
+        Shape of the input features of one sample.
 
     Examples
     --------
@@ -366,12 +363,12 @@ class CompletenessDataset(ConceptDataset):
     Synthetic dataset with controlled concept (in)completeness.
 
     ``n_concepts`` binary concepts and a binary task ``y`` are generated from
-    Gaussian latents, which an invertible network maps to the input ``x``. So
-    ``y`` is a function of ``x`` (the best accuracy from ``x`` is 1), and any
-    shortfall of the concepts is due to the concepts alone. The first
-    ``observed_fraction * n_concepts`` concepts (rounded half up) are annotated
-    (``C0``, ``C1``, ...); the others are hidden, available in
-    ``hidden_concepts``.
+    Gaussian latents, which an invertible network maps to the input ``x``.
+    Therefore ``y`` is a function of ``x``, and the best accuracy from ``x`` is 1.
+    The first ``observed_fraction * n_concepts`` concepts (rounded half up) are
+    annotated (``C0``, ``C1``, ...). The others are hidden and available in
+    ``hidden_concepts``. The annotated concepts are incomplete when the best
+    accuracy from them is below 1.
 
     Generative process, with ``rho = hidden_observed_corr``::
 
@@ -382,21 +379,24 @@ class CompletenessDataset(ConceptDataset):
         c = 1[z > 0]                       balanced binary concepts
         x = mix(z, e)                      side latents e ~ N(0, I); mix is invertible
         s = concept part + side part
-        y = 1[s > t]                       t: median of s, midway between two values (*)
+        y = 1[s > t]                       t: median of s, midway between two values
 
     Given the concepts, their latents carry no information on each other or on
-    ``y``: a concept predictor's confidence leaks no hidden information.
+    ``y``. The confidence of a concept predictor therefore reveals nothing about the
+    hidden concepts.
 
     The concept part of ``s`` sums linear terms ``a_i c_i`` and pairwise terms
     ``b_ij c_i c_j`` (concepts coded -1/1) with random weights; the side part
     is linear in ``e``. With ``rho = 0`` all terms are uncorrelated and ``s``
     has unit variance, so the importances below are exact shares of the
-    variance of ``s``. Their effect on accuracy is not linear, nor always
-    monotone (with ``rho != 0``, a hidden concept can cancel its partner's
-    effect): measure it with :meth:`bayes_accuracy`. (*) So ``y`` is balanced,
-    within about 0.005 at ``rho = 0``; with ``rho != 0`` and a few concepts,
-    ``s`` takes few values with unequal probabilities, and ``P(y = 1)`` can
-    deviate by a few points.
+    variance of ``s``. Their effect on accuracy is not linear and, with
+    ``rho != 0``, not always monotone, since a hidden concept can cancel the
+    effect of its partner. Use :meth:`bayes_accuracy` to measure it.
+
+    With ``rho = 0``, ``P(y = 1)`` is within about 0.01 of 0.5, unless several
+    configurations of the concepts give the same ``s`` (e.g. two concepts with equal
+    weights). With ``rho != 0`` and few concepts, ``s`` takes few values with unequal
+    probabilities, and ``P(y = 1)`` can deviate from 0.5 by 0.1 or more.
 
     With a fixed ``seed``, changing ``hidden_importance``, ``nonlinearity`` or
     ``side_importance`` changes only ``y``. With ``hidden_importance=None`` and
@@ -416,12 +416,12 @@ class CompletenessDataset(ConceptDataset):
         Fraction of the concepts that is annotated. Default: 1 (complete)
     hidden_importance : float, optional
         Share of the concept part of ``s`` in terms involving a hidden
-        concept: 0 makes the observed concepts complete, 1 makes ``y`` depend
-        on hidden concepts only. None does not split the weights: all concepts
-        matter alike and ``observed_fraction`` only decides which are
-        annotated. Default: None
+        concept. At 0, these terms have zero weight. At 1, the terms involving
+        only observed concepts have zero weight. If None, the weights are drawn
+        in the same way for all concepts, and ``observed_fraction`` only decides
+        which are annotated. Default: None
     nonlinearity : float, optional
-        Share of each part of ``s`` in pairwise terms. At 0, ``y`` is a
+        Share of the concept part of ``s`` in pairwise terms. At 0, ``y`` is a
         threshold of a linear function of the concepts, so a linear
         concept-to-task predictor suffices. Default: 0
     hidden_observed_corr : float, optional

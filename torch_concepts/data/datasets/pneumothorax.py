@@ -44,20 +44,19 @@ def _import_pydicom():
 class PneumothoraxDataset(ConceptDataset):
     """SIIM-ACR chest radiographs with Pneumothorax labels.
 
-    The official SIIM-ACR Pneumothorax Segmentation competition data contains
-    DICOM chest radiographs and run-length encoded segmentation masks. This
-    dataset exposes whether a radiograph contains a pneumothorax as one binary
-    native concept. Image, patient, study, and series identifiers, together
-    with available DICOM demographic and acquisition fields, are retained in
-    :attr:`metadata` rather than treated as concepts.
+    The SIIM-ACR Pneumothorax Segmentation competition on Kaggle provides
+    DICOM chest radiographs with run-length encoded segmentation masks. The
+    dataset has one binary native concept, whether a radiograph contains a
+    pneumothorax. The image, patient, study, and series identifiers and the
+    available demographic and acquisition fields are stored in :attr:`metadata`.
 
-    The original competition image endpoint has been retired. By default,
-    ``download()`` retrieves the stage-1 training and test images from a
-    community DICOM re-host, then obtains ``stage_2_train.csv`` from the
-    competition. Together these form the labeled stage-2 training set.
+    The samples are those of the labeled stage-2 training set, which consists of
+    the stage-1 training and test images. ``download()`` obtains the annotations
+    ``stage_2_train.csv`` from the competition and the images from a public Kaggle
+    dataset that re-hosts them, since the competition no longer distributes them.
     Kaggle credentials and acceptance of the competition rules are required.
-    Matching DICOM files and ``stage_2_train.csv`` may also be supplied
-    manually below ``root/raw``.
+    Alternatively, place the DICOM files and ``stage_2_train.csv`` below
+    ``root/raw``.
 
     Parameters
     ----------
@@ -136,19 +135,12 @@ class PneumothoraxDataset(ConceptDataset):
         return self._annotation_path() is not None and bool(self._dicom_paths())
 
     def maybe_download(self) -> None:
-        """Download only when no usable manually-provided raw data exists."""
+        """Download only if the annotations or the images are missing."""
         if not self._raw_is_complete():
             self.download()
 
     def download(self) -> None:
-        """Download the maintained SIIM-ACR DICOM re-host through KaggleHub.
-
-        The original competition's Cloud Healthcare image endpoint has been
-        retired. This uses a public Kaggle dataset that re-hosts the DICOM
-        images. The competition supplies the stage-2 annotations for both the
-        original training and test images. Files are downloaded directly into
-        ``raw`` so PyC's processed cache remains self-contained.
-        """
+        """Download the annotations and the images to ``raw`` through KaggleHub."""
         kagglehub = _import_kagglehub()
         raw_dir = Path(self.root_dir) / "raw"
         try:
@@ -211,7 +203,6 @@ class PneumothoraxDataset(ConceptDataset):
         if not image_ids:
             raise ValueError("No annotated Pneumothorax image IDs resolve to DICOM files.")
 
-        # Keep DICOM identifiers and patient information separate from concepts.
         metadata = self._read_metadata(image_ids, image_map)
         concepts = pd.DataFrame(
             {"pneumothorax": [labels[image_id] for image_id in image_ids]},
@@ -227,7 +218,6 @@ class PneumothoraxDataset(ConceptDataset):
             os.path.relpath(image_map[image_id], self.root_dir) for image_id in image_ids
         ]
 
-        # Save the prepared data so future loads do not reread every DICOM header.
         os.makedirs(self.root_dir, exist_ok=True)
         with open(self.processed_paths[0], "w") as file:
             file.write("\n".join(image_paths))

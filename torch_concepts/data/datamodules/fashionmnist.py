@@ -13,11 +13,11 @@ from ..utils import concat_datasets, resolve_size
 class ColorFashionMNISTDataModule(ConceptDataModule):
     """DataModule for :class:`ColorFashionMNISTDataset`, with optional distribution shift.
 
-    FashionMNIST's train and test images are coloured separately and appended
-    into one dataset, and the default split follows that boundary: validation is
-    carved out of the train images, and the test split is exactly FashionMNIST's
-    own (10k images). Pass ``coloring_test`` to colour the test images
-    differently: that colouring then appears in the test split only.
+    The train and test images of FashionMNIST are coloured separately and
+    concatenated into one dataset. By default, the test split consists of the 10k
+    FashionMNIST test images, and the validation split is drawn from the train
+    images. Pass ``coloring_test`` to colour the test images differently, which
+    creates a distribution shift between the training and test splits.
 
     Parameters
     ----------
@@ -34,8 +34,8 @@ class ColorFashionMNISTDataModule(ConceptDataModule):
     seed : int, optional
         Random seed for the colour assignment and the split. Default: 42
     splitter : Splitter, optional
-        Splitting strategy. Defaults to a :class:`FixedIndicesSplitter` on
-        FashionMNIST's own train/test boundary.
+        Splitting strategy. Defaults to a :class:`FixedIndicesSplitter` that keeps
+        the train/test partition of FashionMNIST.
     val_size : int or float, optional
         Validation set size, taken from the train images. Default: 0.1
     test_size : int or float, optional
@@ -52,8 +52,9 @@ class ColorFashionMNISTDataModule(ConceptDataModule):
 
     Examples
     --------
-    Tops are red and the rest green while training, the other way round at
-    test time: a model reading the colour instead of the shape fails the test.
+    The first five classes are red and the other five green in training, and the
+    colours are swapped at test time. A model that relies on the colour then fails
+    on the test split.
 
     >>> from torch_concepts.data import ColorFashionMNISTDataModule
     >>> dm = ColorFashionMNISTDataModule(                      # doctest: +SKIP

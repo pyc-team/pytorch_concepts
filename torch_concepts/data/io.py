@@ -32,7 +32,7 @@ def extract_zip(path: str, folder: str):
 
 
 # Refuse archive members that would land outside the destination (CVE-2007-4559);
-# the filter is missing from Python versions before 3.10.12.
+# the filter is missing from older Python versions.
 TAR_FILTER = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
 
 
@@ -102,7 +102,7 @@ class DownloadProgressBar(tqdm):
         Args:
             b: Number of blocks transferred so far (default: 1).
             bsize: Size of each block in bytes (default: 1).
-            tsize: Total size in blocks (default: None).
+            tsize: Total size in bytes (default: None).
         """
         if tsize is not None:
             self.total = tsize
@@ -115,6 +115,9 @@ def download_url(url: str,
                     headers: Optional[Mapping[str, str]] = None,
                     verbose: bool = True):
     r"""Downloads the content of an URL to a specific folder.
+
+    If the file already exists, it is not downloaded again. Returns the path of
+    the file.
 
     Args:
         url (string): The url.
@@ -137,8 +140,8 @@ def download_url(url: str,
 
     os.makedirs(folder, exist_ok=True)
 
-    # Written under another name until complete, so that an interrupted download
-    # is not taken for an existing file next time.
+    # Written under another name until complete, so that an incomplete file is
+    # never used as the downloaded one.
     partial = path + ".part"
     request = urllib.request.Request(url, headers=dict(headers or {}))
     with urllib.request.urlopen(request) as response:
@@ -183,12 +186,10 @@ def download_url_wget(
     dest: str,
     headers: Optional[Mapping[str, str]] = None,
 ) -> None:
-    """Download *url* to *dest*.
+    """Download *url* to *dest*, resuming a partial download.
 
-    Uses ``wget --continue`` when available (handles large files and
-    network interruptions much better than urllib).  Falls back to a
-    pure-Python streaming download with ``Range`` resume support. ``headers``
-    are sent with either implementation when provided.
+    Uses ``wget --continue`` when available, and otherwise ``urllib`` with a
+    ``Range`` request. ``headers`` are sent in both cases.
     """
     if wget_available():
         import subprocess

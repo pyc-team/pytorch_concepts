@@ -34,12 +34,11 @@ class HAM10000DataModule(ConceptDataModule):
 
     Handles data loading, splitting, and batching for the HAM10000 dataset.
 
-    HAM10000 ships no official split, and 1,956 of its 7,470 lesions are
-    photographed more than once -- 45% of all images. An image-level split
-    therefore puts the same physical lesion in both train and test. The
-    default splitter groups by ``lesion_id`` so a lesion never spans two
-    splits. Pass an explicit splitter, such as
-    :class:`~torch_concepts.data.splitters.RandomSplitter`, to opt out.
+    HAM10000 has no official split, and 1,956 of its 7,470 lesions have more
+    than one image (45% of all images). The default splitter assigns all images
+    of a lesion to the same split. An image-level splitter, such as
+    :class:`~torch_concepts.data.splitters.RandomSplitter`, can put images of
+    the same lesion in both train and test.
 
     .. note::
         The grouped split does not stratify by ``diagnosis``, which is highly
@@ -82,7 +81,7 @@ class HAM10000DataModule(ConceptDataModule):
     >>> dm.setup()  # doctest: +SKIP
     >>> train_loader = dm.train_dataloader()  # doctest: +SKIP
 
-    Opt out of lesion grouping:
+    Split by image:
 
     >>> from torch_concepts.data.splitters import RandomSplitter
     >>>

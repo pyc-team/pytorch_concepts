@@ -244,7 +244,7 @@ class AWA2Dataset(ConceptDataset):
     Parameters
     ----------
     root : str, optional
-        Root directory where the dataset is stored.
+        Root directory where the dataset is stored or will be downloaded.
         Defaults to ``~/.cache/pyc/awa2`` (or ``$PYC_CACHE/awa2``).
     image_size : int, optional
         Side length (px) to resize images to.  Default: 224.
@@ -301,7 +301,7 @@ class AWA2Dataset(ConceptDataset):
             "Features/ResNet101/AwA2-filenames.txt",
             "Features/ResNet101/AwA2-labels.txt",
 
-            # NOTE: We are not checking if each folder contains all images. Be sure that JPEG images are contained in each class folder.
+            # NOTE: only the existence of the class folders is checked, not their content.
             *[f"JPEGImages/{x}" for x in CLASS_NAMES],
         ]
 
@@ -316,11 +316,8 @@ class AWA2Dataset(ConceptDataset):
     def download(self):
         """Download raw AwA2 data from official sources.
 
-        Each zip is verified with ``zipfile.testzip()`` after download.  If the
-        CRC check fails the corrupted file is deleted and re-downloaded from
-        scratch (up to ``_MAX_RETRIES`` times).  When ``wget`` is available it
-        is preferred over urllib because it handles large files, retries, and
-        resume much more reliably.
+        Each archive is verified after download. A corrupted archive is deleted
+        and downloaded again, up to three attempts in total.
         """
         _MAX_RETRIES = 3
         Path(self.root).mkdir(parents=True, exist_ok=True)

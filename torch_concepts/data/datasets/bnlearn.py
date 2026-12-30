@@ -31,10 +31,29 @@ def _import_bnlearn():
         ) from exc
 
 class BnLearnDataset(ConceptDataset):
-    """Dataset class for the Asia dataset from bnlearn.
+    """Synthetic dataset sampled from a Bayesian network of the bnlearn repository.
 
-    This dataset represents a small expert system that models the relationship
-    between traveling to Asia, smoking habits, and various lung diseases.
+    Every node of the network is a concept: binary if it has two states,
+    categorical otherwise. A binary concept is 1 when the node is in the first of
+    its two states, in the order of the network file. The inputs are the embeddings
+    of the sampled states, computed with an autoencoder. The concept graph is the
+    structure of the network.
+
+    Requires the ``bnlearn`` package.
+
+    Args:
+        name: Name of the network. ``'asia'``, ``'alarm'``, ``'andes'``, ``'sachs'`` and
+            ``'water'`` are loaded through the ``bnlearn`` package, which may download
+            them on first use. Any other name is downloaded from
+            https://www.bnlearn.com/bnrepository.
+        root: Root directory to store/load the dataset. If None, defaults to
+            ``~/.cache/pyc/<name>`` (or ``$PYC_CACHE/<name>``).
+        seed: Random seed for data generation and autoencoder training.
+        n_gen: Number of samples to generate.
+        concept_subset: Subset of concepts to use. If None, uses all concepts.
+        label_descriptions: Dictionary mapping concept names to descriptions.
+        autoencoder_kwargs: Keyword arguments of
+            :class:`~torch_concepts.data.preprocessing.autoencoder.AutoencoderTrainer`.
     """
 
     cache_keys = ("name", "seed", "n_gen", "autoencoder_kwargs")
@@ -173,8 +192,8 @@ class BnLearnDataset(ConceptDataset):
 
     def load(self):
         embeddings, concepts, annotations, graph = self.load_raw()
-        # bnlearn numbers states by their order in the network, so the first state
-        # of a binary node ('yes', 'True') is 0; a binary concept reads 1 as that state.
+        # bnlearn numbers the states by their order in the network. The first state
+        # of a binary node (e.g. 'yes') is 0 there and 1 in the binary concept.
         binary = [n for n, t in zip(annotations.labels, annotations.types) if t == 'binary']
         concepts[binary] = 1 - concepts[binary]
         return embeddings, concepts, annotations, graph

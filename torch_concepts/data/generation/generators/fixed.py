@@ -5,22 +5,24 @@ from torch_concepts.data.generation.base.generator import Generator
 
 
 class FixedConceptGenerator(Generator):
-    """Return a predefined concept vocabulary, ignoring the dataset.
+    """Return a predefined set of concepts, ignoring the dataset.
 
-    Use it when the vocabulary comes from domain expertise or a published
-    paper rather than from a model.
+    Use it when the concepts are known, for example from domain expertise or a
+    published paper.
 
     Parameters
     ----------
     labels : list of str
         Concept names.
     states : list of list of str, optional
-        State names per concept. None assume binary concepts.
+        State names per concept.
     cardinalities : list of int, optional
-        Cardinality per concept. None assume binary concepts.
+        Number of states per concept, 1 for binary and continuous concepts. If
+        None, inferred from ``states``.
     types : list of str, optional
-        ``'binary'``, ``'categorical'``, or ``'continuous'`` per concept.
-        None assume binary concepts.
+        ``'binary'``, ``'categorical'``, or ``'continuous'`` per concept. If
+        None, inferred from the cardinalities. With only ``labels``, every
+        concept is binary.
 
     Examples
     --------
@@ -55,5 +57,5 @@ class FixedConceptGenerator(Generator):
         )
 
     def generate(self, **kwargs: Any) -> Annotations:
-        """Return the predefined vocabulary, ignoring every argument."""
+        """Return the predefined concepts, ignoring every argument."""
         return self.annotations

@@ -1,9 +1,8 @@
 """
 Backbone utilities for feature extraction.
 
-- :class:`Backbone` — abstract base holding all modality-independent logic:
-  device resolution, freeze semantics, cache filename, common properties,
-  and the per-source loader registry. Not instantiable directly.
+- :class:`Backbone` — abstract base class, with the logic shared by all
+  modalities.
 - :class:`ImageBackbone` — image embeddings. Built-in sources:
   ``'torchvision'`` (ResNet, VGG, EfficientNet, DenseNet) and
   ``'huggingface'`` (DINOv2, ViT, ...).
@@ -11,12 +10,12 @@ Backbone utilities for feature extraction.
   ``'huggingface'`` (``AutoTokenizer`` + ``AutoModel``), with mean / CLS /
   no pooling.
 
-Extensibility:
+To use other models:
 
-- **per-name** (resnet18 vs resnet50): a string, zero code;
-- **per-family** (resnet vs vgg): one entry in ``_TORCHVISION_FAMILIES``;
-- **per-source** (torchvision vs huggingface vs your own): a registered
-  loader — additive, no library changes::
+- **another model of a supported family** (e.g. resnet18 or resnet50): pass its
+  name;
+- **another torchvision family**: add one entry to ``_TORCHVISION_FAMILIES``;
+- **another source** (e.g. your own models): register a loader::
 
       @ImageBackbone.register_source("mylab")
       def _load_mylab(name, device):
@@ -27,9 +26,8 @@ Extensibility:
 
       backbone = ImageBackbone("my-model-v2", source="mylab")
 
-- **per-modality** (image vs text): a :class:`Backbone` subclass; freezing,
-  device handling, caching and ``precompute_embeddings`` compatibility are
-  inherited.
+- **another modality** (e.g. audio): subclass :class:`Backbone`, define its own
+  ``_loaders = {}`` and set ``self._source``, as :class:`TextBackbone` does.
 """
 import torch
 import torch.nn as nn
@@ -65,8 +63,9 @@ class BackboneSpec(NamedTuple):
 def _resolve_device(device: Optional[str] = None) -> torch.device:
     """Resolve device with auto-detection if None.
 
-    Auto-detection priority: CUDA > CPU. MPS is not supported due to
-    compatibility issues with torchvision transforms and HuggingFace models.
+    Auto-detection priority: CUDA > CPU. MPS is never selected automatically,
+    due to compatibility issues with torchvision transforms and HuggingFace
+    models.
 
     Parameters
     ----------
@@ -80,7 +79,7 @@ def _resolve_device(device: Optional[str] = None) -> torch.device:
 
     Warnings
     --------
-    If MPS is available and selected, a warning is raised and CPU is used instead.
+    If ``device`` is None and only MPS is available, a warning is raised and CPU is used.
     """
     if device is None:
         if torch.cuda.is_available():
@@ -98,9 +97,7 @@ def _resolve_device(device: Optional[str] = None) -> torch.device:
 
 
 def _is_huggingface_model(name: str) -> bool:
-    """Heuristic used by ``source='auto'``: a '/' or a known keyword in the
-    name means HuggingFace. Pass an explicit ``source`` to bypass it (e.g.
-    for new HuggingFace families whose names carry no known keyword).
+    """Heuristic used by ``source='auto'`` to recognise HuggingFace models.
 
     Detection is based on:
     1. Presence of '/' in the name (e.g., 'facebook/dinov2-base')
@@ -129,10 +126,7 @@ def _load_huggingface_model(
     name: str,
     device: torch.device
 ) -> Tuple[nn.Module, object]:
-    """Load a HuggingFace model and its AutoImageProcessor..
-
-    Supported model families:
-    - DINOv2 (facebook/dinov2-base, facebook/dinov2-large)
+    """Load a HuggingFace model and its AutoImageProcessor.
 
     Parameters
     ----------
@@ -171,7 +165,7 @@ def _load_torchvision_model(
     """Load a torchvision model as a headless feature extractor
     together with its preprocessing transforms.
 
-    Supported model families are in _TORCHVISION_FAMILIES:
+    Supported model families are in ``_TORCHVISION_FAMILIES``.
 
     Parameters
     ----------
@@ -213,12 +207,9 @@ class Backbone(nn.Module):
     """
     Abstract base class for feature-extraction backbones.
 
-    Holds all modality-independent logic; subclasses only choose sources
-    and, if needed, override :meth:`forward`. Not instantiable directly —
-    use :class:`ImageBackbone`, :class:`TextBackbone`, or your own
-    subclass. To support a new *source* of models within an existing
-    modality, register a loader instead of subclassing (see the module
-    docstring).
+    Cannot be instantiated: use :class:`ImageBackbone`, :class:`TextBackbone`,
+    or your own subclass. To load image or text models from a new source, register
+    a loader with :meth:`register_source` (example in the module docstring).
 
     Parameters
     ----------
@@ -237,7 +228,7 @@ class Backbone(nn.Module):
         mode. Pass ``freeze=False`` to fine-tune.
     """
 
-    _loaders: dict = {}  # per-source loaders; each subclass has its own dict
+    _loaders: dict = {}  # per-source loaders; each subclass must define its own dict
 
     def __init__(self, name: str, device: Optional[str] = None, freeze: bool = True):
         if type(self) is Backbone:
@@ -260,8 +251,6 @@ class Backbone(nn.Module):
 
         The decorated function must have signature
         ``loader(name: str, device: torch.device) -> BackboneSpec``.
-        Registration is additive: user code can add sources without
-        modifying the library.
         """
         def decorator(fn: Callable) -> Callable:
             cls._loaders[source] = fn
@@ -296,19 +285,14 @@ class Backbone(nn.Module):
     def train(self, mode: bool = True):
         """Set train mode, but keep a frozen backbone in eval.
 
-        A frozen backbone is a fixed feature extractor, so its BatchNorm
-        running statistics and Dropout must stay fixed even when a parent
-        module (or Lightning at the start of each epoch) switches to train
-        mode. Unfrozen backbones behave like a normal ``nn.Module``.
+        The BatchNorm statistics and Dropout of a frozen backbone stay fixed even
+        when a parent module switches to train mode.
         """
         return super().train(mode and not self.frozen)
 
     @property
     def device(self) -> torch.device:
         """The device this backbone currently lives on.
-
-        Read from the parameters so it stays correct when a parent model
-        (e.g. Lightning) moves the module after construction.
 
         Returns
         -------
@@ -333,9 +317,10 @@ class Backbone(nn.Module):
     def processor(self):
         """The preprocessing transform/processor for this backbone.
 
-        For HuggingFace models, this is an AutoImageProcessor.
-        For torchvision models, this is a transforms.Compose pipeline.
-        For text, this can be a tokenizer.
+        For HuggingFace image models, this is the processor loaded by
+        AutoImageProcessor. For torchvision models, these are the transforms
+        associated with the pretrained weights. For text models, this is the
+        tokenizer.
 
         Returns
         -------
@@ -367,9 +352,10 @@ class ImageBackbone(Backbone):
     Image feature-extraction backbone.
 
     Accepts a tensor of shape ``(B, C, H, W)`` or ``(C, H, W)``, or a list
-    of PIL Images; returns embeddings of shape ``(B, out_features)`` (a
-    single 3D image is squeezed back to ``(out_features,)``). HuggingFace
-    models return the CLS token; torchvision models the pooled features.
+    of PIL Images. Returns embeddings of shape ``(B, out_features)``. For a single
+    ``(C, H, W)`` image the shape is ``(out_features,)`` with torchvision models
+    and ``(1, out_features)`` with HuggingFace models. The embedding is the CLS
+    token for HuggingFace models and the pooled features for torchvision models.
 
     Parameters
     ----------
@@ -462,18 +448,18 @@ class TextBackbone(Backbone):
     """
     Text embedding backbone.
 
-    Accepts a string or a list of strings. Pooling of the per-token hidden
-    states is applied by this class, uniformly across sources:
+    Accepts a string or a list of ``B`` strings. The embeddings of the ``T``
+    tokens of each text are pooled according to ``pooling``:
 
-    - ``'mean'`` (default): attention-mask-weighted mean — the standard
-      recipe for sentence embeddings. Output ``(B, out_features)``.
+    - ``'mean'`` (default): mean over the tokens, without the padding. Output
+      ``(B, out_features)``.
     - ``'cls'``: first-token ([CLS]) embedding. Output ``(B, out_features)``.
-    - ``'none'``: unpooled ``(B, T, out_features)`` — the hook for
-      token-level pipelines. Not usable with ``precompute_embeddings``
-      caching (T varies per batch).
+    - ``'none'``: one embedding per token. Output ``(B, T, out_features)``. Not
+      usable with ``precompute_embeddings`` caching (T varies per batch).
 
-    A single input string is squeezed to ``(out_features,)``. A custom text
-    source's ``embed`` must return ``(hidden_states, attention_mask)``.
+    For a single string, the output has no ``B`` dimension. The ``embed``
+    function of a custom text source must return
+    ``(hidden_states, attention_mask)``.
 
     Parameters
     ----------

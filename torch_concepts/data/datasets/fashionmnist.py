@@ -1,7 +1,7 @@
 """FashionMNIST clothes, tinted with one colour each.
 
-The images come from ``torchvision.datasets.FashionMNIST``, which downloads and
-caches the raw files, so nothing extra is written to disk.
+The raw files are downloaded and cached by ``torchvision.datasets.FashionMNIST``,
+and no processed files are written to disk.
 """
 import os
 from typing import List, Mapping, Optional, Sequence, Tuple, Union
@@ -34,9 +34,9 @@ class ColorFashionMNISTDataset(ConceptDataset):
         ``clothing``: 10-way categorical, the item (``FashionMNIST.classes``).
         ``color``: categorical over ``colors``, the tint of the item.
 
-    Whether the colour depends on the item is up to ``coloring``, and is
-    deliberately *not* in the concept graph: an item-to-colour map in training
-    and another at test time builds a distribution shift.
+    The dependence of the colour on the item is set by ``coloring`` and is not
+    recorded in the concept graph. Different colourings of the train and test
+    splits create a distribution shift.
 
     Args:
         root: Directory FashionMNIST is downloaded to. Defaults to

@@ -22,10 +22,8 @@ logger = logging.getLogger(__name__)
 
 class ToyDAGGenerator:
     """
-    Generator for toy datasets based on DAG structure and conditional probability tables.
-    
-    This class generates synthetic data by sampling from a Bayesian Network defined
-    by a DAG structure and conditional probability tables.
+    Sample synthetic data from a Bayesian network, defined by a directed acyclic
+    graph (DAG) and conditional probability tables (CPTs).
     """
     
     def __init__(
@@ -44,12 +42,15 @@ class ToyDAGGenerator:
             cardinalities: Dictionary mapping variable names to their cardinality
                           (e.g., {'v1': 2, 'v2': 3, 'v3': 2})
             dag: List of edges representing the DAG (e.g., [('v1', 'v2'), ('v2', 'v3')])
-            conditional_probs: Dictionary mapping child nodes to conditional probability tables.
+            conditional_probs: Dictionary of conditional probability tables.
                               For a child with single parent, use key (parent, child) with shape
                               (child_cardinality, parent_cardinality).
                               For a child with multiple parents, use key (child,) with shape
-                              (child_cardinality, parent1_cardinality, parent2_cardinality, ...).
+                              (child_cardinality, parent1_cardinality, parent2_cardinality, ...),
+                              with the parents in the order of their edges in ``dag``.
                               Each CPT should sum to 1.0 along the first (child) dimension.
+                              For a root variable, use key (root,) with shape (root_cardinality,).
+                              A root without a table is sampled uniformly.
             seed: Random seed for reproducibility
         """
         self.variables = variables
@@ -118,7 +119,7 @@ class ToyDAGGenerator:
                 parent_values = tuple(np.argmax(sample[p]) for p in parents)
                 
                 # Get conditional probability table
-                # Try multi-parent format first, then fall back to single-parent format
+                # The key is either (child,) or, for a single parent, (parent, child)
                 if (var,) in self.conditional_probs:
                     # Multi-parent format: key is (child,)
                     cpt = np.asarray(self.conditional_probs[(var,)])
@@ -178,28 +179,45 @@ class ToyDAGDataset(ConceptDataset):
     and conditional probability tables. It supports:
     - Custom DAG structures
     - Custom conditional probability tables
-    - Optional latent variables (used for embedding generation but not exposed as concepts)
-    - Autoencoder-based embedding generation
+    - Optional latent variables, which affect the inputs but are not concepts
+
+    The inputs are the embeddings of all sampled variables, computed with an autoencoder.
     
     Args:
         variables: List of all variable names in the DAG.
         cardinalities: Dictionary mapping variable names to their cardinality.
         dag: List of edges representing the DAG structure as (parent, child) tuples.
-        conditional_probs: Dictionary mapping variables to their conditional probability tables.
-                          Format: {(parent, child): array} or {(child,): array for multi-parent}
-        root: Root directory to store/load the dataset. If None, creates local folder.
-        seed: Random seed for data generation and reproducibility.
+        conditional_probs: Dictionary of conditional probability tables, as arrays or lists.
+                          The accepted entries are:
+
+                          - ``(parent, child)`` or ``"parent_child"``: table of a child with a
+                            single parent, of shape (child_cardinality, parent_cardinality).
+                          - ``(child,)`` or ``"child"``: table of a child, of shape
+                            (child_cardinality, parent1_cardinality, parent2_cardinality, ...).
+                          - ``"child": {"parent1=0,parent2=1": probs, ...}``: probabilities of
+                            the child states for every combination of parent states.
+                          - ``(root,)`` or ``"root"``: probabilities of a variable without
+                            parents. If omitted, it is sampled uniformly.
+
+                          The parents must be given in the order of their edges in ``dag``.
+                          If None or empty, random tables are drawn with ``seed``.
+        root: Root directory to store/load the dataset. If None, defaults to
+            ``~/.cache/pyc/toy_dag`` (or ``$PYC_CACHE/toy_dag``).
+        seed: Random seed for data generation and autoencoder training.
         n_gen: Total number of samples to generate.
-        target_variable: Name of the target variable (optional, for metadata).
-        latent_variables: List of latent variable names (used for embeddings but hidden from concepts).
+        target_variable: Name of the target variable (optional), kept in the attribute
+            ``target_variable``. It does not change the data, and cannot be a latent
+            variable.
+        latent_variables: List of latent variable names.
         concept_subset: Optional subset of concept labels to use.
         label_descriptions: Optional dict mapping concept names to descriptions.
-        autoencoder_kwargs: Configuration for autoencoder-based feature extraction.
+        autoencoder_kwargs: Keyword arguments of
+            :class:`~torch_concepts.data.preprocessing.autoencoder.AutoencoderTrainer`.
     """
     
     cache_keys = ("variables", "cardinalities", "dag", "conditional_probs",
                   "latent_variables", "n_gen", "seed", "autoencoder_kwargs")
-    cache_ignore = ("target_variable",)  # only checked, not stored
+    cache_ignore = ("target_variable",)  # does not change the stored data
 
     def __init__(
         self,
@@ -263,12 +281,9 @@ class ToyDAGDataset(ConceptDataset):
         variables: List[str], 
         dag: List[Tuple[str, str]]
     ) -> Dict:
-        """Parse and validate conditional probability tables.
-        
-        Supports multiple formats:
-        1. Direct numpy arrays: {(parent, child): array} or {(child,): array}
-        2. Explicit parent states (NEW): {child: {"parent1=0,parent2=1": [probs], ...}}
-        3. String keys: {"parent_child": array}
+        """Convert the conditional probability tables to arrays with tuple keys.
+
+        The accepted formats are described in the class docstring.
         """
         parsed_probs = {}
         
@@ -278,7 +293,7 @@ class ToyDAGDataset(ConceptDataset):
             parents_dict[child].append(parent)
         
         if conditional_probs is None or len(conditional_probs) == 0:
-            # Generate default random CPTs, from the seed: they are part of the data
+            # Generate random CPTs from the seed
             rng = np.random.default_rng(self.seed)
             for child, parents in parents_dict.items():
                 child_card = self.cardinalities[child]
@@ -298,9 +313,9 @@ class ToyDAGDataset(ConceptDataset):
         else:
             # Parse provided CPTs
             for key, value in conditional_probs.items():
-                # Check if this is the new explicit parent states format
+                # Explicit parent states
                 if isinstance(key, str) and key in variables and isinstance(value, dict):
-                    # New format: child: {"parent1=0,parent2=1": [probs], ...}
+                    # child: {"parent1=0,parent2=1": [probs], ...}
                     child = key
                     parents = parents_dict[child]
                     child_card = self.cardinalities[child]
@@ -379,11 +394,11 @@ class ToyDAGDataset(ConceptDataset):
         ]
     
     def download(self):
-        """Download raw data files to root directory."""
+        """No download needed: the data is generated by :meth:`build`."""
         pass  # No external data to download
     
     def build(self):
-        """Build processed dataset from raw files."""
+        """Sample the data, train the autoencoder and save the results to disk."""
         logger.info(f"Generating toy DAG dataset with {self.n_gen} samples...")
         
         # Create generator
@@ -463,7 +478,7 @@ class ToyDAGDataset(ConceptDataset):
         graph.to_hdf(self.processed_paths[3], key="graph", mode="w")
     
     def load_raw(self):
-        """Load raw processed files."""
+        """Load the generated dataset from disk."""
         self.maybe_build()
         
         logger.info(f"Loading dataset from {self.root_dir}")
@@ -472,7 +487,7 @@ class ToyDAGDataset(ConceptDataset):
         annotations = torch.load(self.processed_paths[2], weights_only=False)
         graph = pd.read_hdf(self.processed_paths[3], "graph")
         
-        # Ensure proper column names (for backward compatibility with cached files)
+        # Ensure proper column names
         non_latent_vars = [v for v in self.variables if v not in self.latent_variables]
         if list(concepts.columns) != non_latent_vars:
             concepts.columns = non_latent_vars
@@ -480,7 +495,7 @@ class ToyDAGDataset(ConceptDataset):
         return embeddings, concepts, annotations, graph
     
     def load(self):
-        """Load and optionally preprocess dataset."""
+        """Load the dataset (same as load_raw)."""
         embeddings, concepts, annotations, graph = self.load_raw()
         
         # Add any additional preprocessing here if needed

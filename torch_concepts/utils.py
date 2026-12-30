@@ -17,13 +17,16 @@ from pytorch_lightning import seed_everything as pl_seed_everything
 def ensure_list(value: Any) -> List:
     """
     Ensure a value is converted to a list. If the value is iterable (but not a
-    string or dict), converts it to a list. Otherwise, wraps it in a list.
+    string), converts it to a list. Otherwise, wraps it in a list.
 
     Args:
-        value: Any value to convert to list.
+        value: Any value to convert to list, except a dict.
 
     Returns:
         List: The value as a list.
+
+    Raises:
+        TypeError: If the value is a dict.
 
     Examples:
         >>> ensure_list([1, 2, 3])
@@ -78,9 +81,9 @@ def resolve_hf_token() -> Optional[str]:
 def seed_everything(seed: int, workers: bool = True) -> int:
     """Set random seeds across all libraries for reproducibility.
     
-    Enhanced wrapper around PyTorch Lightning's seed_everything that also sets
-    PYTHONHASHSEED environment variable for complete reproducibility, including
-    Python's hash randomization.
+    Calls PyTorch Lightning's seed_everything and also sets the PYTHONHASHSEED
+    environment variable. The latter fixes Python's hash randomization only in the
+    processes started afterwards, not in the current one.
     
     Sets seeds for:
     - Python's random module
@@ -100,7 +103,6 @@ def seed_everything(seed: int, workers: bool = True) -> int:
         >>> import torch_concepts as tc
         >>> tc.seed_everything(42)
         42
-        >>> # All random operations are now reproducible
     """
     os.environ['PYTHONHASHSEED'] = str(seed)
     return pl_seed_everything(seed, workers=workers)
@@ -215,15 +217,19 @@ def compute_temperature(epoch, num_epochs):
 
 def numerical_stability_check(cov, device, epsilon=1e-6):
     """
-    Check for numerical stability of covariance matrix.
-    If not stable (i.e., not positive definite), add epsilon to diagonal.
+    Make a covariance matrix symmetric and positive definite.
 
-    Parameters:
-    cov (Tensor): The covariance matrix to check.
-    epsilon (float, optional): The value to add to the diagonal if the matrix is not positive definite. Default is 1e-6.
+    The matrix is averaged with its transpose. As long as it is not positive
+    definite, ``epsilon`` is added to its diagonal and then doubled.
+
+    Args:
+        cov (Tensor): Covariance matrix of shape (n, n), or a batch of them of
+            shape (batch, n, n).
+        device: Device of ``cov``.
+        epsilon (float, optional): First value added to the diagonal. Default is 1e-6.
 
     Returns:
-    Tensor: The potentially adjusted covariance matrix.
+        Tensor: The adjusted covariance matrix.
     """
     num_added = 0
     if cov.dim() == 2:

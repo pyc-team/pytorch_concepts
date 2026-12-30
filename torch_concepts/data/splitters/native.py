@@ -1,7 +1,7 @@
-"""Standard data splitting for train/validation/test splits.
+"""Native data splitting for train/validation/test splits.
 
-This module provides StandardSplitter for dividing datasets into
-standard train/val/test splits provided by the dataset authors.
+This module provides NativeSplitter for dividing datasets into
+the train/val/test splits provided by the dataset authors.
 """
 
 from typing import Union
@@ -19,10 +19,10 @@ class NativeSplitter(Splitter):
     """Native splitting strategy for datasets.
     
     Divides a dataset into train, validation, and test splits based on
-    native splits provided by the dataset authors (e.g. CelebA, CUB): the
-    dataset's ``split_mapping`` processed file labels each row ``'train'``,
-    ``'val'``/``'valid'``/``'validation'`` or ``'test'`` (any case). The split
-    takes no sizes and involves no randomness.
+    native splits provided by the dataset authors (e.g. CelebA, CUB). The splits
+    are read from the ``split_mapping`` processed file of the dataset, which labels
+    each row ``'train'``, ``'val'``/``'valid'``/``'validation'`` or ``'test'`` (any
+    case).
 
     Example:
         >>> from torch_concepts.data import CelebADataset, ToyDataset
@@ -42,14 +42,12 @@ class NativeSplitter(Splitter):
     def __init__(
         self
     ):
-        """Initialize the NativeSplitter. It takes no arguments: the split
-        is the one shipped with the dataset."""
+        """Initialize the NativeSplitter."""
         super().__init__()
 
     def split(self, dataset: ConceptDataset) -> None:
-        # The split is read from the dataset, so it is read again for each one: a
-        # NativeSplitter shared between datamodules (as a default argument is)
-        # must not hand them the first one's indices.
+        # Read the split at every call: one NativeSplitter may be shared by several
+        # datamodules, e.g. as a default argument.
         return self.fit(dataset)
 
     def fit(self, dataset: ConceptDataset) -> None:

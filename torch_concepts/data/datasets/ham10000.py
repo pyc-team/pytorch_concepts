@@ -33,8 +33,7 @@ DIAGNOSIS_STATES = {
     "nv": "melanocytic nevus",
     "vasc": "vascular lesion",
 }
-# ``dx_type``: how that diagnosis was confirmed. Available in ``metadata``
-# rather than as a concept, since it describes the label, not the lesion.
+# ``dx_type``: how the diagnosis was confirmed. Available in ``metadata``.
 DX_TYPE_STATES = {
     "histo": "histopathology",
     "follow_up": "follow-up examination",
@@ -49,7 +48,7 @@ RAW_FILENAMES = (
 DATAVERSE_FILENAMES = {
     "HAM10000_images_part_1.zip": "HAM10000_images_part_1.zip",
     "HAM10000_images_part_2.zip": "HAM10000_images_part_2.zip",
-    # The current official release calls this comma-separated source file .tab.
+    # A comma-separated file, named .tab in the Dataverse release.
     "HAM10000_metadata.tab": "HAM10000_metadata.csv",
 }
 DATAVERSE_HEADERS = {
@@ -61,12 +60,22 @@ class HAM10000Dataset(ConceptDataset):
     """HAM10000 dermoscopic skin-lesion dataset.
 
     HAM10000 contains 10,015 dermoscopic images in seven diagnostic categories.
-    This implementation exposes ``diagnosis``, ``age``, ``sex``, and
-    ``localization`` as native concepts; task selection is deliberately left to
-    the user or model. HAM10000 has no native fine-grained visual concept
-    annotations. Missing metadata is preserved rather than imputed, while
-    ``image_id``, ``lesion_id``, and ``dx_type`` remain available in
-    :attr:`metadata`.
+    The native concepts are ``diagnosis``, ``age``, ``sex``, and
+    ``localization``. The dataset has no annotations of visual concepts. Missing
+    concept values are NaN. The columns ``image_id``, ``lesion_id``, and
+    ``dx_type`` are available in :attr:`metadata`.
+
+    The files are downloaded from Harvard Dataverse on first use.
+
+    Parameters
+    ----------
+    root : str, optional
+        Root directory where the dataset is stored or will be downloaded.
+        Default: ``None`` (``~/.cache/pyc/ham10000``, or ``$PYC_CACHE/ham10000``).
+    image_size : int, optional
+        Side length (px) images are resized to. Default: 224.
+    concept_subset : list of str, optional
+        Subset of concept names to retain. Default: ``None`` (all four).
     """
 
     cache_keys = ("image_size",)
@@ -108,7 +117,7 @@ class HAM10000Dataset(ConceptDataset):
         ]
 
     def download(self) -> None:
-        """Discover and download the required files from Harvard Dataverse."""
+        """Download the images and the metadata from Harvard Dataverse."""
         query = urlencode({"persistentId": PERSISTENT_ID})
         api_url = f"{DATAVERSE_URL}/api/datasets/:persistentId/?{query}"
         with urlopen(Request(api_url, headers=DATAVERSE_HEADERS)) as response:

@@ -3,18 +3,17 @@ from torch_concepts.tensor import AnnotatedTensor
 
 
 class SigmoidCalibrator(Calibrator):
-    """Map raw annotation scores through a scaled sigmoid function.
+    """Map raw annotation scores to ``sigmoid(scale * scores + bias)``.
 
-    ``scale`` controls the steepness of the mapping and ``bias`` shifts its
-    midpoint. With ``standardize=True``, each concept's scores are first
-    rescaled to zero mean and unit variance across the calibrated samples, so
-    that concepts whose raw scores sit on different baselines (as CLIP
-    similarities do) become comparable. With ``center=True``, each sample's
-    mean score across concepts is subtracted beforehand, removing an offset that
-    depends on the sample alone and is shared by every concept (as in raw CLIP
-    similarities); it suits many unrelated concepts, since with few related ones
-    it also removes their shared signal. The annotation metadata is preserved
-    on the calibrated tensor.
+    The scores can first be normalized in two ways, applied in this order:
+
+    - ``center=True`` subtracts from the scores of each sample their mean over the
+      concepts. This removes an offset shared by all concepts of a sample, as found
+      in raw CLIP similarities. With few, related concepts it also removes the
+      signal they share.
+    - ``standardize=True`` rescales the scores of each concept to zero mean and unit
+      variance over the samples. Concepts whose raw scores have different baselines,
+      as with CLIP similarities, then become comparable.
 
     Examples
     --------

@@ -48,9 +48,9 @@ class ConceptDataModule(LightningDataModule):
 
     1. **Data splitting**: Train/validation/test splits using configurable splitters
     2. **Data scaling**: Optional normalization through configurable scalers
-    3. **DataLoader creation**: Efficient data loading with proper configurations
+    3. **DataLoader creation**: One DataLoader per split
 
-    Backbone embedding precomputation is a separate, explicit step: call
+    To train on the embeddings of a frozen backbone, call
     :meth:`precompute_embeddings` with a :class:`~torch_concepts.Backbone` before
     ``setup()``. Embeddings are cached to disk and reloaded on subsequent runs.
 
@@ -58,46 +58,48 @@ class ConceptDataModule(LightningDataModule):
     ----------
     dataset : ConceptDataset
         Complete dataset to be split and processed.
-    val_size : float, optional
-        Validation set fraction (0.0 to 1.0). Default is 0.1.
-    test_size : float, optional
-        Test set fraction (0.0 to 1.0). Default is 0.2.
+    val_size : float or int, optional
+        Validation set size, as a fraction of the dataset (float) or a number of
+        samples (int). Used only when ``splitter`` is None. Default is 0.1.
+    test_size : float or int, optional
+        Test set size, given in the same way. Default is 0.2. For a
+        :class:`DynamicConceptDataset`, both sizes refer to series or, when
+        splitting in time, to window starts.
     batch_size : int, optional
         Mini-batch size for DataLoaders. Default is 64.
     max_samples : int or None, optional
-        If set, subsample the dataset down to ``max_samples`` rows (chosen
-        uniformly at random, seeded by ``seed``) at construction — everything
-        downstream (embedding precomputation, splitting, loaders) sees only
-        the subset. A :class:`FixedIndicesSplitter`'s indices are remapped onto
-        the surviving rows, so an explicit split keeps its meaning; a
-        :class:`NativeSplitter`, which reads its indices from disk at ``fit``
-        time, cannot be remapped and is rejected. Useful for quick runs and
-        examples. Default is None (use all samples).
+        If set, the dataset is reduced at construction to ``max_samples`` rows,
+        drawn uniformly at random with ``seed``. The reduction is made in place,
+        and a dataset can be reduced only once. The indices of a
+        :class:`FixedIndicesSplitter` are remapped to the remaining rows. A
+        :class:`NativeSplitter` cannot be combined with ``max_samples``.
+        Default is None (use all samples).
     scalers : Mapping or None, optional
-        Unfitted scaler prototypes for data normalization, keyed by
-        ``'input'`` and/or ``'concepts'``. :meth:`setup` fits them on the
-        **training split only** and stores the fitted scalers on
-        ``dataset.scalers``; the underlying data (``input_data``/``concepts``)
-        is never modified. A ``'concepts'`` scaler applies to the *continuous*
-        concepts only — binary and categorical concepts are class labels and
-        are never scaled. If None, no scaling is applied. Default is None.
+        Unfitted scalers for data normalization, keyed by ``'input'`` and/or
+        ``'concepts'``. :meth:`setup` fits them on the **training split only**
+        and stores them in ``dataset.scalers``. The data of the dataset is not
+        modified. A ``'concepts'`` scaler applies to the *continuous* concepts
+        only. If None, no scaling is applied. Default is None.
     splitter : object or None, optional
         Custom splitter for train/val/test splits. Must implement a
         ``split(dataset)`` method that sets ``train_idxs``, ``val_idxs``,
-        and ``test_idxs`` attributes. If None, uses RandomSplitter with
-        the specified ``val_size`` and ``test_size``; for a
-        :class:`DynamicConceptDataset`, InductiveSplitter (by series) or, with
-        ``flatten_series=False`` or a single series, TransductiveSplitter (in
-        time), so that no step is in two splits. Default is None.
+        and ``test_idxs`` attributes. If None, a RandomSplitter with the given
+        ``val_size`` and ``test_size`` is used. For a
+        :class:`DynamicConceptDataset`, the default is an InductiveSplitter,
+        which splits by series, or a TransductiveSplitter, which splits in time,
+        if the dataset has a single series or ``flatten_series=False``. In both
+        cases, no step of a series belongs to two splits. Default is None.
     workers : int, optional
         Number of subprocesses for data loading. 0 means data will be
         loaded in the main process. Default is 0.
     pin_memory : bool, optional
-        If True, the data loader will copy Tensors into pinned memory
-        before returning them. Useful for GPU training. Default is False.
+        If True, the training DataLoader copies tensors into pinned memory
+        before returning them. It has no effect on the other DataLoaders.
+        Default is False.
     seed : int or None, optional
         Seed controlling the ``max_samples`` subsampling and the train/val/test
-        **split**, passed to the splitter. If None, both are non-deterministic.
+        **split**, passed to the splitter if this has no seed of its own. If None,
+        both are non-deterministic.
         Default is None.
 
     Attributes
@@ -111,11 +113,10 @@ class ConceptDataModule(LightningDataModule):
     testset : Subset or None
         Test subset after setup().
     scalers : dict
-        The scaler prototypes given at construction; :meth:`setup` fits them
-        in place on the training split and stores them on ``dataset.scalers``,
-        keyed the same way. Every batch then ships them under the
-        ``'scalers'`` key (see ``ConceptDataset.collate``) so the learner can
-        scale what it consumes and report metrics back in the original scale.
+        The scalers given at construction, fitted in place by :meth:`setup`.
+        Every batch then contains them under the key ``'scalers'`` (see
+        :meth:`ConceptDataset.collate`). The learner uses them to scale the
+        values and to report metrics in the original scale.
     splitter : object
         The splitter used for data splitting.
 
@@ -169,8 +170,7 @@ class ConceptDataModule(LightningDataModule):
         seed: Optional[int] = None
     ):
         super(ConceptDataModule, self).__init__()
-        # Subsample the dataset down to `max_samples` rows (all downstream
-        # steps — embedding precompute, splitting, loaders — see the subset).
+        # Reduce the dataset to `max_samples` rows.
         # TODO: should this only affect Training or the whole dataset splits?
         if max_samples is not None:
             if isinstance(splitter, NativeSplitter):
@@ -180,8 +180,8 @@ class ConceptDataModule(LightningDataModule):
                     "does not use explicit indices."
                 )
             if dataset.is_subset:
-                # Subsampling happens in place: drawing again would draw from the
-                # earlier rows (or, with as many rows, silently keep them).
+                # Subsampling is in place: a second draw would be taken from the
+                # rows kept by the first.
                 raise ValueError(
                     "This dataset was already subsampled by another datamodule's "
                     "'max_samples': create the dataset again for each datamodule."
@@ -191,12 +191,11 @@ class ConceptDataModule(LightningDataModule):
                 generator = torch.Generator().manual_seed(seed) if seed is not None else None
                 idx = torch.randperm(n, generator=generator)[:max_samples]
                 dataset._subset_rows(idx)
-                # Record this so any cache can be keyed to them (see ``precompute_embeddings``).
+                # Used to name the embedding cache (see ``precompute_embeddings``).
                 dataset.is_subset, dataset.subset_seed = True, seed
                 if isinstance(splitter, FixedIndicesSplitter):
-                    # Its indices name original rows, which subsampling drops and
-                    # renumbers: keep the survivors and move them to their new
-                    # positions, so the split keeps its meaning on the subset.
+                    # Its indices refer to the original rows: keep those still
+                    # present and map them to their new positions.
                     position = {old: new for new, old in enumerate(idx.tolist())}
                     splitter.set_indices(**{
                         split: [position[i] for i in (indices or []) if i in position]
@@ -218,13 +217,13 @@ class ConceptDataModule(LightningDataModule):
         else:
             self.scalers = {}
 
-        # split seed: controls the train/val/test partition
+        # seed of the train/val/test split
         self.seed = seed
 
         # set splitter
         self.trainset = self.valset = self.testset = None
         if splitter is None and isinstance(dataset, DynamicConceptDataset):
-            # Random windows would share steps across splits: split by series, or in time.
+            # Overlapping windows share steps: split by series, or in time.
             self.splitter = (
                 InductiveSplitter(val_size=val_size, test_size=test_size, seed=seed)
                 if dataset.series is not None and dataset.n_series > 1
@@ -237,8 +236,7 @@ class ConceptDataModule(LightningDataModule):
                 seed=seed
             )
         else:
-            # propagate the split seed to seed-aware splitters that weren't
-            # given one explicitly (e.g. a default RandomSplitter() instance).
+            # Pass the seed to splitters that accept one and were built without it.
             if getattr(splitter, "seed", "__unset__") is None:
                 splitter.seed = seed
             self.splitter = splitter
@@ -423,21 +421,18 @@ class ConceptDataModule(LightningDataModule):
 
     def precompute_embeddings(self, backbone, cache: bool = True,
                               cache_dir: Optional[str] = None, force: bool = False) -> None:
-        """Precompute backbone embeddings on the underlying dataset.
+        """Replace the inputs of the dataset by their embeddings under a backbone.
 
-        Explicit preprocessing step — call it *before* :meth:`setup`. Delegates
-        to :meth:`ConceptDataset.precompute_embeddings` with this datamodule's
-        ``batch_size`` and ``workers``. With ``cache=True`` (default) the
-        embeddings are persisted to ``{cache_dir or dataset.root_dir}`` (in the
-        dataset's configuration folder, if it has one) and loaded from there on
-        subsequent calls.
+        Calls :meth:`ConceptDataset.precompute_embeddings` with the
+        ``batch_size`` and ``workers`` of this datamodule. Call it *before*
+        :meth:`setup`.
 
         Parameters
         ----------
         backbone : Backbone
             Feature extractor to run over the dataset.
         cache : bool, default True
-            Persist the embeddings to disk and reuse them across calls.
+            Whether to save the embeddings to disk and reuse them across calls.
         cache_dir : str, optional
             Directory for the cache file. Defaults to the dataset's ``root_dir``.
         force : bool, default False
@@ -457,27 +452,23 @@ class ConceptDataModule(LightningDataModule):
         concept_pipeline: ConceptGenerationPipeline,
         **kwargs,
     ):
-        """Generate and annotate concepts on the underlying dataset.
+        """Generate concepts and attach them to the dataset.
 
-        This is an explicit preprocessing step, parallel to
-        :meth:`precompute_embeddings`. All keyword arguments are forwarded to
-        :meth:`ConceptDataset.generate_concepts`, including generation options
-        and the generated source selected as ``concepts['c']``.
+        Calls :meth:`ConceptDataset.generate_concepts` with the given arguments.
+        Call it *before* :meth:`setup`.
         """
         return self.dataset.generate_concepts(concept_pipeline, **kwargs)
 
     def setup(self, stage: StageOptions = None) -> None:
-        """Prepare the data splits for training, validation, or testing.
+        """Split the dataset and fit the scalers on the training split.
 
-        Called by PyTorch Lightning with 'fit', 'validate', 'test', or
-        'predict' stages. Handles splitting and fitting any configured
-        scalers on the training split.
+        Called by PyTorch Lightning before each stage.
 
         Parameters
         ----------
         stage : {'fit', 'validate', 'test', 'predict'}, optional
-            The stage for which data is being prepared. If None, prepares
-            data for all stages. Default is None.
+            Name of the stage. It has no effect: every stage creates all splits
+            and fits the scalers. Default is None.
         """
         # --------------------------------------
         # Split the dataset into train/val/test
@@ -491,8 +482,7 @@ class ConceptDataModule(LightningDataModule):
         # ----------------------------------
         # Fit scalers on training data only
         # ----------------------------------
-        # Every stage, not only 'fit': a fresh datamodule passed to `trainer.test`
-        # must ship the same (train-split) scalers the model was trained with.
+        # Fitted at every stage, since `trainer.test` may receive a new datamodule.
         if self.scalers is not None:
             for key, scaler in self.scalers.items():
                 # 'input' names the scaler slot, but the dataset stores it as `input_data`.
@@ -571,8 +561,9 @@ class ConceptDataModule(LightningDataModule):
 
         Notes
         -----
-        For training DataLoaders, ``drop_last=True`` is set to ensure
-        consistent batch sizes across iterations.
+        The training DataLoader drops the last incomplete batch
+        (``drop_last=True``). A training set smaller than ``batch_size``
+        therefore yields no batches.
         """
         if split is None:
             dataset = self.dataset
@@ -584,9 +575,7 @@ class ConceptDataModule(LightningDataModule):
         if dataset is None:
             return None
         pin_memory = self.pin_memory if split == 'train' else None
-        # The concept dataset owns batch collation so every batch's ground-truth
-        # concepts arrive as an annotated tensor (see ``ConceptDataset.collate``).
-        # Splits are ``Subset`` wrappers, so read the collate off the base dataset.
+        # Splits are ``Subset`` objects, so take ``collate`` from the dataset itself.
         collate_fn = getattr(self.dataset, 'collate', None)
         return DataLoader(dataset,
                           batch_size=batch_size or self.batch_size,

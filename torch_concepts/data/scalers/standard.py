@@ -46,11 +46,6 @@ class StandardScaler(Scaler):
     Standardizes features by removing the mean and scaling to unit variance:
         z = (x - μ) / σ
     
-    This scaler is useful for:
-    - Normalizing input features before training
-    - Ensuring all features are on the same scale
-    - Improving gradient flow and training stability
-    
     Args:
         axis (Union[int, Tuple], optional): Axis or axes along which to compute
             mean and standard deviation. Typically 0 (across samples) for
@@ -58,7 +53,8 @@ class StandardScaler(Scaler):
             
     Attributes:
         mean (Tensor): Computed mean value(s) from fitted data.
-        std (Tensor): Computed standard deviation(s) from fitted data.
+        std (Tensor): Computed unbiased standard deviation(s) from fitted data,
+            set to 1 for constant features.
         
     Example:
         >>> # Normalize a batch of features
@@ -121,7 +117,8 @@ class StandardScaler(Scaler):
         Args:
             x: Input tensor to standardize.
         Returns:
-            Standardized tensor with zero mean and unit variance.
+            Standardized tensor. Its mean is zero and its variance one only
+            for the data the scaler was fitted on.
         """
         return (x - self.mean) / self.std
 
@@ -135,15 +132,10 @@ class StandardScaler(Scaler):
         return x * self.std + self.mean
 
     def to(self, device) -> "StandardScaler":
-        """Move the fitted mean/std to ``device`` in place.
+        """Move the fitted mean and standard deviation to ``device`` in place.
 
-        Defining ``to`` makes this scaler a Lightning ``_TransferableDataType``
-        (the check is just "has a callable ``to``"), so when the scaler is
-        shipped inside the batch it is moved onto the batch's device by
-        ``transfer_batch_to_device`` — automatically, alongside the inputs and
-        concepts — even though a ``Scaler`` is a plain object, not an
-        ``nn.Module``. Mirrors :meth:`AnnotatedTensor.to`. The scaler is fitted
-        on CPU (from the dataset) and reaches ``transform`` already on-device.
+        PyTorch Lightning calls this method when it moves a batch containing the
+        scaler to the device of the model.
         """
         self.mean = self.mean.to(device)
         self.std = self.std.to(device)

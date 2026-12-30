@@ -1,4 +1,4 @@
-"""Lightning data loading for the official CBIS-DDSM splits."""
+"""DataModule for the CBIS-DDSM dataset."""
 
 from copy import copy
 from typing import Callable, Optional
@@ -15,25 +15,23 @@ from ..utils import resolve_size
 
 
 class CBISDDSMDataModule(ConceptDataModule):
-    """Batch CBIS-DDSM images while preserving official train/test membership.
+    """DataModule for CBIS-DDSM, with the official train/test split.
 
-    Both official CSVs are loaded for the selected abnormality and image
-    product. Validation patients are sampled only from the official training
-    CSV; every observation of a patient stays in the same train/validation
-    split. The official test CSV is used in full. Set ``val_size=0`` to train
-    on the complete official training split. Setup and data loading use the
-    standard :class:`ConceptDataModule` behavior: training drops the final
-    partial batch, and batches follow :meth:`ConceptDataset.collate`'s
-    dictionary format.
+    The official training and test CSVs of the selected abnormality type are
+    loaded. The validation set is drawn from the training CSV by patient, so that
+    all samples of a patient are in the same split. Set ``val_size=0`` to train on
+    the complete official training split.
+
+    See :doc:`/guides/cbis_ddsm` for a description of the dataset.
 
     Args:
         root: Dataset directory, as for :class:`CBISDDSMDataset`.
         abnormality_type: ``"mass"`` or ``"calcification"``.
         image_type: ``"full"``, ``"cropped"``, or ``"mask"``.
-        transform: Image transform shared by all splits. Native images have
-            variable sizes; supply resizing or padding before batching
-            multiple images.
-        concept_subset: Concept labels or annotation group names to retain.
+        transform: Image transform shared by all splits. The images have
+            different sizes, so batches of several images require a transform that
+            resizes or pads them.
+        concept_subset: Names of concepts or of annotation groups to keep.
         val_size: Fraction or number of training patients held out for
             validation. Defaults to 0.1.
         batch_size: Number of images per batch. Defaults to 32.
@@ -41,12 +39,8 @@ class CBISDDSMDataModule(ConceptDataModule):
         seed: Seed for the patient split and optional subsampling.
         **kwargs: Additional :class:`ConceptDataModule` arguments, including
             ``pin_memory``, ``max_samples``, ``scalers``, or a custom
-            ``splitter``. Custom splitters override the official membership;
-            ``max_samples`` subsamples across all splits.
-
-    Native annotations, including the three pathology states and unknown
-    descriptor values, are unchanged. Task-specific label projections belong
-    in the model or example.
+            ``splitter``. A custom splitter replaces the official train/test
+            split. ``max_samples`` subsamples across all splits.
     """
 
     def __init__(
@@ -68,8 +62,7 @@ class CBISDDSMDataModule(ConceptDataModule):
             concept_subset=concept_subset,
         ) for split in ("train", "test")]
 
-        # Keep the dataset's DICOM decoder and row-aligned metadata. Only paths
-        # and annotations are joined; image pixels remain on disk.
+        # Concatenate the image paths, metadata and concepts of the two splits.
         dataset = copy(train)
         dataset.input_data = train.input_data + test.input_data
         dataset.metadata = pd.concat([train.metadata, test.metadata], ignore_index=True)

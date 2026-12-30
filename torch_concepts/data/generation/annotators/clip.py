@@ -54,13 +54,15 @@ def default_state_prompt_formatter(concept_name: str, state_name: str) -> str:
 
 
 class CLIPAnnotator(Annotator):
-    """General CLIP-based annotator for label-free concept supervision.
+    """Annotate images with concepts using a CLIP model.
 
-    The annotator maps an image dataset and an :class:`Annotations` to a
-    tensor of raw sample-level cosine similarities. Binary concepts are
-    represented by their labels; categorical concepts use one text prompt per
-    state. Calibration and filtering are handled by the concept-supervision
-    pipeline.
+    The score of a concept for an image is the cosine similarity between the
+    CLIP embeddings of the image and of a text prompt built from the name of the
+    concept. The output has shape ``(n_samples, n_columns)``, with one column per
+    binary concept and one per state of each categorical concept. The scores are
+    not probabilities. The calibrator of a
+    :class:`~torch_concepts.data.generation.ConceptGenerationPipeline` can map
+    them to [0, 1].
 
     Parameters
     ----------
@@ -73,9 +75,12 @@ class CLIPAnnotator(Annotator):
         Device on which CLIP inference runs. By default CUDA is preferred,
         followed by MPS and CPU.
     input_getter : callable, optional
-        Function used to extract an image from a dataset sample.
+        Function that extracts the image from a dataset sample. The default
+        accepts ``{"inputs": {"x": image}}``, ``{"x": image}``, tuples or lists
+        whose first element is the image, and images.
     prompt_template : str, sequence of str, or callable, optional
-        Template or function applied after concept/state prompt formatting.
+        Template or function applied to the text returned by the formatters
+        below. With several templates, the text embeddings are averaged.
     binary_prompt_formatter : callable, optional
         Converts a binary concept name into prompt text.
     state_prompt_formatter : callable, optional
@@ -90,10 +95,8 @@ class CLIPAnnotator(Annotator):
     --------
     Annotate a small image dataset with binary and categorical concepts.
     Constructing the annotator downloads the Hugging Face model on first use.
-    This example exercises every constructor option; ``input_getter`` is only
-    needed because this dataset stores images under a custom ``"image"`` key.
-    For datasets returning ``{"inputs": {"x": image}}``, ``{"x": image}``,
-    tuples, or images directly, the default getter is sufficient.
+    ``input_getter`` is needed here because the dataset returns its images under
+    the key ``"image"``.
 
     .. code-block:: python
 
@@ -120,13 +123,10 @@ class CLIPAnnotator(Annotator):
             types=["binary", "categorical"],
         )
         annotator = CLIPAnnotator(
-            # Hugging Face model identifier.
             model_name="openai/clip-vit-base-patch32",
-            # Encode two images per CLIP batch.
             batch_size=2,
-            # Extract images from this dataset's custom sample dictionary.
             input_getter=lambda sample: sample["image"],
-            # Add the same text prompt template to every concept/state prompt.
+            # Applied to the prompt of every concept and state.
             prompt_template="a photo of {}",
             binary_prompt_formatter=lambda name: name,
             state_prompt_formatter=lambda name, state: f"{state} {name}",

@@ -3,7 +3,7 @@ from torch_concepts.tensor import AnnotatedTensor
 
 
 class ThresholdAnnotationFilter(FilterAnnotator):
-    """Filter sample-concept scores below a fixed threshold.
+    """Set the scores below a fixed threshold to zero.
 
     Examples
     --------
