@@ -16,7 +16,7 @@ class PneumothoraxDataModule(ConceptDataModule):
     ----------
     root : str, optional
         Root directory where the dataset is stored or downloaded. Default:
-        ``None`` (auto-creates ``./data/pneumothorax``).
+        ``None`` (``~/.cache/pyc/pneumothorax``, or ``$PYC_CACHE/pneumothorax``).
     image_size : int, optional
         Side length (px) to resize images to. Default: 224.
     splitter : Splitter, optional
@@ -39,9 +39,9 @@ class PneumothoraxDataModule(ConceptDataModule):
     Examples
     --------
     >>> from torch_concepts.data import PneumothoraxDataModule
-    >>> dm = PneumothoraxDataModule(root="./data/pneumothorax", batch_size=8, seed=42)
-    >>> dm.setup()
-    >>> train_loader = dm.train_dataloader()
+    >>> dm = PneumothoraxDataModule(root="./data/pneumothorax", batch_size=8, seed=42)  # doctest: +SKIP
+    >>> dm.setup()  # doctest: +SKIP
+    >>> train_loader = dm.train_dataloader()  # doctest: +SKIP
     """
 
     def __init__(

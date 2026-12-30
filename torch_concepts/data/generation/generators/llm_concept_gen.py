@@ -179,21 +179,10 @@ def default_concept_parser(text: str) -> list[ConceptSpec]:
     if not text:
         return []
 
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        data = None
-
-    if isinstance(data, dict):
-        if isinstance(data.get("concepts"), list):
-            data = data["concepts"]
-        else:
-            data = [data]
-
-    if isinstance(data, list):
-        parsed = [_item_to_spec(item) for item in data]
-        parsed = [spec for spec in parsed if spec is not None]
-        if parsed:
+    data = _json_items(text)
+    if data is not None:
+        parsed = [spec for spec in map(_item_to_spec, data) if spec is not None]
+        if parsed or not data:  # an empty JSON list means no concepts
             return parsed
 
     concepts: list[str] = []
@@ -207,10 +196,10 @@ def default_concept_parser(text: str) -> list[ConceptSpec]:
         if line:
             concepts.append(line)
 
-    if len(concepts) <= 1 and "," in text:
+    if len(concepts) == 1 and "," in concepts[0]:
         concepts = [
             concept.strip("\"'` ")
-            for concept in text.split(",")
+            for concept in concepts[0].split(",")
             if concept.strip("\"'` ")
         ]
 
@@ -281,8 +270,29 @@ def concept_specs_to_annotations(concepts: list[Any]) -> Annotations:
 
 
 def _strip_code_fence(text: str) -> str:
-    match = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL | re.I)
+    """The content of the fenced block, if the answer has one (with prose around it)."""
+    match = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL | re.I)
     return match.group(1).strip() if match else text
+
+
+def _json_items(text: str) -> list | None:
+    """The concept items of a JSON answer, or None if ``text`` is not JSON.
+
+    Accepts trailing commas, and several JSON answers one after the other, as
+    ``LiteLLMBackend(repeats=n)`` joins them.
+    """
+    text = re.sub(r",\s*([\]}])", r"\1", text)
+    decoder, items, end = json.JSONDecoder(), [], 0
+    try:
+        while end < len(text):
+            value, end = decoder.raw_decode(text, end)
+            end = len(text) - len(text[end:].lstrip())
+            if isinstance(value, dict):
+                value = value["concepts"] if isinstance(value.get("concepts"), list) else [value]
+            items += value if isinstance(value, list) else [value]
+    except json.JSONDecodeError:
+        return None
+    return items
 
 
 def _item_to_spec(item: Any) -> ConceptSpec | None:

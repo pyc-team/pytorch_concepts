@@ -58,6 +58,8 @@ class CustomSplitter(Splitter):
             the validation split. Defaults to True.
 
     Example:
+        >>> from torch_concepts.data import ToyDataset
+        >>> dataset = ToyDataset(dataset='xor', n_gen=100)
         >>> def by_threshold(dataset, frac=0.2, mask=None):
         ...     n = len(dataset)
         ...     pool = [i for i in range(n) if mask is None or i not in set(mask)]
@@ -70,6 +72,7 @@ class CustomSplitter(Splitter):
         ... )
         >>> splitter.fit(dataset)
         >>> print(splitter.train_len, splitter.val_len, splitter.test_len)
+        72 8 20
     """
 
     def __init__(

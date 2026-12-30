@@ -44,7 +44,6 @@ from .modules.low.predictors.rule import (
     RuleConceptEmbeddingToConcept,
     RuleMemory,
 )
-from .modules.low.predictors.selective import SelectiveLinearConceptToConcept
 from .modules.low.predictors.mix import MixConceptEmbeddingToConcept, \
     MixConceptEmbeddings
 
@@ -86,6 +85,7 @@ from .modules.mid.factors.potential import ParametricPotential
 from .modules.mid.graph.probabilistic_model import ProbabilisticModel
 from .modules.mid.graph.bayesian_network import BayesianNetwork
 from .modules.mid.graph.markov_network import MarkovNetwork
+from .modules.mid.graph.dynamic_bayesian_network import DynamicBayesianNetwork
 from .modules.mid.graph.plot import plot_pgm
 from .modules.mid.variable import Variable, ConceptVariable, EmbeddingVariable
 
@@ -110,6 +110,8 @@ from .modules.mid.inference.torch.belief_propagation import BeliefPropagation
 from .modules.mid.inference.pgmpy.variable_elimination import PgmpyVariableElimination
 # pyro
 from .modules.mid.inference.pyro.variational import VariationalInference
+# any engine on a dynamic Bayesian network
+from .modules.mid.inference.unrolled import UnrolledInference
 
 # Intervention module and context manager
 from .modules.low.base.intervention import InterventionModule, intervention
@@ -163,7 +165,6 @@ __all__ = [
     # Predictor classes
     "LinearConceptToConcept",
     "MLPConceptToConcept",
-    "SelectiveLinearConceptToConcept",
     "CallableConceptToConcept",
     "HyperlinearConceptEmbeddingToConcept",
     "MixConceptEmbeddingToConcept",
@@ -224,6 +225,7 @@ __all__ = [
     "ProbabilisticModel",
     "BayesianNetwork",
     "MarkovNetwork",
+    "DynamicBayesianNetwork",
     "plot_pgm",
     "Variable",
     "ConceptVariable",
@@ -246,6 +248,7 @@ __all__ = [
     "PyroBaseInference",
     "PgmpyBaseInference",
     "VariationalInference",
+    "UnrolledInference",
 
     # Interventions
     "InterventionModule",

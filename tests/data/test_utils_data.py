@@ -1,32 +1,27 @@
+import os
+import tempfile
 import unittest
-import torch
-from torch import nn
-import pytest
-import torch
+
 import numpy as np
 import pandas as pd
+import pytest
+import torch
+
+from torch_concepts.annotations import Annotations
+from torch_concepts.data.base.dataset import ConceptDataset
+from torch_concepts.data.datasets.toy import ToyDataset
 from torch_concepts.data.utils import (
     ensure_list,
     files_exist,
     parse_tensor,
     convert_precision,
     resolve_size,
+    concat_datasets,
     colorize,
-    affine_transform,
-    transform_images,
-    assign_random_values,
-)
-import tempfile
-import os
-
-import numpy as np
-from torch_concepts.data.utils import (
-    assign_values_based_on_intervals,
-    colorize_and_transform,
 )
 
 
-class TestEnsureList(unittest.TestCase):
+class TestEnsureListUnittest(unittest.TestCase):
     """Test suite for ensure_list utility function."""
 
     def test_list_remains_list(self):
@@ -224,27 +219,25 @@ class TestFilesExist:
 class TestParseTensor:
     """Test parse_tensor function."""
 
-    def test_numpy_input(self):
-        """Test numpy array conversion."""
-        arr = np.array([[1, 2], [3, 4]])
-        result = parse_tensor(arr, "test", 32)
-        assert isinstance(result, torch.Tensor)
-        # Note: precision might not change dtype automatically
-        assert result.shape == (2, 2)
+    @pytest.mark.parametrize("make", [
+        np.array, pd.DataFrame, lambda v: torch.tensor(v, dtype=torch.float64),
+    ], ids=["numpy", "dataframe", "tensor"])
+    @pytest.mark.parametrize("precision, dtype", [(32, torch.float32), ("float64", torch.float64)])
+    def test_values_kept_at_the_requested_precision(self, make, precision, dtype):
+        values = [[1, 2], [3, 4]]
+        result = parse_tensor(make(values), "x", precision)
+        assert result.dtype == dtype
+        assert result.tolist() == values
 
-    def test_dataframe_input(self):
-        """Test pandas DataFrame conversion."""
-        df = pd.DataFrame([[1, 2], [3, 4]])
-        result = parse_tensor(df, "test", 32)
-        assert isinstance(result, torch.Tensor)
-        assert result.shape == (2, 2)
+    def test_list_of_filenames_is_kept_as_is(self):
+        files = ["a.png", "b.png"]
+        assert parse_tensor(files, "x", 32) is files
 
-    def test_tensor_input(self):
-        """Test tensor passthrough with precision conversion."""
-        tensor = torch.tensor([[1, 2], [3, 4]], dtype=torch.float64)
-        result = parse_tensor(tensor, "test", 32)
-        # Check it's still a tensor
-        assert isinstance(result, torch.Tensor)
+    @pytest.mark.parametrize("data", ["a.png", (1, 2), {"a": 1}, 3.0])
+    def test_unsupported_type_raises_naming_the_input(self, data):
+        with pytest.raises(TypeError, match="input_data must be"):
+            parse_tensor(data, "input_data", 32)
+
 
 class TestConvertPrecision:
     """Test convert_precision function."""
@@ -323,6 +316,72 @@ class TestResolveSize:
         with pytest.raises(TypeError, match="Size must be int or float"):
             resolve_size("10", 100)
 
+    @pytest.mark.parametrize("size, n, expected", [(0.29, 100, 29), (0.57, 100, 57), (0.58, 100, 58)])
+    def test_exact_fraction_is_not_lost_to_float_error(self, size, n, expected):
+        assert resolve_size(size, n) == expected
+
+
+def _dataset(n, offset=0, labels=('size', 'flag'), types=('continuous', 'binary'),
+             cardinalities=(1, 1), states=None, features=3, precision=32):
+    """Rows numbered from ``offset``, so where each row ends up can be checked."""
+    rows = torch.arange(offset, offset + n, dtype=torch.float32)
+    concepts = torch.stack([rows] + [rows % 2] * (len(labels) - 1), dim=1)
+    annotations = Annotations(labels=list(labels), types=list(types), states=states,
+                              cardinalities=None if states else list(cardinalities))
+    inputs = rows[:, None].repeat(1, features)
+    return ConceptDataset(inputs, concepts, annotations=annotations, precision=precision)
+
+
+class TestConcatDatasets:
+
+    @pytest.mark.parametrize("count", [0, 1])
+    def test_needs_two_datasets(self, count):
+        with pytest.raises(ValueError, match="at least two"):
+            concat_datasets(*[_dataset(3)] * count)
+
+    @pytest.mark.parametrize("field, reference, other", [
+        ("concept labels", {}, dict(labels=('size', 'other'))),
+        ("cardinalities", {}, dict(types=('continuous', 'categorical'), cardinalities=(1, 3))),
+        ("concept types", dict(types=('binary', 'binary')), dict(types=('binary', 'continuous'))),
+        ("concept states", {}, dict(states=[['size'], ['on']])),  # same labels, other names
+        ("input feature shape", {}, dict(features=4)),
+        ("precision", {}, dict(precision=64)),
+    ])
+    def test_mismatch_raises_naming_the_field(self, field, reference, other):
+        with pytest.raises(ValueError, match=f"agree on its {field};"):
+            concat_datasets(_dataset(3, **reference), _dataset(3, **other))
+
+    def test_embeddings_cannot_be_mixed_with_raw_inputs(self):
+        reference, other = _dataset(3), _dataset(3)
+        other.embs_precomputed = True
+        with pytest.raises(ValueError, match="precomputed"):
+            concat_datasets(reference, other)
+
+    def test_rows_are_stacked_in_order_and_inputs_left_untouched(self):
+        """Concepts are matched by name: the continuous 'size' column was moved
+        after 'flag' by reorder_by_type, and must not be moved again."""
+        parts = [_dataset(4, 0), _dataset(2, 100), _dataset(3, 200)]
+        merged = concat_datasets(*parts)
+
+        expected = torch.cat([torch.arange(4), torch.arange(100, 102), torch.arange(200, 203)]).float()
+        assert merged.n_samples == 9
+        torch.testing.assert_close(merged.input_data[:, 0], expected)
+        size = merged.concepts.tensor[:, merged.concept_names.index('size')]
+        torch.testing.assert_close(size, expected)
+        assert [p.n_samples for p in parts] == [4, 2, 3]
+        torch.testing.assert_close(parts[0].concepts.tensor[:, parts[0].concept_names.index('size')],
+                                   torch.arange(4).float())
+
+    def test_has_its_own_cache_folder(self, tmp_path):
+        """The merged rows are new data: their cache (e.g. embeddings) must not
+        land in a part's folder, and the order of the parts matters."""
+        a = ToyDataset("xor", n_gen=20, seed=0, root=str(tmp_path))
+        b = ToyDataset("xor", n_gen=10, seed=1, root=str(tmp_path))
+        ab, ba = concat_datasets(a, b), concat_datasets(b, a)
+        folders = {a.processed_dir, b.processed_dir, ab.processed_dir, ba.processed_dir}
+        assert len(folders) == 4
+        assert ab.processed_dir == concat_datasets(a, b).processed_dir  # but stable
+
 
 class TestColorize:
     """Test colorize function."""
@@ -379,633 +438,18 @@ class TestColorize:
         with pytest.raises((AssertionError, IndexError)):
             colorize(images, colors)
 
-
-class TestAffineTransform:
-    """Test affine_transform function."""
-
-    def test_rotation(self):
-        """Test rotation transformation."""
-        images = torch.randn(5, 28, 28)
-        degrees = torch.tensor([0.0, 90.0, 180.0, 270.0, 45.0])
-        scales = torch.ones(5)
-
-        result = affine_transform(images, degrees, scales)
-        assert result.shape == (5, 1, 28, 28)
-
-    def test_scaling(self):
-        """Test scaling transformation."""
-        images = torch.randn(5, 28, 28)
-        degrees = torch.zeros(5)
-        scales = torch.tensor([0.5, 1.0, 1.5, 2.0, 0.8])
-
-        result = affine_transform(images, degrees, scales)
-        assert result.shape == (5, 1, 28, 28)
-
-    def test_rgb_images(self):
-        """Test with RGB images."""
-        images = torch.randn(5, 3, 28, 28)
-        degrees = torch.zeros(5)
-        scales = torch.ones(5)
-
-        result = affine_transform(images, degrees, scales)
-        assert result.shape == (5, 3, 28, 28)
-
-    def test_none_degrees(self):
-        """Test with None degrees (should default to 0)."""
-        images = torch.randn(5, 28, 28)
-        scales = torch.ones(5)
-
-        result = affine_transform(images, None, scales)
-        assert result.shape == (5, 1, 28, 28)
-
-    def test_none_scales(self):
-        """Test with None scales (should default to 1)."""
-        images = torch.randn(5, 28, 28)
-        degrees = torch.zeros(5)
-
-        result = affine_transform(images, degrees, None)
-        assert result.shape == (5, 1, 28, 28)
-
-    def test_batching(self):
-        """Test batching with large number of images."""
-        images = torch.randn(10, 28, 28)
-        degrees = torch.zeros(10)
-        scales = torch.ones(10)
-
-        result = affine_transform(images, degrees, scales, batch_size=3)
-        assert result.shape == (10, 1, 28, 28)
-
-
-class TestTransformImages:
-    """Test transform_images function."""
-
-    def test_colorize_transformation(self):
-        """Test colorize transformation."""
-        images = torch.ones(3, 28, 28)
-        colors = torch.tensor([0, 1, 2])
-
-        result = transform_images(images, ['colorize'], colors=colors)
-        assert result.shape == (3, 3, 28, 28)
-
-    def test_affine_transformation(self):
-        """Test affine transformation."""
-        images = torch.randn(3, 28, 28)
-        degrees = torch.zeros(3)
-        scales = torch.ones(3)
-
-        result = transform_images(images, ['affine'], degrees=degrees, scales=scales)
-        assert result.shape == (3, 1, 28, 28)
-
-    def test_combined_transformations(self):
-        """Test multiple transformations in sequence."""
-        images = torch.ones(3, 28, 28)
-        colors = torch.tensor([0, 1, 2])
-        degrees = torch.zeros(3)
-        scales = torch.ones(3)
-
-        result = transform_images(
-            images,
-            ['colorize', 'affine'],
-            colors=colors,
-            degrees=degrees,
-            scales=scales
-        )
-        assert result.shape == (3, 3, 28, 28)
-
-    def test_missing_colors(self):
-        """Test that missing colors for colorize raises error."""
-        images = torch.ones(3, 28, 28)
-
-        with pytest.raises(ValueError, match="Colors must be provided"):
-            transform_images(images, ['colorize'])
-
-    def test_unknown_transformation(self):
-        """Test unknown transformation raises error."""
-        images = torch.randn(3, 28, 28)
-
-        with pytest.raises(ValueError, match="Unknown transformation"):
-            transform_images(images, ['invalid_transform'])
-
-
-class TestAssignRandomValues:
-    """Test assign_random_values function."""
-
-    def test_basic_binary(self):
-        """Test basic binary random assignment."""
-        concept = torch.arange(10)
-        result = assign_random_values(concept, random_prob=[0.5, 0.5], values=[0, 1])
-
-        assert result.shape == (10,)
-        assert torch.all((result == 0) | (result == 1))
-
-    def test_deterministic(self):
-        """Test deterministic assignment."""
-        torch.manual_seed(42)
-        concept = torch.zeros(100)
-        result = assign_random_values(concept, random_prob=[1.0, 0.0], values=[0, 1])
-
-        assert torch.all(result == 0)
-
-    def test_multi_value(self):
-        """Test with multiple values."""
-        concept = torch.arange(10)
-        result = assign_random_values(
-            concept,
-            random_prob=[0.33, 0.33, 0.34],
-            values=[0, 1, 2]
-        )
-
-        assert result.shape == (10,)
-        assert torch.all((result == 0) | (result == 1) | (result == 2))
-
-    def test_invalid_shape(self):
-        """Test that non-1D tensor raises error."""
-        concept = torch.zeros(10, 2)
-
-        with pytest.raises(AssertionError, match="concepts must be a 1D tensor"):
-            assign_random_values(concept)
-
-    def test_empty_prob(self):
-        """Test that empty probability raises error."""
-        concept = torch.zeros(10)
-
-        with pytest.raises(AssertionError, match="random_prob must not be empty"):
-            assign_random_values(concept, random_prob=[], values=[])
-
-    def test_mismatched_lengths(self):
-        """Test that mismatched prob and values raises error."""
-        concept = torch.zeros(10)
-
-        with pytest.raises(AssertionError, match="random_prob must have the same length"):
-            assign_random_values(concept, random_prob=[0.5, 0.5], values=[0])
-
-    def test_invalid_probabilities(self):
-        """Test that invalid probabilities raise error."""
-        concept = torch.zeros(10)
-
-        with pytest.raises(AssertionError, match="random_prob must be between 0 and 1"):
-            assign_random_values(concept, random_prob=[-0.1, 1.1], values=[0, 1])
-
-    def test_probabilities_not_sum_to_one(self):
-        """Test that probabilities not summing to 1 raise error."""
-        concept = torch.zeros(10)
-
-        with pytest.raises(AssertionError, match="random_prob must sum to 1"):
-            assign_random_values(concept, random_prob=[0.3, 0.3], values=[0, 1])
-
-
-class TestAssignValuesBasedOnIntervals:
-    """Test assign_values_based_on_intervals function."""
-
-    def test_basic_intervals(self):
-        """Test basic interval assignment."""
-        concept = torch.tensor([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
-        intervals = [[0, 1, 2], [3, 4, 5], [6, 7, 8, 9]]
-        values = [[0], [1], [2]]
-
-        result = assign_values_based_on_intervals(concept, intervals, values)
-
-        assert result.shape == (10,)
-        assert torch.all(result[:3] == 0)
-        assert torch.all(result[3:6] == 1)
-        assert torch.all(result[6:] == 2)
-
-    def test_multiple_values_per_interval(self):
-        """Test intervals with multiple possible output values."""
-        torch.manual_seed(42)
-        concept = torch.tensor([0, 1, 2, 3, 4, 5])
-        intervals = [[0, 1, 2], [3, 4, 5]]
-        values = [[0, 1], [2, 3]]
-
-        result = assign_values_based_on_intervals(concept, intervals, values)
-
-        assert result.shape == (6,)
-        # First 3 should be 0 or 1
-        assert torch.all((result[:3] == 0) | (result[:3] == 1))
-        # Last 3 should be 2 or 3
-        assert torch.all((result[3:] == 2) | (result[3:] == 3))
-
-    def test_single_element_intervals(self):
-        """Test with single element intervals."""
-        concept = torch.tensor([0, 1, 2])
-        intervals = [[0], [1], [2]]
-        values = [[10], [20], [30]]
-
-        result = assign_values_based_on_intervals(concept, intervals, values)
-
-        assert result[0] == 10
-        assert result[1] == 20
-        assert result[2] == 30
-
-    def test_non_contiguous_concept_values(self):
-        """Test with non-contiguous concept values."""
-        concept = torch.tensor([1, 5, 9, 1, 5, 9])
-        intervals = [[1, 5], [9]]
-        values = [[0], [1]]
-
-        result = assign_values_based_on_intervals(concept, intervals, values)
-
-        assert torch.sum(result == 0) == 4
-        assert torch.sum(result == 1) == 2
-
-    def test_invalid_concept_shape(self):
-        """Test that 2D concept tensor raises error."""
-        concept = torch.zeros(10, 2)
-        intervals = [[0], [1]]
-        values = [[0], [1]]
-
-        with pytest.raises(AssertionError, match="concepts must be a 1D tensor"):
-            assign_values_based_on_intervals(concept, intervals, values)
-
-    def test_mismatched_intervals_values_length(self):
-        """Test that mismatched intervals and values lengths raise error."""
-        concept = torch.tensor([0, 1, 2])
-        intervals = [[0, 1], [2]]
-        values = [[0]]  # Only 1 value list, but 2 intervals
-
-        with pytest.raises(AssertionError, match="intervals and values must have the same length"):
-            assign_values_based_on_intervals(concept, intervals, values)
-
-    def test_overlapping_intervals(self):
-        """Test that overlapping intervals raise error."""
-        concept = torch.tensor([0, 1, 2, 3])
-        intervals = [[0, 1], [1, 2]]  # 1 appears in both
-        values = [[0], [1]]
-
-        with pytest.raises(AssertionError, match="input intervals must not overlap"):
-            assign_values_based_on_intervals(concept, intervals, values)
-
-    def test_empty_interval(self):
-        """Test that empty interval raises error."""
-        concept = torch.tensor([0, 1, 2])
-        intervals = [[0, 1], []]  # Empty interval
-        values = [[0], [1]]
-
-        with pytest.raises(AssertionError, match="each entry in intervals must contain at least one value"):
-            assign_values_based_on_intervals(concept, intervals, values)
-
-    def test_empty_values(self):
-        """Test that empty values list raises error."""
-        concept = torch.tensor([0, 1, 2])
-        intervals = [[0, 1], [2]]
-        values = [[0], []]  # Empty values
-
-        with pytest.raises(AssertionError, match="each entry in values must contain at least one value"):
-            assign_values_based_on_intervals(concept, intervals, values)
-
-    def test_large_dataset(self):
-        """Test with larger dataset."""
-        concept = torch.randint(0, 10, (1000,))
-        intervals = [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]]
-        values = [[0, 1], [2, 3]]
-
-        result = assign_values_based_on_intervals(concept, intervals, values)
-
-        assert result.shape == (1000,)
-        # All values should be in [0, 1, 2, 3]
-        assert torch.all((result >= 0) & (result <= 3))
-
-
-class TestColorizeAndTransform:
-    """Test colorize_and_transform function."""
-
-    def test_random_mode_basic(self):
-        """Test basic random coloring mode."""
-        torch.manual_seed(42)
-        data = torch.randn(100, 28, 28)
-        targets = torch.randint(0, 10, (100,))
-
-        training_kwargs = [{'random_prob': [0.5, 0.5], 'values': ['red', 'green']}]
-        test_kwargs = [{'random_prob': [0.5, 0.5], 'values': ['red', 'green']}]
-
-        embeddings, concepts, out_targets, coloring_mode = colorize_and_transform(
-            data, targets,
-            training_percentage=0.8,
-            test_percentage=0.2,
-            training_mode=['random'],
-            test_mode=['random'],
-            training_kwargs=training_kwargs,
-            test_kwargs=test_kwargs
-        )
-
-        assert embeddings.shape == (100, 3, 28, 28)
-        assert 'colors' in concepts
-        assert len(out_targets) == 100
-        assert len(coloring_mode) == 100
-        assert coloring_mode.count('training') == 80
-        assert coloring_mode.count('test') == 20
-
-    def test_random_mode_uniform(self):
-        """Test random coloring with uniform probability."""
-        torch.manual_seed(42)
-        data = torch.randn(50, 28, 28)
-        targets = torch.randint(0, 10, (50,))
-
-        training_kwargs = [{'random_prob': ['uniform'], 'values': ['red', 'green', 'blue']}]
-        test_kwargs = [{'random_prob': ['uniform'], 'values': ['red', 'green', 'blue']}]
-
-        embeddings, concepts, out_targets, coloring_mode = colorize_and_transform(
-            data, targets,
-            training_percentage=0.6,
-            test_percentage=0.4,
-            training_mode=['random'],
-            test_mode=['random'],
-            training_kwargs=training_kwargs,
-            test_kwargs=test_kwargs
-        )
-
-        assert embeddings.shape == (50, 3, 28, 28)
-        assert torch.all((concepts['colors'] >= 0) & (concepts['colors'] <= 2))
-        assert coloring_mode.count('training') == 30
-        assert coloring_mode.count('test') == 20
-
-    def test_intervals_mode(self):
-        """Test intervals coloring mode."""
-        torch.manual_seed(42)
-        data = torch.randn(100, 28, 28)
-        # Ensure all digits 0-9 are present
-        targets = torch.cat([torch.arange(10).repeat(10)])
-
-        training_kwargs = [{
-            'intervals': [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]],
-            'values': [['red'], ['blue']]
-        }]
-        test_kwargs = [{
-            'intervals': [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]],
-            'values': [['green'], ['red']]
-        }]
-
-        embeddings, concepts, out_targets, coloring_mode = colorize_and_transform(
-            data, targets,
-            training_percentage=0.7,
-            test_percentage=0.3,
-            training_mode=['intervals'],
-            test_mode=['intervals'],
-            training_kwargs=training_kwargs,
-            test_kwargs=test_kwargs
-        )
-
-        assert embeddings.shape == (100, 3, 28, 28)
-        assert 'colors' in concepts
-        assert len(out_targets) == 100
-
-    def test_additional_concepts_random_mode(self):
-        """Test additional_concepts_random mode."""
-        torch.manual_seed(42)
-        data = torch.randn(50, 28, 28)
-        targets = torch.randint(0, 10, (50,))
-
-        training_kwargs = [{
-            'concepts_used': ['colors', 'scales', 'degrees'],
-            'values': [['red', 'green'], [0.8, 1.2], [0.0, 45.0]],
-            'random_prob': [['uniform'], ['uniform'], ['uniform']]
-        }]
-        test_kwargs = [{
-            'concepts_used': ['colors', 'scales', 'degrees'],
-            'values': [['blue', 'green'], [0.9, 1.1], [0.0, 90.0]],
-            'random_prob': [['uniform'], ['uniform'], ['uniform']]
-        }]
-
-        embeddings, concepts, out_targets, coloring_mode = colorize_and_transform(
-            data, targets,
-            training_percentage=0.6,
-            test_percentage=0.4,
-            training_mode=['additional_concepts_random'],
-            test_mode=['additional_concepts_random'],
-            training_kwargs=training_kwargs,
-            test_kwargs=test_kwargs
-        )
-
-        assert embeddings.shape == (50, 3, 28, 28)
-        assert 'colors' in concepts
-        assert 'scales' in concepts
-        assert 'degrees' in concepts
-
-    def test_additional_concepts_custom_mode(self):
-        """Test additional_concepts_custom mode."""
-        torch.manual_seed(42)
-        data = torch.randn(50, 28, 28)
-        targets = torch.randint(0, 10, (50,))
-
-        training_kwargs = [{
-            'concepts_used': ['colors', 'scales'],
-            'values': [
-                [['red', 'green'], ['blue']],
-                [[0.8, 1.0], [1.2]]
-            ]
-        }]
-        test_kwargs = [{
-            'concepts_used': ['colors', 'scales'],
-            'values': [
-                [['red'], ['blue', 'green']],
-                [[0.9], [1.1, 1.3]]
-            ]
-        }]
-
-        embeddings, concepts, out_targets, coloring_mode = colorize_and_transform(
-            data, targets,
-            training_percentage=0.5,
-            test_percentage=0.5,
-            training_mode=['additional_concepts_custom'],
-            test_mode=['additional_concepts_custom'],
-            training_kwargs=training_kwargs,
-            test_kwargs=test_kwargs
-        )
-
-        assert embeddings.shape == (50, 3, 28, 28)
-        assert 'colors' in concepts
-        assert 'scales' in concepts
-
-    def test_additional_concepts_custom_with_clothing(self):
-        """Test additional_concepts_custom mode with clothing concept."""
-        torch.manual_seed(42)
-        data = torch.randn(50, 28, 28)
-        targets = torch.arange(10).repeat(5)  # All digits 0-9
-
-        training_kwargs = [{
-            'concepts_used': ['clothing', 'colors'],
-            'values': [
-                [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]],
-                [['red'], ['blue']]
-            ]
-        }]
-        test_kwargs = [{
-            'concepts_used': ['clothing', 'colors'],
-            'values': [
-                [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]],
-                [['green'], ['red']]
-            ]
-        }]
-
-        embeddings, concepts, out_targets, coloring_mode = colorize_and_transform(
-            data, targets,
-            training_percentage=0.6,
-            test_percentage=0.4,
-            training_mode=['additional_concepts_custom'],
-            test_mode=['additional_concepts_custom'],
-            training_kwargs=training_kwargs,
-            test_kwargs=test_kwargs
-        )
-
-        assert embeddings.shape == (50, 3, 28, 28)
-        assert 'colors' in concepts
-        assert 'clothing' not in concepts  # Clothing should be removed from concepts
-
-    def test_invalid_percentage_sum(self):
-        """Test that percentages not summing to 1 raise error."""
-        data = torch.randn(10, 28, 28)
-        targets = torch.randint(0, 10, (10,))
-
-        with pytest.raises(AssertionError, match="training_percentage and test_percentage must sum to 1"):
-            colorize_and_transform(
-                data, targets,
-                training_percentage=0.5,
-                test_percentage=0.3  # Doesn't sum to 1
-            )
-
-    def test_random_mode_missing_keys(self):
-        """Test that random mode with missing keys raises error."""
-        data = torch.randn(10, 28, 28)
-        targets = torch.randint(0, 10, (10,))
-
-        training_kwargs = [{'random_prob': [0.5, 0.5]}]  # Missing 'values'
-
-        with pytest.raises(ValueError, match="random coloring requires the following keys"):
-            colorize_and_transform(
-                data, targets,
-                training_mode=['random'],
-                test_mode=['random'],
-                training_kwargs=training_kwargs,
-                test_kwargs=[{'random_prob': [0.5, 0.5], 'values': ['red', 'green']}]
-            )
-
-    def test_random_mode_invalid_color(self):
-        """Test that invalid color raises error."""
-        data = torch.randn(10, 28, 28)
-        targets = torch.randint(0, 10, (10,))
-
-        training_kwargs = [{'random_prob': [0.5, 0.5], 'values': ['red', 'invalid_color']}]
-
-        with pytest.raises(ValueError, match="All values must be one of"):
-            colorize_and_transform(
-                data, targets,
-                training_mode=['random'],
-                test_mode=['random'],
-                training_kwargs=training_kwargs,
-                test_kwargs=[{'random_prob': [0.5, 0.5], 'values': ['red', 'green']}]
-            )
-
-    def test_intervals_mode_missing_keys(self):
-        """Test that intervals mode with missing keys raises error."""
-        data = torch.randn(10, 28, 28)
-        targets = torch.randint(0, 10, (10,))
-
-        training_kwargs = [{'intervals': [[0, 1], [2, 3]]}]  # Missing 'values'
-
-        with pytest.raises(ValueError, match="intervals coloring requires the following keys"):
-            colorize_and_transform(
-                data, targets,
-                training_mode=['intervals'],
-                test_mode=['intervals'],
-                training_kwargs=training_kwargs,
-                test_kwargs=[{'intervals': [[0, 1], [2, 3]], 'values': [['red'], ['blue']]}]
-            )
-
-    def test_intervals_mode_incomplete_coverage(self):
-        """Test that intervals not covering all targets raise error."""
-        data = torch.randn(10, 28, 28)
-        targets = torch.arange(10)  # 0-9
-
-        # Only covering 0-5, missing 6-9
-        training_kwargs = [{
-            'intervals': [[0, 1, 2], [3, 4, 5]],
-            'values': [['red'], ['blue']]
-        }]
-
-        with pytest.raises(AssertionError, match="intervals must cover all target values"):
-            colorize_and_transform(
-                data, targets,
-                training_mode=['intervals'],
-                test_mode=['intervals'],
-                training_kwargs=training_kwargs,
-                test_kwargs=training_kwargs
-            )
-
-    def test_additional_concepts_random_missing_colors(self):
-        """Test that additional_concepts_random without colors raises error."""
-        data = torch.randn(10, 28, 28)
-        targets = torch.randint(0, 10, (10,))
-
-        training_kwargs = [{
-            'concepts_used': ['scales', 'degrees'],  # Missing 'colors'
-            'values': [[0.8, 1.2], [0.0, 45.0]],
-            'random_prob': [['uniform'], ['uniform']]
-        }]
-
-        with pytest.raises(AssertionError, match="concepts_used must contain 'colors'"):
-            colorize_and_transform(
-                data, targets,
-                training_mode=['additional_concepts_random'],
-                test_mode=['additional_concepts_random'],
-                training_kwargs=training_kwargs,
-                test_kwargs=training_kwargs
-            )
-
-    def test_additional_concepts_random_with_clothing(self):
-        """Test that additional_concepts_random with clothing raises error."""
-        data = torch.randn(10, 28, 28)
-        targets = torch.randint(0, 10, (10,))
-
-        training_kwargs = [{
-            'concepts_used': ['clothing', 'colors'],
-            'values': [[0, 1], ['red', 'green']],
-            'random_prob': [['uniform'], ['uniform']]
-        }]
-
-        with pytest.raises(AssertionError, match="'clothing' cannot be used"):
-            colorize_and_transform(
-                data, targets,
-                training_mode=['additional_concepts_random'],
-                test_mode=['additional_concepts_random'],
-                training_kwargs=training_kwargs,
-                test_kwargs=training_kwargs
-            )
-
-    def test_unknown_mode(self):
-        """Test that unknown mode raises error."""
-        data = torch.randn(10, 28, 28)
-        targets = torch.randint(0, 10, (10,))
-
-        with pytest.raises(ValueError, match="Unknown coloring mode"):
-            colorize_and_transform(
-                data, targets,
-                training_mode=['unknown_mode'],
-                test_mode=['random'],
-                training_kwargs=[{}],
-                test_kwargs=[{'random_prob': [0.5, 0.5], 'values': ['red', 'green']}]
-            )
-
-    def test_data_shuffling(self):
-        """Test that data and targets are shuffled together."""
-        torch.manual_seed(42)
-        data = torch.arange(50).reshape(50, 1, 1).repeat(1, 28, 28).float()
-        targets = torch.arange(50)
-
-        training_kwargs = [{'random_prob': [0.5, 0.5], 'values': ['red', 'green']}]
-        test_kwargs = [{'random_prob': [0.5, 0.5], 'values': ['red', 'green']}]
-
-        embeddings, concepts, out_targets, coloring_mode = colorize_and_transform(
-            data, targets,
-            training_percentage=0.5,
-            test_percentage=0.5,
-            training_mode=['random'],
-            test_mode=['random'],
-            training_kwargs=training_kwargs,
-            test_kwargs=test_kwargs
-        )
-
-        # Targets should be shuffled (not in original order)
-        assert not torch.equal(out_targets, targets)
+    def test_each_image_lands_in_its_own_channel_only(self):
+        images = torch.randint(1, 256, (6, 5, 4), dtype=torch.uint8)  # non-square, no zeros
+        colors = torch.tensor([2, 0, 1, 1, 2, 0])
+        result = colorize(images, colors)
+        assert result.dtype == torch.uint8
+        for i, c in enumerate(colors.tolist()):
+            assert torch.equal(result[i, c], images[i])
+            assert result[i].sum() == images[i].sum()  # the other channels are black
+
+    def test_negative_label_raises(self):
+        with pytest.raises((AssertionError, IndexError, ValueError)):
+            colorize(torch.ones(2, 4, 4), torch.tensor([-1, 0]))
 
 
 if __name__ == '__main__':

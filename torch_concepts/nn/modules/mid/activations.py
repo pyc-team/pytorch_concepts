@@ -8,12 +8,20 @@ function each parameter needs — sigmoid for a ``Bernoulli``'s ``probs``, a
 a Cholesky assembly for a ``MultivariateNormal``'s ``scale_tril``, and nothing at
 all for ``logits`` or ``loc``.
 
-:class:`DefaultActivation` looks that answer up in the family's
-:class:`~torch_concepts.nn.modules.mid.distributions.DistributionSpec` instead, so
+:class:`DefaultActivation` looks that answer up in the registry
+(:func:`~torch_concepts.nn.modules.mid.distributions.spec_for_param`) instead, so
 a head is written as a raw layer composed with the variable it parametrizes::
 
-    ParametricCPD(concepts, parametrization=Sequential(
-        MLP(64, 128, concepts.size), DefaultActivation(concepts, 'probs')))
+    ParametricCPD(
+        concepts, 
+        distribution=Bernoulli, 
+        parametrization={'probs': Sequential(
+            MLP(64, 128, concepts.size), DefaultActivation(concepts, 'probs'))
+        }
+    )
+
+The activation follows from the variable's type and the parameter's name:
+``probs`` of a binary variable takes a sigmoid.
 
 Adding a family therefore stays a single registry entry: declare its
 ``param_activations`` and every head built this way follows.
@@ -24,14 +32,14 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 
-from .distributions import spec_for
+from .distributions import spec_for_param
 from .variable import Variable
 
 
 class DefaultActivation(nn.Module):
     """Map a raw network output into a distribution parameter's domain.
 
-    The activation is resolved once, at construction, from the family's
+    The activation is resolved once, at construction, from the registry's
     :attr:`~torch_concepts.nn.modules.mid.distributions.DistributionSpec.param_activations`
     and held as a child module — so it is part of ``state_dict()`` and follows
     ``.to(device)`` like any other layer.
@@ -43,21 +51,20 @@ class DefaultActivation(nn.Module):
     param : str
         The distribution parameter this activation produces (``'probs'``,
         ``'scale'``, ``'loc'``, ``'logits'``, ``'scale_tril'``, ``'value'``).
-        Must be a parameter the variable's family accepts.
+        Must be a parameter of a family that can describe the variable.
 
     Raises
     ------
     ValueError
-        If ``param`` is not a parameter of the variable's distribution.
+        If a variable of this type has no parameter ``param``.
 
     Examples
     --------
-    A Bernoulli head, in a plain ``nn.Sequential``:
+    A head for the ``probs`` of a binary variable, in a plain ``nn.Sequential``:
 
     >>> import torch
-    >>> from torch.distributions import Bernoulli, OneHotCategorical
     >>> from torch_concepts.nn import ConceptVariable, DefaultActivation
-    >>> c = ConceptVariable('c', distribution=Bernoulli, size=3)
+    >>> c = ConceptVariable('c', type='binary', size=3)
     >>> head = torch.nn.Sequential(torch.nn.Linear(4, c.size),
     ...                            DefaultActivation(c, 'probs'))
     >>> probs = head(torch.randn(8, 4))
@@ -68,7 +75,7 @@ class DefaultActivation(nn.Module):
     per member, not across the whole row.
 
     >>> plate = ConceptVariable('p', members=['a', 'b'],
-    ...                         distribution=OneHotCategorical, size=3)
+    ...                         type='categorical', size=3)
     >>> probs = DefaultActivation(plate, 'probs')(torch.randn(8, plate.size))
     >>> probs.shape
     torch.Size([8, 6])
@@ -88,12 +95,11 @@ class DefaultActivation(nn.Module):
 
     def __init__(self, variable: Variable, param: str) -> None:
         super().__init__()
-        spec = spec_for(variable.distribution)
-        spec.check_param(param, variable.distribution, "DefaultActivation")
+        spec = spec_for_param(variable.type, param, "DefaultActivation")
         self.param = param
-        self.distribution = variable.distribution
+        self.type = variable.type
         factory = spec.param_activations.get(param)
-        # A family that declares no activation for this parameter leaves it
+        # A parameter without a declared activation is
         # unconstrained: the raw output is already valid.
         self.activation: nn.Module = (
             factory(variable.size, variable.member_size)
@@ -105,4 +111,4 @@ class DefaultActivation(nn.Module):
         return self.activation(raw)
 
     def extra_repr(self) -> str:
-        return f"param={self.param!r}, distribution={self.distribution.__name__}"
+        return f"param={self.param!r}, type={self.type!r}"

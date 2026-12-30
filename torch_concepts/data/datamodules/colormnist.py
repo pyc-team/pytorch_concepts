@@ -27,7 +27,7 @@ class ColorMNISTDataModule(ConceptDataModule):
     Parameters
     ----------
     root : str, optional
-        Directory MNIST is downloaded to. Default: ``./data/mnist``.
+        Directory MNIST is downloaded to. Default: ``~/.cache/pyc/mnist`` (or ``$PYC_CACHE/mnist``).
     colors : sequence of str, optional
         Colour names to tint with. Default: ``('red', 'green')``
     coloring : str or dict, optional
@@ -63,9 +63,9 @@ class ColorMNISTDataModule(ConceptDataModule):
     --------
     >>> from torch_concepts.data import ColorMNISTDataModule
     >>>
-    >>> dm = ColorMNISTDataModule(batch_size=64, max_samples=2000)
-    >>> dm.setup()
-    >>> train_loader = dm.train_dataloader()
+    >>> dm = ColorMNISTDataModule(batch_size=64, max_samples=2000)  # doctest: +SKIP
+    >>> dm.setup()                                                  # doctest: +SKIP
+    >>> train_loader = dm.train_dataloader()                        # doctest: +SKIP
 
     A shift: low digits are red while training and green while testing, so a
     model reading the colour instead of the digit collapses on the test split.

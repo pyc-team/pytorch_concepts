@@ -39,6 +39,33 @@ The name of the library stands for both:
     as the main purpose of the library is to support sound probabilistic modeling of the conditional distribution of targets *y* given concepts *C*.
 
 
+Why PyC?
+--------
+
+Intrinsically interpretable models factor their predictions through **concepts**, i.e.,
+human-interpretable variables in terms of which users describe and explain a task. For example, a
+diagnosis can be explained by concepts such as ``fever`` or ``enlarged heart``. Users can inspect
+the concepts behind a prediction and intervene on them to correct or steer the model.
+
+As an illustrative example, the model below predicts concepts such as ``enlarged heart`` from a chest
+X-ray, and then uses only these concepts to predict heart failure.
+
+.. figure:: _static/img/interpretable_model.png
+   :alt: A chest X-ray is encoded into an embedding, from which the concepts enlarged heart (0.97),
+         dilated vessels (0.86) and pleural effusion (0.91) are predicted; a linear predictor computes
+         heart failure (0.94) from the concepts.
+   :align: center
+   :width: 100%
+
+   Illustrative example of a deep interpretable model. The coloured regions mark where each concept is
+   visible and are for illustration only. X-ray: Mikael Häggström, CC0.
+
+PyC can be used to build more complex models. Concepts can depend on one another, embeddings can
+contribute to the prediction alongside concepts, and variables can be connected in directed or
+undirected **probabilistic graphical models**. Inference is kept separate from the model, so the same
+model can answer different queries.
+
+
 Get Started
 -----------
 
@@ -140,7 +167,7 @@ API Reference
     :gutter: 2
     :padding: 0
 
-    .. grid-item-card::  :octicon:`tools;1em;sd-text-primary` Low-Level API
+    .. grid-item-card::  :octicon:`gear;1em;sd-text-primary` Low-Level API
         :link: modules/low_level_api
         :link-type: doc
         :shadow: lg
@@ -148,7 +175,7 @@ API Reference
 
         Layers, annotations, annotated tensors, interventions, functionals.
 
-    .. grid-item-card::  :octicon:`graph;1em;sd-text-primary` Mid-Level API
+    .. grid-item-card::  :octicon:`workflow;1em;sd-text-primary` Mid-Level API
         :link: modules/mid_level_api
         :link-type: doc
         :shadow: lg
@@ -185,7 +212,7 @@ API Reference
 
         Type-aware concept metrics, torchmetrics-compatible.
 
-    .. grid-item-card::  :octicon:`gear;1em;sd-text-primary` Functional
+    .. grid-item-card::  :octicon:`tools;1em;sd-text-primary` Functional
         :link: modules/nn.functional
         :link-type: doc
         :shadow: lg
@@ -206,13 +233,13 @@ API Reference
 
         Datasets, datamodules, scalers, and splitters.
 
-    .. grid-item-card::  :octicon:`infinity;1em;sd-text-primary` Distributions API
-        :link: modules/distributions
+    .. grid-item-card::  :octicon:`light-bulb;1em;sd-text-primary` Concept Generation
+        :link: modules/generation_api
         :link-type: doc
         :shadow: lg
         :class-card: sd-border-primary
 
-        Probability distributions for probabilistic modeling.
+        Generators, annotators, filters, and pipelines to label data with concepts.
 
 
 Contributing
@@ -261,7 +288,7 @@ Reference authors: `Giovanni De Felice <https://gdefe.github.io/>`_, `Pietro Bar
 Funding
 -------
 
-This project is supported by the following organizations:
+This project is funded by the following organizations:
 
 .. raw:: html
 
@@ -293,9 +320,14 @@ This project is supported by the following organizations:
 Indices and Tables
 ------------------
 
-* :ref:`genindex`
-* :ref:`modindex`
+* :doc:`genindex`
+* :doc:`py-modindex`
 * :ref:`search`
+
+.. raw:: html
+
+   <p><small>PyTorch, the PyTorch logo and any related marks are trademarks of The Linux Foundation.
+   PyC is not affiliated with or endorsed by the PyTorch Foundation.</small></p>
 
 
 .. toctree::

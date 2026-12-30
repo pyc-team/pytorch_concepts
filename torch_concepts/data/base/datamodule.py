@@ -7,18 +7,18 @@ data splitting, embedding precomputation, and DataLoader creation.
 
 Example
 -------
->>> from torch_concepts import ImageBackbone
->>> from torch_concepts.data import ConceptDataModule, CelebADataset
+>>> from torch_concepts.data import CelebADataset
+>>> from torch_concepts.data.base import ConceptDataModule
 >>>
->>> dataset = CelebADataset(root='./data/celeba')
->>> dm = ConceptDataModule(
+>>> dataset = CelebADataset(root='./data/celeba')  # doctest: +SKIP
+>>> dm = ConceptDataModule(  # doctest: +SKIP
 ...     dataset=dataset,
 ...     val_size=0.1,
 ...     test_size=0.2,
 ...     batch_size=64
 ... )
->>> dm.setup('fit')
->>> train_loader = dm.train_dataloader()
+>>> dm.setup('fit')  # doctest: +SKIP
+>>> train_loader = dm.train_dataloader()  # doctest: +SKIP
 """
 
 import logging
@@ -33,7 +33,10 @@ from ..generation.base.pipeline import ConceptGenerationPipeline
 
 logger = logging.getLogger(__name__)
 
-from ..splitters import RandomSplitter, NativeSplitter, FixedIndicesSplitter
+from ..splitters import (
+    RandomSplitter, NativeSplitter, FixedIndicesSplitter, InductiveSplitter, TransductiveSplitter,
+)
+from .dynamic_dataset import DynamicConceptDataset
 
 StageOptions = Literal['fit', 'validate', 'test', 'predict']
 
@@ -82,7 +85,10 @@ class ConceptDataModule(LightningDataModule):
         Custom splitter for train/val/test splits. Must implement a
         ``split(dataset)`` method that sets ``train_idxs``, ``val_idxs``,
         and ``test_idxs`` attributes. If None, uses RandomSplitter with
-        the specified ``val_size`` and ``test_size``. Default is None.
+        the specified ``val_size`` and ``test_size``; for a
+        :class:`DynamicConceptDataset`, InductiveSplitter (by series) or, with
+        ``flatten_series=False`` or a single series, TransductiveSplitter (in
+        time), so that no step is in two splits. Default is None.
     workers : int, optional
         Number of subprocesses for data loading. 0 means data will be
         loaded in the main process. Default is 0.
@@ -131,12 +137,12 @@ class ConceptDataModule(LightningDataModule):
 
     Optional precomputation of backbone embeddings (before setup):
 
-    >>> from torch_concepts.data import ToyDataset
-    >>> dataset = ToyDataset(dataset='xor', n_gen=1000)
     >>> from torch_concepts import ImageBackbone
-    >>> dm = ConceptDataModule(dataset=image_dataset, batch_size=64)
-    >>> dm.precompute_embeddings(ImageBackbone('resnet50'))  # computes or loads cache
-    >>> dm.setup('fit')  # splitting only
+    >>> from torch_concepts.data import CelebADataset
+    >>> image_dataset = CelebADataset(root='./data/celeba')  # doctest: +SKIP
+    >>> dm = ConceptDataModule(dataset=image_dataset, batch_size=64)  # doctest: +SKIP
+    >>> dm.precompute_embeddings(ImageBackbone('resnet50'))  # computes or loads cache  # doctest: +SKIP
+    >>> dm.setup('fit')  # splitting only  # doctest: +SKIP
 
     See Also
     --------
@@ -172,6 +178,13 @@ class ConceptDataModule(LightningDataModule):
                     "'max_samples' is incompatible with NativeSplitter. Please pass "
                     "splitter=None (-> RandomSplitter) or a compatible splitter that "
                     "does not use explicit indices."
+                )
+            if dataset.is_subset:
+                # Subsampling happens in place: drawing again would draw from the
+                # earlier rows (or, with as many rows, silently keep them).
+                raise ValueError(
+                    "This dataset was already subsampled by another datamodule's "
+                    "'max_samples': create the dataset again for each datamodule."
                 )
             n = dataset.n_samples
             if max_samples < n:
@@ -210,7 +223,14 @@ class ConceptDataModule(LightningDataModule):
 
         # set splitter
         self.trainset = self.valset = self.testset = None
-        if splitter is None:
+        if splitter is None and isinstance(dataset, DynamicConceptDataset):
+            # Random windows would share steps across splits: split by series, or in time.
+            self.splitter = (
+                InductiveSplitter(val_size=val_size, test_size=test_size, seed=seed)
+                if dataset.series is not None and dataset.n_series > 1
+                else TransductiveSplitter(val_size=val_size, test_size=test_size)
+            )
+        elif splitter is None:
             self.splitter = RandomSplitter(
                 val_size=val_size,
                 test_size=test_size,
@@ -408,8 +428,9 @@ class ConceptDataModule(LightningDataModule):
         Explicit preprocessing step — call it *before* :meth:`setup`. Delegates
         to :meth:`ConceptDataset.precompute_embeddings` with this datamodule's
         ``batch_size`` and ``workers``. With ``cache=True`` (default) the
-        embeddings are persisted to ``{cache_dir or dataset.root_dir}``
-        and loaded from there on subsequent calls.
+        embeddings are persisted to ``{cache_dir or dataset.root_dir}`` (in the
+        dataset's configuration folder, if it has one) and loaded from there on
+        subsequent calls.
 
         Parameters
         ----------
@@ -488,6 +509,9 @@ class ConceptDataModule(LightningDataModule):
                         "no concept supervision; concept scaling is skipped."
                     )
                     continue
+                if self.trainset is None:
+                    raise ValueError(f"setup(): the '{key}' scaler is fitted on the train "
+                                     "split, which is empty.")
                 if isinstance(self.trainset, Subset):
                     train_data = train_data[self.trainset.indices]
 
@@ -505,6 +529,11 @@ class ConceptDataModule(LightningDataModule):
                     # one statistic per concept, over every step.
                     if train_data.dim() > 2:
                         train_data = train_data.tensor.flatten(0, -2)
+
+                # Windows of time series (n, window, ..., F): one statistic per
+                # channel, over every step and series, as for the concepts.
+                if key == 'input' and isinstance(self.dataset, DynamicConceptDataset):
+                    train_data = train_data.flatten(0, -2)
 
                 # Fit the scaler on the training data and store it in the dataset
                 scaler.fit(train_data)

@@ -1,8 +1,8 @@
 """Smoke tests for the Concept Bottleneck Generative Model.
 
 CBGM sets ``param_for_discrete_var = "logits"``, so concept heads stay raw:
-``_flexible_parametrization(activate=True)`` only activates constrained
-parameters, and the concept distribution does the normalising.
+``concept_cpd`` only activates constrained parameters, and the concept
+distribution does the normalising.
 
 The observation is a ``Delta``: one ``value`` head, no ``scale``, and the
 decoder's output taken verbatim — which is what makes a generated sample the
@@ -22,6 +22,7 @@ from torch_concepts.nn import (
     MSEReconstructionLoss,
 )
 from torch_concepts.distributions import Delta
+from torch_concepts.nn.modules.mid.variable import ConceptVariable
 
 pytest.importorskip("pyro", reason="CBGM's default inference engine needs pyro-ppl")
 
@@ -440,7 +441,7 @@ class TestDeltaObservation:
         model = self._model(binary_annotations, input_size=image_shape)
         model.eval()
 
-        concepts = [v for v in model.pgm.variables.values() if v.variable_type == "concept"]
+        concepts = [v for v in model.pgm.variables.values() if isinstance(v, ConceptVariable)]
         query = ["input", *(v.name for v in concepts)]
         engine = AncestralSamplingInference(model.pgm, p_int=1.0)
 

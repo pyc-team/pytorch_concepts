@@ -29,12 +29,14 @@ metric.  Write a custom subclass only when no existing metric covers your need.
    **Form 1 — Class only**
 
    Pass the class directly.  :class:`~torch_concepts.nn.ConceptMetrics`
-   instantiates it with no extra arguments.  Use this for metrics that need
-   no configuration (e.g. ``BinaryAccuracy``):
+   instantiates it with no extra arguments (``num_classes`` is injected for
+   categorical metrics).  Use this for metrics that need no configuration
+   (e.g. ``BinaryAccuracy``).  Every concept type in the annotations needs at
+   least one metric:
 
    .. code-block:: python
 
-      from torchmetrics.classification import BinaryAccuracy
+      from torchmetrics.classification import BinaryAccuracy, MulticlassAccuracy
       import torch_concepts as pyc
       from torch_concepts.nn import ConceptMetrics
 
@@ -47,6 +49,7 @@ metric.  Write a custom subclass only when no existing metric covers your need.
       metrics = ConceptMetrics(
           annotations=ann,
           binary={"accuracy": BinaryAccuracy},
+          categorical={"accuracy": MulticlassAccuracy},
       )
 
    **Form 2 — (Class, kwargs) tuple**
@@ -85,18 +88,25 @@ metric.  Write a custom subclass only when no existing metric covers your need.
 
       metrics = ConceptMetrics(
           annotations=ann,
+          binary={"accuracy": BinaryAccuracy()},
           categorical={"accuracy": cat_acc},
       )
 
    **Calling the metrics object**
+
+   Predictions and targets are matched by concept name, so both must be
+   annotated.  Model outputs are already annotated, while plain tensors must be
+   wrapped in an ``AnnotatedTensor``:
 
    .. code-block:: python
 
       import torch
 
       batch = 8
-      logits = torch.randn(batch, 5)        # 1 + 3 + 1 logits
-      target = torch.randint(0, 2, (batch, 3)).float()
+      logits = pyc.AnnotatedTensor(torch.randn(batch, 5), ann)   # 1 + 3 + 1 logits
+      target = pyc.AnnotatedTensor(                              # one column per concept
+          torch.randint(0, 2, (batch, 3)).float(), ann.to_concept_space()
+      )
 
       metrics.update(logits, target)
       results = metrics.compute()
@@ -235,8 +245,10 @@ metric.  Write a custom subclass only when no existing metric covers your need.
           binary={"cas": cas},   # Form 3: pre-instantiated
       )
 
-      logits = torch.randn(16, 3)
-      target = torch.randint(0, 2, (16, 3)).float()
+      logits = pyc.AnnotatedTensor(torch.randn(16, 3), ann)
+      target = pyc.AnnotatedTensor(
+          torch.randint(0, 2, (16, 3)).float(), ann.to_concept_space()
+      )
       metrics.update(logits, target)
       print(metrics.compute())
       # {"SUMMARY-binary_cas": tensor(...)}
@@ -286,7 +298,7 @@ metric.  Write a custom subclass only when no existing metric covers your need.
    Add a test in ``tests/`` that constructs a
    :class:`~torch_concepts.nn.ConceptMetrics` with your metric, calls
    ``update`` and ``compute``, and checks the output value.  Mirror the
-   existing tests in ``tests/test_metrics.py`` for the expected structure.
+   existing tests in ``tests/nn/modules/test_metrics.py`` for the expected structure.
 
 
 Next Steps

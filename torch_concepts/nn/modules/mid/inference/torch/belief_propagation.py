@@ -140,7 +140,7 @@ class BeliefPropagation(TorchBaseInference):
         query carries a value, its probability in ``out.probabilities``)."""
         
         query = self._normalize_query(query)
-        self._validate_containers(query, evidence)
+        query, evidence = self._validate_containers(query, evidence)
         query_names = list(query)
 
         # One variable per query: a plate counts once per member, since BP
@@ -401,7 +401,7 @@ class BeliefPropagation(TorchBaseInference):
 
     @staticmethod
     def _marginal(variable: Variable, belief: torch.Tensor) -> torch.Tensor:
-        """The marginal ``P(x)``, in the width ``variable``'s own family uses.
+        """The marginal ``P(x)`` as ``probs``, shaped by ``variable``'s type.
 
         ``belief`` is the un-normalised log-belief over the variable's discrete
         states, shape ``(*leading, cardinality)``. BP computes exactly one

@@ -4,6 +4,7 @@ import torch
 import torch.nn as nn
 
 from torch_concepts.nn.modules.low.base.layer import BaseConceptLayer
+from torch_concepts.nn import LinearConceptToConcept, MixConceptEmbeddingToConcept
 
 
 # ---------------------------------------------------------------------------
@@ -235,3 +236,83 @@ class TestAnnotateMethod:
         result = layer.annotate(x)
         assert isinstance(result, torch.Tensor)
         assert not isinstance(result, AnnotatedTensor)
+
+
+# ---------------------------------------------------------------------------
+# A layer built with annotations reads an annotated input by name
+# ---------------------------------------------------------------------------
+
+_NAMED = Annotations(labels=["color", "size"], cardinalities=[3, 1], types=["categorical", "binary"])
+_TWO = Annotations(labels=["color", "shape"], cardinalities=[3, 2], types=["categorical", "categorical"])
+
+
+class TestReadByName:
+    def test_realigns_reordered_columns_and_selects_from_a_superset(self):
+        layer = LinearConceptToConcept(in_concepts=_NAMED, out_concepts=1)
+        x = torch.randn(4, 4)
+        expected = layer(x)  # a plain tensor is read by position, as declared
+        reordered = AnnotatedTensor(x[:, [3, 0, 1, 2]], _NAMED.subset(["size", "color"]))
+        assert torch.allclose(layer(reordered), expected)
+        superset = Annotations(labels=["shape", "color", "size"], cardinalities=[2, 3, 1],
+                               types=["categorical", "categorical", "binary"])
+        assert torch.allclose(layer(AnnotatedTensor(torch.cat([torch.randn(4, 2), x], 1), superset)), expected)
+
+    @pytest.mark.parametrize("built, given, field", [
+        (_NAMED, Annotations(labels=["color", "size"], cardinalities=[3, 1],
+                             types=["categorical", "continuous"]), "types"),
+        (_TWO, Annotations(labels=["color", "shape"], cardinalities=[2, 3],
+                           types=["categorical", "categorical"]), "cardinalities"),
+    ])
+    def test_rejects_a_concept_with_another_type_or_cardinality(self, built, given, field):
+        layer = LinearConceptToConcept(in_concepts=built, out_concepts=1)
+        with pytest.raises(ValueError, match=field):
+            layer(AnnotatedTensor(torch.randn(4, given.size), given))
+
+    def test_plain_tensor_is_read_by_position_and_a_count_adds_no_hook(self):
+        layer = LinearConceptToConcept(in_concepts=_NAMED, out_concepts=1)
+        x = torch.randn(4, 4)
+        assert torch.equal(layer(x), layer.predictor(x))
+        assert not LinearConceptToConcept(in_concepts=4, out_concepts=1)._forward_pre_hooks
+
+    def test_layer_pairing_concepts_with_embeddings_raises_on_another_order(self):
+        ann = Annotations(labels=["a", "b", "c"], cardinalities=[1, 1, 1], types=["binary"] * 3)
+        layer = MixConceptEmbeddingToConcept(in_concepts=ann, in_embeddings=4, out_concepts=1).eval()
+        c, e = torch.rand(2, 3), torch.randn(2, 3, 4)
+        assert torch.allclose(layer(concepts=AnnotatedTensor(c, ann), embeddings=e),
+                              layer(concepts=c, embeddings=e))
+        with pytest.raises(ValueError, match="pairs them with its embeddings"):
+            layer(concepts=AnnotatedTensor(c[:, [2, 0, 1]], ann.subset(["c", "a", "b"])), embeddings=e)
+
+    def test_an_equal_copy_reuses_the_check_but_a_changed_type_does_not(self, monkeypatch):
+        import pickle
+        layer = LinearConceptToConcept(in_concepts=_NAMED, out_concepts=1)
+        x = torch.randn(4, 4)
+        expected = layer(AnnotatedTensor(x, _NAMED))
+        resolved = []
+        original = Annotations.resolve
+        monkeypatch.setattr(Annotations, "resolve", lambda self, *a, **k: resolved.append(1) or original(self, *a, **k))
+        copy = pickle.loads(pickle.dumps(_NAMED))  # what a DataLoader worker sends with every batch
+        assert torch.equal(layer(AnnotatedTensor(x, copy)), expected) and not resolved
+        retyped = Annotations(labels=["color", "size"], cardinalities=[3, 1], types=["categorical", "continuous"])
+        with pytest.raises(ValueError, match="types"):
+            layer(AnnotatedTensor(x, retyped))
+
+    def test_own_pre_hook_sees_the_annotated_input_only_with_prepend(self):
+        layer = LinearConceptToConcept(in_concepts=_NAMED, out_concepts=1)
+        seen = []
+        layer.register_forward_pre_hook(lambda m, args: seen.append(type(args[0])))
+        layer.register_forward_pre_hook(lambda m, args: seen.append(type(args[0])), prepend=True)
+        layer(AnnotatedTensor(torch.randn(4, 4), _NAMED))
+        assert seen == [AnnotatedTensor, torch.Tensor]
+
+    def test_errors_print_a_bounded_preview_of_many_concepts(self):
+        labels = [f"c{i}" for i in range(1000)]
+        built = Annotations(labels=labels, cardinalities=[1] * 1000, types=["binary"] * 1000)
+        given = Annotations(labels=labels, cardinalities=[1] * 1000, types=["binary"] * 999 + ["continuous"])
+        layer = LinearConceptToConcept(in_concepts=built, out_concepts=1)
+        with pytest.raises(ValueError, match="'c999' is 'continuous'") as error:
+            layer(AnnotatedTensor(torch.randn(2, 1000), given))
+        assert len(str(error.value)) < 300
+        with pytest.raises(ValueError, match=r"more\)") as error:
+            layer(AnnotatedTensor(torch.randn(2, 999), built.subset(labels[1:])))
+        assert len(str(error.value)) < 300

@@ -8,6 +8,7 @@ from typing import List, Optional, Union
 
 from ..base.dataset import ConceptDataset
 from ...annotations import Annotations
+from ...env import DATA_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +89,6 @@ def _dot(size, random_state=42):
     np.random.seed(random_state)
     v1 = np.random.randn(size, emb_size) * 2
     v2 = np.ones(emb_size)
-    np.random.seed(random_state)
     v3 = np.random.randn(size, emb_size) * 2
     v4 = -np.ones(emb_size)
     x = np.hstack([v1+v3, v1-v3])
@@ -176,7 +176,7 @@ class ToyDataset(ConceptDataset):
         'dot', or 'checkmark'.
     root : str, optional
         Root directory to store/load the dataset files. If None, defaults to
-        './data/toy_datasets/{dataset_name}'. Default: None
+        '~/.cache/pyc/{dataset_name}' (or '$PYC_CACHE/{dataset_name}'). Default: None
     seed : int, optional
         Random seed for reproducible data *generation* (also determines the
         on-disk cache filename). Default: 42
@@ -214,16 +214,20 @@ class ToyDataset(ConceptDataset):
     >>> # Create XOR dataset with 1000 samples
     >>> dataset = ToyDataset(dataset='xor', seed=42, n_gen=1000)
     >>> print(f"Dataset size: {len(dataset)}")
+    Dataset size: 1000
     >>> print(f"Input features: {dataset.n_features}")
+    Input features: (2,)
     >>> print(f"Concepts: {dataset.concept_names}")
+    Concepts: ['C1', 'C2', 'xor']
     >>>
     >>> # Access a single sample
     >>> sample = dataset[0]
     >>> x = sample['inputs']['x']  # input features
     >>> c = sample['concepts']['c']  # concepts and task
     >>>
-    >>> # Get concept graph
-    >>> print(dataset.graph)
+    >>> # Get concept graph: both concepts point to the task
+    >>> dataset.graph.get_successors('C1')
+    ['xor']
 
     References
     ----------
@@ -238,6 +242,8 @@ class ToyDataset(ConceptDataset):
     --------
     CompletenessDataset : Synthetic dataset for concept completeness experiments
     """
+
+    cache_keys = ("dataset", "seed", "n_gen")
 
     def __init__(
             self,
@@ -256,7 +262,7 @@ class ToyDataset(ConceptDataset):
 
         # If root is not provided, create a local folder automatically
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', 'toy_datasets', self.dataset_name)
+            root = os.path.join(DATA_ROOT, self.dataset_name)
 
         self.root = root
         self.n_gen = n_gen

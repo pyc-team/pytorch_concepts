@@ -1,6 +1,6 @@
 """Greyscale MNIST datasets with concept annotations.
 
-Both datasets wrap ``torchvision.datasets.MNIST``, which already downloads and
+These datasets wrap ``torchvision.datasets.MNIST``, which already downloads and
 caches the raw IDX files, so nothing extra is written to disk: the images are
 assembled in memory and handed to :class:`ConceptDataset`.
 
@@ -9,15 +9,17 @@ See Also
 torch_concepts.data.ColorMNISTDataset : the colorized variant
 """
 import os
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import pandas as pd
 import torch
+import torch.nn.functional as F
 
 from torchvision.datasets import MNIST
 
 from ..base.dataset import ConceptDataset
 from ...annotations import Annotations
+from ...env import DATA_ROOT
 
 
 def load_mnist(root: str, train: bool = True) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -36,8 +38,8 @@ def load_mnist(root: str, train: bool = True) -> Tuple[torch.Tensor, torch.Tenso
 
 
 def default_root(name: str) -> str:
-    """``./data/<name>`` under the current working directory."""
-    return os.path.join(os.getcwd(), 'data', name)
+    """``~/.cache/pyc/<name>``, or ``$PYC_CACHE/<name>``."""
+    return os.path.join(DATA_ROOT, name)
 
 
 class MNISTEvenOddDataset(ConceptDataset):
@@ -51,7 +53,7 @@ class MNISTEvenOddDataset(ConceptDataset):
     records as the single edge ``digit -> parity``.
 
     Args:
-        root: Directory MNIST is downloaded to. Defaults to ``./data/mnist``.
+        root: Directory MNIST is downloaded to. Defaults to ``~/.cache/pyc/mnist`` (or ``$PYC_CACHE/mnist``).
         train: Whether to use the MNIST train split. Default ``True``.
         concept_subset: Optional subset of concept names.
 
@@ -61,6 +63,8 @@ class MNISTEvenOddDataset(ConceptDataset):
         >>> dataset.n_features, dataset.concept_names         # doctest: +SKIP
         ((1, 28, 28), ['parity', 'digit'])
     """
+
+    cache_keys = ("train",)
 
     def __init__(
         self,
@@ -104,7 +108,7 @@ class MNISTAdditionDataset(ConceptDataset):
     ``concept_subset=['first_digit', 'sum']``.
 
     Args:
-        root: Directory MNIST is downloaded to. Defaults to ``./data/mnist``.
+        root: Directory MNIST is downloaded to. Defaults to ``~/.cache/pyc/mnist`` (or ``$PYC_CACHE/mnist``).
         train: Whether to use the MNIST train split. Default ``True``.
         concept_subset: Optional subset of concept names.
 
@@ -114,6 +118,8 @@ class MNISTAdditionDataset(ConceptDataset):
         >>> dataset.n_features                                # doctest: +SKIP
         (1, 28, 56)
     """
+
+    cache_keys = ("train",)
 
     def __init__(
         self,
@@ -146,3 +152,107 @@ class MNISTAdditionDataset(ConceptDataset):
             concept_names_subset=concept_subset,
             name="MNISTAdditionDataset",
         )
+
+
+OPERATORS = ('+', '-', 'x', '/')
+
+
+def _operator_glyphs() -> torch.Tensor:
+    """``+``, ``-``, ``x`` and ``/`` as 28x28 strokes, drawn without a font so that
+    every machine draws the same images."""
+    glyphs = torch.zeros(4, 28, 28)
+    glyphs[0, 13:15, 6:22] = glyphs[0, 6:22, 13:15] = 1      # +
+    glyphs[1, 13:15, 6:22] = 1                               # -
+    rows = torch.arange(6, 22)
+    for shift in (0, 1):                                     # 2-pixel diagonals
+        glyphs[2, rows, rows + shift] = 1                    # x
+        glyphs[2, rows, 27 - rows - shift] = 1
+        glyphs[3, rows, 27 - rows - shift] = 1               # /
+    return glyphs
+
+
+class MNISTArithmeticDataset(ConceptDataset):
+    """Equations of two MNIST digits, with their result as a regression task.
+
+    Each image reads ``first op second``. The digits are paired as in
+    :class:`MNISTAdditionDataset` (image ``i`` with image ``-i``), after dropping
+    zeros so that nothing is divided by zero, and the operator cycles through
+    ``operators`` with the index. The ``(28, 84)`` equation is served padded to a
+    square ``(3, 84, 84)`` image, which ImageNet backbones resize and center-crop
+    whole.
+
+    Concepts:
+        ``first_digit``, ``second_digit``: continuous, the two digits (1 to 9).
+        ``result``: continuous, the value of the equation.
+
+    Args:
+        root: Directory MNIST is downloaded to. Defaults to ``~/.cache/pyc/mnist`` (or ``$PYC_CACHE/mnist``).
+        train: Whether to use the MNIST train split. Default ``True``.
+        operators: The operators to use, among ``'+'``, ``'-'``, ``'x'`` and
+            ``'/'``. Default: all four.
+        concept_subset: Optional subset of concept names.
+        label_descriptions: Optional ``{concept: description}`` map, kept as is.
+
+    Example:
+        >>> from torch_concepts.data import MNISTArithmeticDataset
+        >>> dataset = MNISTArithmeticDataset()                # doctest: +SKIP
+        >>> dataset.n_features                                # doctest: +SKIP
+        (3, 84, 84)
+    """
+
+    cache_keys = ("train", "operators")
+
+    def __init__(
+        self,
+        root: str = None,
+        train: bool = True,
+        operators: Sequence[str] = OPERATORS,
+        concept_subset: Optional[List[str]] = None,
+        label_descriptions: Optional[dict] = None,
+    ):
+        if not operators or not set(operators) <= set(OPERATORS):
+            raise ValueError(f"operators must be chosen among {OPERATORS}, got {operators!r}")
+        self.root = root or default_root('mnist')
+        self.label_descriptions = label_descriptions
+        images, digits = load_mnist(self.root, train)
+        images, first = images[digits != 0], digits[digits != 0].float()
+        second = first.flip(0)
+        chosen = torch.tensor([OPERATORS.index(op) for op in operators])
+        operator = chosen[torch.arange(len(first)) % len(chosen)]   # index into OPERATORS
+        results = torch.stack([first + second, first - second, first * second, first / second], 1)
+
+        labels = ['first_digit', 'second_digit', 'result']
+        graph = pd.DataFrame(0, index=labels, columns=labels)
+        graph.loc[['first_digit', 'second_digit'], 'result'] = 1
+
+        super().__init__(
+            input_data=torch.cat(
+                [images, _operator_glyphs()[operator], images.flip(0)], dim=-1
+            ).unsqueeze(1),                                                # (N, 1, 28, 84)
+            concepts=torch.stack(
+                [first, second, results.gather(1, operator[:, None]).squeeze(1)], dim=1
+            ),
+            annotations=Annotations(
+                labels=labels,
+                cardinalities=[1, 1, 1],
+                types=['continuous', 'continuous', 'continuous'],
+            ),
+            graph=graph,
+            concept_names_subset=concept_subset,
+            name="MNISTArithmeticDataset",
+        )
+
+    def __getitem__(self, item):
+        sample = super().__getitem__(item)
+        if not self.embs_precomputed:  # square and 3-channel, as ImageNet backbones expect
+            x = F.pad(sample['inputs']['x'], (0, 0, 28, 28))               # (1, 84, 84)
+            sample['inputs']['x'] = torch.cat([x] * 3, dim=-3)
+        return sample
+
+    @property
+    def n_features(self) -> tuple:
+        return tuple(self[0]['inputs']['x'].shape)
+
+    @property
+    def shape(self) -> tuple:
+        return (self.n_samples, *self.n_features)

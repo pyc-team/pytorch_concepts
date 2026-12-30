@@ -12,8 +12,14 @@ These tests pin down that the two data-level seeds are independent and that
 the split is reproducible regardless of whether data was freshly generated or
 loaded from cache (the bug that motivated the dedicated split seed).
 """
+import os
+
+import pytest
 import torch
 
+from torch_concepts.data.datamodules.bnlearn import BnLearnDataModule
+from torch_concepts.data.datamodules.categorical_toy_dag import ToyDAGDataModule
+from torch_concepts.data.datamodules.wear import WearDataModule
 from torch_concepts.data.datasets.toy import ToyDataset
 from torch_concepts.data.base.datamodule import ConceptDataModule
 from torch_concepts.data.splitters.random import RandomSplitter
@@ -132,3 +138,42 @@ class TestSeedIndependence:
         s6 = RandomSplitter(seed=6)
         s6.fit(ds)
         assert s5.test_idxs != s6.test_idxs
+
+
+AE = {"latent_dim": 2, "epochs": 1}
+
+
+def _bnlearn(root, **seeds):
+    pytest.importorskip("bnlearn")
+    with open(os.path.join(root, "tiny.bif"), "w") as f:
+        f.write("network tiny {\n}\n"
+                "variable rain {\n  type discrete [ 2 ] { yes, no };\n}\n"
+                "variable wet {\n  type discrete [ 2 ] { yes, no };\n}\n"
+                "probability ( rain ) {\n  table 0.5, 0.5;\n}\n"
+                "probability ( wet | rain ) {\n  (yes) 0.9, 0.1;\n  (no) 0.2, 0.8;\n}\n")
+    return BnLearnDataModule(name="tiny", root=root, n_gen=40, autoencoder_kwargs=AE, **seeds)
+
+
+GENERATING = {
+    "toy_dag": lambda root, **seeds: ToyDAGDataModule(
+        variables=["a", "b"], cardinalities={"a": 2, "b": 3}, dag=[("a", "b")], root=root, n_gen=40,
+        autoencoder_kwargs=AE, **seeds),
+    "bnlearn": _bnlearn,
+    "wear": lambda root, **seeds: WearDataModule(root=root, n_gen=40, n_steps=3, **seeds),
+}
+
+
+@pytest.mark.parametrize("name", GENERATING)
+def test_generating_datamodules_keep_the_two_seeds_apart(name, tmp_path):
+    """``generation_seed`` moves the data only, ``seed`` the split only."""
+    base, other_split, other_data = (GENERATING[name](str(tmp_path), seed=seed, generation_seed=generation_seed)
+                                     for seed, generation_seed in ((1, 0), (2, 0), (1, 1)))
+
+    def split(dm):
+        dm.setup("fit")
+        return [list(s.indices) for s in (dm.trainset, dm.valset, dm.testset)]
+
+    assert torch.equal(base.dataset.concepts.tensor, other_split.dataset.concepts.tensor)
+    assert not torch.equal(base.dataset.concepts.tensor, other_data.dataset.concepts.tensor)
+    assert split(base) != split(other_split)
+    assert split(base) == split(other_data)

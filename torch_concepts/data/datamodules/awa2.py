@@ -2,7 +2,6 @@ from ..datasets.awa2 import AWA2Dataset
 
 from ..base.datamodule import ConceptDataModule
 from ..base.splitter import Splitter
-from ..splitters.random import RandomSplitter
 
 
 class AWA2DataModule(ConceptDataModule):
@@ -17,7 +16,7 @@ class AWA2DataModule(ConceptDataModule):
     ----------
     root : str, optional
         Root directory where the AwA2 data is stored.
-        Default: ``None`` (auto-creates ``./data/AWA2``).
+        Default: ``None`` (``~/.cache/pyc/awa2``, or ``$PYC_CACHE/awa2``).
     seed : int, optional
         Random seed for train / val / test split.  Default: 42.
     image_size : int, optional
@@ -27,8 +26,9 @@ class AWA2DataModule(ConceptDataModule):
     test_size : float, optional
         Fraction of samples for test.  Default: 0.2.
     splitter : Splitter, optional
-        Splitting strategy.  Default: ``RandomSplitter()`` (no official split
-        exists for AwA2, so the datamodule owns the split).
+        Splitting strategy.  Default: ``None``, i.e. a ``RandomSplitter`` built
+        from ``val_size``, ``test_size`` and ``seed`` (no official split exists
+        for AwA2, so the datamodule owns the split).
     batch_size : int, optional
         Number of samples per batch.  Default: 512.
     concept_subset : list of str, optional
@@ -43,10 +43,10 @@ class AWA2DataModule(ConceptDataModule):
     >>> from torch_concepts import ImageBackbone
     >>> from torch_concepts.data import AWA2DataModule
     >>>
-    >>> dm = AWA2DataModule(root="./data/AWA2", batch_size=64)
-    >>> dm.precompute_embeddings(ImageBackbone("resnet50"))  # optional
-    >>> dm.setup()
-    >>> train_loader = dm.train_dataloader()
+    >>> dm = AWA2DataModule(root="./data/AWA2", batch_size=64)  # doctest: +SKIP
+    >>> dm.precompute_embeddings(ImageBackbone("resnet50"))     # optional  # doctest: +SKIP
+    >>> dm.setup()                                              # doctest: +SKIP
+    >>> train_loader = dm.train_dataloader()                    # doctest: +SKIP
 
     See Also
     --------
@@ -61,7 +61,7 @@ class AWA2DataModule(ConceptDataModule):
         image_size: int = 224,
         val_size: float = 0.1,
         test_size: float = 0.2,
-        splitter: Splitter = RandomSplitter(),
+        splitter: Splitter = None,
         batch_size: int = 512,
         concept_subset: list | None = None,
         label_descriptions: dict | None = None,

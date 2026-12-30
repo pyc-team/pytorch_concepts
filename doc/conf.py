@@ -115,9 +115,8 @@ html_favicon = '_static/img/logos/pyc.svg'
 html_css_files = [
     'css/custom.css',
 ]
-
 html_js_files = [
-    'js/theme-logo-switcher.js',
+    'js/theme-toggle.js',
 ]
 
 html_theme_options = {

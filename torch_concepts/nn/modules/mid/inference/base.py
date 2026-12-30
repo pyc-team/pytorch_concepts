@@ -9,7 +9,6 @@ from typing import Callable, Dict, List, Optional, Tuple, Union
 import torch
 import torch.nn as nn
 
-from ..distributions import spec_for
 from ..factors.factor import _module_input_names
 from ..graph.probabilistic_model import ProbabilisticModel
 from ..variable import Variable
@@ -133,6 +132,8 @@ class BaseInference(nn.Module):
         # Bounded FIFO at ``QUERY_CACHE_SIZE`` — see ``_cache_put``.
         self._label_cache: Dict[tuple, List[Tuple[List[str], Variable]]] = {}
         self._annotations_cache: Dict[tuple, Annotations] = {}
+        # Per query/evidence name: (last annotation read by name, its column selector).
+        self._read_by_name: Dict[str, tuple] = {}
 
         # Factor-based (not variable-keyed): a ProbabilisticModel keys factors by
         # factor name, and undirected potentials have no ``is_root``. Only root CPDs
@@ -342,16 +343,39 @@ class BaseInference(nn.Module):
             probabilities=restore(out.probabilities, leading),
         )
 
+    def _by_name(self, name: str, value):
+        """``value`` as a plain tensor for ``name``. An :class:`AnnotatedTensor` is read
+        by name: a variable's members in member order, or one member. A plain tensor is
+        returned as it is, read by position.
+
+        The names are resolved once per annotation: a later call with the same annotation,
+        or with one describing the same concepts, reuses the column selector."""
+        if not isinstance(value, AnnotatedTensor):
+            return value
+        ann, cached = value.annotations, self._read_by_name.get(name)
+        # The columns depend only on the labels and cardinalities, compared in C.
+        if cached is not None and (cached[0] is ann or (
+                cached[0].label_key == ann.label_key and list(cached[0].cardinalities) == list(ann.cardinalities))):
+            selector = cached[1]
+        else:
+            var = self.pgm.resolve(name)
+            selector = ann.resolve(tuple(var.members) if name == var.name else (name,))[0]
+        self._read_by_name[name] = (ann, selector)
+        return value.tensor[(..., selector) if value.axis == -1 else (slice(None), selector)]
+
     def _validate_containers(
         self,
         query: Dict[str, Optional[torch.Tensor]],
         evidence: Dict[str, torch.Tensor],
-    ) -> None:
+    ) -> Tuple[Dict[str, Optional[torch.Tensor]], Dict[str, torch.Tensor]]:
         """Check that:
          - query and evidence keys are valid variable names,
          - evidence does not name both a plate and one of its members,
          - all values are tensors, and
          - leading (batch-like) shapes match.
+
+        Returns ``(query, evidence)`` with every :class:`AnnotatedTensor` value read by
+        name (see :meth:`_by_name`); the containers passed in are left untouched.
         """
 
         all_names = getattr(self.pgm, "queryable_names", None)
@@ -366,6 +390,11 @@ class BaseInference(nn.Module):
 
         # Only after the names are known to be valid, so ``resolve`` cannot KeyError.
         self._reject_plate_and_members(evidence, "evidence")
+
+        # New containers, and only when some value carries names: a plain call pays nothing.
+        if any(isinstance(v, AnnotatedTensor) for v in (*query.values(), *evidence.values())):
+            query = {name: self._by_name(name, val) for name, val in query.items()}
+            evidence = {name: self._by_name(name, val) for name, val in evidence.items()}
 
         for name, val in evidence.items():
             if not isinstance(val, torch.Tensor):
@@ -397,6 +426,7 @@ class BaseInference(nn.Module):
                 f"{self.name}: mismatched leading (batch) dimensions {leadings} "
                 f"for tensors of shape {shapes}."
             )
+        return query, evidence
 
     @staticmethod
     def _normalize_query(
@@ -529,8 +559,8 @@ class BaseInference(nn.Module):
 
     @staticmethod
     def _label_type(variable: Variable, width: int) -> str:
-        """Concept type of one label, inferred from its owning variable and the label's width."""
-        if not spec_for(variable.distribution).is_discrete:
+        """Concept type of one label, from its owning variable and the label's width."""
+        if variable.type == "continuous":
             return "continuous"
         return "binary" if width == 1 else "categorical"
 

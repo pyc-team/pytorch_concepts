@@ -10,7 +10,7 @@ from typing import Callable, Dict, Mapping, Optional, List, Set, Tuple, Union
 
 import torch
 import torch.nn as nn
-from ..variable import Variable
+from ..variable import ConceptVariable, EmbeddingVariable, Variable
 from ...low.lazy import LazyConstructor
 
 
@@ -306,15 +306,15 @@ class ParametricFactor(nn.Module, ABC):
         for p in self.inputs:
             if p not in inputs:
                 continue
-            if p.variable_type == "concept":
+            if isinstance(p, ConceptVariable):
                 concepts[p] = inputs[p]
-            elif p.variable_type == "embedding":
+            elif isinstance(p, EmbeddingVariable):
                 embeddings[p] = inputs[p]
             else:
                 raise ValueError(
                     f"{type(self).__name__}({self.name!r}): input "
-                    f"{p.name!r} has invalid type {p.variable_type!r}, "
-                    "expected 'embedding' or 'concept'."
+                    f"{p.name!r} has invalid type {type(p).__name__}, "
+                    "expected ConceptVariable or EmbeddingVariable."
                 )
         return concepts, embeddings
 

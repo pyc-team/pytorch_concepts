@@ -31,6 +31,11 @@ def extract_zip(path: str, folder: str):
         f.extractall(folder)
 
 
+# Refuse archive members that would land outside the destination (CVE-2007-4559);
+# the filter is missing from Python versions before 3.10.12.
+TAR_FILTER = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
+
+
 def extract_tar(path: str, folder: str, verbose: bool = True):
     """
     Extract a tar (or tar.gz) archive to a specific folder.
@@ -45,7 +50,7 @@ def extract_tar(path: str, folder: str, verbose: bool = True):
         for member in tqdm(iterable=tar.getmembers(),
                            total=len(tar.getmembers()),
                            disable=not verbose):
-            tar.extract(member=member, path=folder)
+            tar.extract(member=member, path=folder, **TAR_FILTER)
 
 
 def save_pickle(obj: Any, filename: str) -> str:
@@ -132,6 +137,9 @@ def download_url(url: str,
 
     os.makedirs(folder, exist_ok=True)
 
+    # Written under another name until complete, so that an interrupted download
+    # is not taken for an existing file next time.
+    partial = path + ".part"
     request = urllib.request.Request(url, headers=dict(headers or {}))
     with urllib.request.urlopen(request) as response:
         total = response.headers.get("Content-Length")
@@ -143,10 +151,15 @@ def download_url(url: str,
             desc=url.split('/')[-1],
             disable=not verbose,
         ) as progress:
-            with open(path, "wb") as file:
+            with open(partial, "wb") as file:
                 while chunk := response.read(1024 * 1024):
                     file.write(chunk)
                     progress.update(len(chunk))
+    if total is not None and os.path.getsize(partial) != int(total):
+        size = os.path.getsize(partial)
+        os.remove(partial)
+        raise IOError(f"Download of {url} stopped after {size} of {total} bytes.")
+    os.replace(partial, path)
     return path
 
 
@@ -209,12 +222,16 @@ def download_url_wget(
                 return
             raise
         with r:
+            if r.status != 206:  # the server ignored the Range and sends it all
+                downloaded = 0
             total = downloaded + int(r.headers.get("Content-Length", 0))
             print(f"\nDownloading {os.path.basename(dest)} ({total / 1e9:.2f} GB)")
-            with open(dest, "ab") as f:
+            with open(dest, "ab" if downloaded else "wb") as f:
                 while chunk := r.read(1024 * 1024):
                     f.write(chunk)
                     downloaded += len(chunk)
+                    if not total:  # size unknown
+                        continue
                     pct = downloaded / total * 100
                     bar = "█" * int(pct // 2) + "░" * (50 - int(pct // 2))
                     print(f"\r  [{bar}] {pct:.1f}%  {downloaded/1e9:.2f}/{total/1e9:.2f} GB", end="")

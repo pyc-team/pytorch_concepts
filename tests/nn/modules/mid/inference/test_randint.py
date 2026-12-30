@@ -32,22 +32,23 @@ def _model():
     draw is almost never exactly 0 or 1 — which is what lets a test tell a forced
     row from an unforced one by equality alone.
     """
-    x = EmbeddingVariable("x", distribution=Delta, size=SIZE)
-    c = ConceptVariable("c", distribution=dist.Bernoulli, size=SIZE)
-    echo = EmbeddingVariable("echo", distribution=Delta, size=SIZE)
+    x = EmbeddingVariable("x", size=SIZE)
+    c = ConceptVariable("c", type="binary", size=SIZE)
+    echo = EmbeddingVariable("echo", size=SIZE)
     head = nn.Linear(SIZE, SIZE)
     nn.init.zeros_(head.weight)
     nn.init.zeros_(head.bias)
     return BayesianNetwork(
         variables=[x, c, echo],
         factors=[
-            ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(SIZE))}),
+            ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(SIZE))}),
             ParametricCPD(
                 variable=c,
+                distribution=dist.Bernoulli,
                 parametrization=nn.Sequential(head, nn.Sigmoid()),
                 parents=[x],
             ),
-            ParametricCPD(variable=echo, parametrization={"value": nn.Identity()}, parents=[c]),
+            ParametricCPD(variable=echo, distribution=Delta, parametrization={"value": nn.Identity()}, parents=[c]),
         ],
     )
 
@@ -155,14 +156,14 @@ class TestCategoricalTarget:
         ``log p - log(1 - p)`` would not.
         """
         torch.manual_seed(0)
-        x = EmbeddingVariable("x", distribution=Delta, size=SIZE)
-        c = ConceptVariable("c", distribution=dist.OneHotCategorical, size=3)
+        x = EmbeddingVariable("x", size=SIZE)
+        c = ConceptVariable("c", type="categorical", size=3)
         head = nn.Linear(SIZE, 3)
         pgm = BayesianNetwork(
             variables=[x, c],
             factors=[
-                ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(SIZE))}),
-                ParametricCPD(variable=c, parametrization={"logits": head}, parents=[x]),
+                ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(SIZE))}),
+                ParametricCPD(variable=c, distribution=dist.OneHotCategorical, parametrization={"logits": head}, parents=[x]),
             ],
         )
         inputs = torch.randn(8, SIZE)

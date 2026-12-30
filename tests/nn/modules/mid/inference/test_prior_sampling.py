@@ -26,17 +26,17 @@ from torch_concepts.nn import (
 def pgm():
     """``z ~ N(0, I)`` -> a Bernoulli concept. Both roots are fixed priors, so an
     unconditional pass is fully determined by the sampling."""
-    z = EmbeddingVariable("z", distribution=Normal, size=4)
-    c = ConceptVariable("c", distribution=Bernoulli, size=3)
+    z = EmbeddingVariable("z", size=4)
+    c = ConceptVariable("c", type="binary", size=3)
     torch.manual_seed(0)
     return BayesianNetwork(
         variables=[z, c],
         factors=[
-            ParametricCPD(z, parents=[], parametrization={
+            ParametricCPD(z, Normal, parents=[], parametrization={
                 "loc": FixedPrior(torch.zeros(4)),
                 "scale": FixedPrior(torch.ones(4)),
             }),
-            ParametricCPD(c, parents=[z], parametrization={
+            ParametricCPD(c, Bernoulli, parents=[z], parametrization={
                 "probs": nn.Sequential(
                     nn.Linear(4, 3), DefaultActivation(c, "probs")
                 )

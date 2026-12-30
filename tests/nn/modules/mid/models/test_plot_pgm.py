@@ -5,7 +5,7 @@ from itertools import combinations
 import pytest
 import torch
 import torch.nn as nn
-from torch.distributions import Bernoulli, Normal
+from torch.distributions import Normal
 
 from torch_concepts import Annotations, ConceptGraph
 from torch_concepts.distributions import Delta
@@ -48,18 +48,18 @@ def _cmr():
 
 def _bayesian_network():
     """x -> y, with a Normal y behind a trunk."""
-    x = EmbeddingVariable("x", distribution=Delta, size=4)
-    y = ConceptVariable("y", distribution=Normal)
+    x = EmbeddingVariable("x", size=4)
+    y = ConceptVariable("y", type="continuous")
     return BayesianNetwork(variables=[x, y], factors=[
-        ParametricCPD(x, parents=[], parametrization=LearnablePrior(4)),
-        ParametricCPD(y, parents=[x], trunk=nn.Sequential(nn.Linear(4, 8), nn.ReLU()),
+        ParametricCPD(x, Delta, parents=[], parametrization=LearnablePrior(4)),
+        ParametricCPD(y, Normal, parents=[x], trunk=nn.Sequential(nn.Linear(4, 8), nn.ReLU()),
                       parametrization={"loc": nn.Linear(8, 1),
                                        "scale": nn.Sequential(nn.Linear(8, 1), nn.Softplus())}),
     ])
 
 
 def _markov_network():
-    a, b, c = (ConceptVariable(n, distribution=Bernoulli) for n in ["a", "b", "c"])
+    a, b, c = (ConceptVariable(n, type="binary") for n in ["a", "b", "c"])
     return MarkovNetwork(variables=[a, b, c], factors=[
         ParametricPotential(scope=[a], parametrization=nn.Linear(1, 1, bias=False)),
         ParametricPotential(scope=[a, b, c], parametrization=nn.Linear(3, 1)),

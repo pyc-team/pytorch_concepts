@@ -22,12 +22,13 @@ class CUBDataModule(ConceptDataModule):
     ----------
     root : str, optional
         Root directory containing ``class_attr_data_10/`` and
-        ``CUB_200_2011/``.  Default: ``None`` (auto-creates ``./data/CUB200``).
+        ``CUB_200_2011/``.  Default: ``None`` (``~/.cache/pyc/cub``, or ``$PYC_CACHE/cub``).
     image_size : int, optional
         Side length (px) to resize images to.  Default: 224.
     splitter : Splitter, optional
         Splitting strategy.  Default: ``NativeSplitter()`` (uses the official
-        train / val / test splits from the pickle files).
+        train / val / test splits from the pickle files). Pass ``None`` for a
+        ``RandomSplitter`` built from ``val_size``, ``test_size`` and ``seed``.
     batch_size : int, optional
         Number of samples per batch.  Default: 512.
     concept_subset : list of str, optional
@@ -42,10 +43,10 @@ class CUBDataModule(ConceptDataModule):
     >>> from torch_concepts import ImageBackbone
     >>> from torch_concepts.data import CUBDataModule
     >>>
-    >>> dm = CUBDataModule(root="./data/CUB200", batch_size=64)
-    >>> dm.precompute_embeddings(ImageBackbone("resnet50"))  # optional
-    >>> dm.setup()
-    >>> train_loader = dm.train_dataloader()
+    >>> dm = CUBDataModule(root="./data/CUB200", batch_size=64)  # doctest: +SKIP
+    >>> dm.precompute_embeddings(ImageBackbone("resnet50"))      # optional  # doctest: +SKIP
+    >>> dm.setup()                                               # doctest: +SKIP
+    >>> train_loader = dm.train_dataloader()                     # doctest: +SKIP
 
     See Also
     --------

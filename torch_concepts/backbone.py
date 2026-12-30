@@ -449,8 +449,11 @@ def _load_torchvision_source(name: str, device: torch.device) -> BackboneSpec:
         out = model(x)
         return out.squeeze(0) if squeeze_single else out
 
+    was_training = model.training
+    model.eval()  # the probe must not update anything (e.g, the pretrained BatchNorm statistics)
     with torch.no_grad():  # output size via dummy forward pass
         out_features = model(torch.zeros(1, 3, 224, 224, device=device)).shape[-1]
+    model.train(was_training)
 
     return BackboneSpec(model, preprocess, embed, out_features)
 
@@ -490,9 +493,9 @@ class TextBackbone(Backbone):
     --------
     >>> from torch_concepts import TextBackbone
     >>>
-    >>> backbone = TextBackbone('sentence-transformers/all-MiniLM-L6-v2',
+    >>> backbone = TextBackbone('sentence-transformers/all-MiniLM-L6-v2',  # doctest: +SKIP
     ...                         device='cpu')
-    >>> backbone(["a smiling person", "a person wearing a hat"]).shape
+    >>> backbone(["a smiling person", "a person wearing a hat"]).shape  # doctest: +SKIP
     torch.Size([2, 384])
     """
 
@@ -513,6 +516,12 @@ class TextBackbone(Backbone):
         self.pooling = pooling
         self._source = source
         super().__init__(name=name, device=device, freeze=freeze)
+
+    @property
+    def filename(self) -> str:
+        """Cache file name, with the pooling, which changes the embeddings:
+        e.g. ``'bkb_embs_bert-base-uncased_mean.pt'``."""
+        return f"{super().filename.removesuffix('.pt')}_{self.pooling}.pt"
 
     def forward(self, x: Union[str, List[str]]) -> torch.Tensor:
         """Embed a string or a batch of strings (see class docstring for

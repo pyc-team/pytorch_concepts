@@ -25,7 +25,7 @@ The core building blocks of this API level are:
 
 - **Annotations** — give names and types to the concepts on a tensor axis.
 - **Annotated Tensors** — tensors that carry their concept annotations along.
-- **PyC layers** — semntics-aware layers that produce concepts.
+- **PyC layers** — semantics-aware layers that produce concepts.
 - **Interventions** — modules to temporarily override layers.
 - **Functionals** — evaluation metrics and loss functions.
 
@@ -82,12 +82,19 @@ Expand each block below for an explanation and an example of how to use it.
        categorical = tensor.categorical()             # sub-tensor of categorical concepts (or None)
 
     Several annotated tensors can be concatenated along the annotated axis with
-    ``union_with``, merging their annotations in the process. ``register_plate_label`` makes one
+    ``union_with``, merging their annotations in the process. A concept name must not appear
+    twice, so a label present in more than one tensor raises; ``strict=False`` merges sources that
+    deliberately share concepts instead, the left tensor's columns winning.
+    ``register_plate_label`` makes one
     label act as an alias for a group of columns, selectable as a single block while each member
     stays individually addressable:
 
     .. code-block:: python
 
+       other_tensor = pyc.AnnotatedTensor(
+           data=torch.randn(10, 1),
+           annotations=pyc.Annotations(labels=["age"], cardinalities=[1], types=["continuous"]),
+       )
        merged = tensor.union_with(other_tensor)   # concat + merge annotations
 
        tensor.register_plate_label("concepts", ["smoking", "genotype", "tar"])
@@ -157,6 +164,8 @@ Expand each block below for an explanation and an example of how to use it.
            torch.nn.ReLU(),
            out_concepts=annotations,   # output is an AnnotatedTensor
        )
+       concepts   = torch.randn(32, 2)
+       embeddings = torch.randn(32, 2, 16)
        out = pipeline(concepts=concepts, embeddings=embeddings)   # first layer takes both inputs
 
     Graph learners are special layers that discover relationships between concepts:
@@ -210,17 +219,27 @@ Expand each block below for an explanation and an example of how to use it.
         *weights and connections* — e.g. ``PositiveWeightsIntervention`` (force positive
         weights, making the layer monotonic).
 
-    - A **policy** decides *which* concepts are targeted — e.g. ``UniformPolicy`` (all),
-      ``UncertaintyInterventionPolicy`` (least certain), ``GradientPolicy`` (most influential).
+    - An optional **policy** decides *which* concepts are targeted — e.g. ``UniformPolicy``
+      (all, the default), ``UncertaintyInterventionPolicy`` (least certain), ``GradientPolicy``
+      (most influential).
+
+    ``GradientPolicy`` ranks concepts by decreasing absolute gradient. A gradient
+    of magnitude one yields a score of ``-1``. Scores at or below ``-1`` still
+    participate in the ranking but contribute zero to the straight-through
+    mask's logarithmic gradient proxy.
+
+    An intervention replaces the output of a layer, so the new values must be on the scale of that
+    output. The encoder below outputs **logits**, where large positive and large negative values
+    correspond to probabilities close to 1 and 0, respectively, and ``0.0`` corresponds to a
+    probability of 0.5. Ground-truth labels can be converted with ``torch.logit(labels, eps=1e-6)``.
 
     .. code-block:: python
 
-       from torch_concepts.nn import InterventionModule, DoIntervention, UniformPolicy
+       from torch_concepts.nn import InterventionModule, DoIntervention
 
        intervened = InterventionModule(
            original_module=encoder,
-           intervention_strategy=DoIntervention(constants=1.0),
-           intervention_policy=UniformPolicy(),
+           intervention_strategy=DoIntervention(constants=10.0),   # logit, probability close to 1
            out_concepts_to_intervene_on=[0, 2],   # target concepts 0 and 2
        )
        concepts = intervened(embeddings=x)   # same interface as encoder

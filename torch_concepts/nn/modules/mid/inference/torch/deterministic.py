@@ -7,17 +7,22 @@ from typing import Callable, Dict, Optional
 import torch
 
 from ...distributions import spec_for
+from ...factors.cpd import ParametricCPD
 from ...graph.bayesian_network import BayesianNetwork
-from ...variable import Variable
 from .forward import ForwardInference
 from .utils import propagated_value
 
 
 class DeterministicInference(ForwardInference):
-    """Forward inference engine that returns MAP (deterministic) estimates.
+    """Forward inference engine that propagates distribution parameters.
 
-    All continuous variables are evaluated at their distribution mean; discrete
-    variables use the mode.  No sampling is performed.
+    Each variable passes its primary parameter on to its children: a discrete
+    variable its probabilities, a continuous one its location (e.g. a Normal's
+    ``loc``).  No sampling is performed.  To propagate the most likely value of
+    each variable instead, use :class:`MAPForwardInference`.
+
+    Evidence on a variable changes only its descendants, never its parents; to
+    condition on it, use e.g. :class:`BeliefPropagation`.
 
     Parameters
     ----------
@@ -27,9 +32,9 @@ class DeterministicInference(ForwardInference):
         Teacher-forcing probability used when a query variable has a known
         ground-truth value.  Defaults to ``0.0`` (never teacher-force).
     parallelize_levels : bool
-        Evaluate conditionally independent variables in the same topological
-        level concurrently (see :meth:`ForwardInference.predict_level`).
-        Defaults to ``False``.
+        Dispatch the variables of a topological level with ``torch.jit.fork``,
+        which currently gives no speed-up (see
+        :meth:`ForwardInference.predict_level`).  Defaults to ``False``.
     activations : dict, optional
         ``{variable name: callable}`` overriding the default activation that
         maps a ``logits``-parametrized variable to its primary parameter before
@@ -67,10 +72,10 @@ class DeterministicInference(ForwardInference):
             for name, cpd in pgm.factors.items():
                 if "logits" not in cpd.parametrization or name in self.activations:
                     continue
-                v, spec = cpd.variable, spec_for(cpd.variable.distribution)
+                v, spec = cpd.variable, spec_for(cpd.distribution)
                 factory = spec.param_activations.get(spec.primary_param)
                 if factory is not None:
-                    defaults[v.distribution.__name__] = factory(v.member_size, v.member_size)
+                    defaults[cpd.distribution.__name__] = factory(v.member_size, v.member_size)
             if defaults:
                 warnings.warn(
                     f"{self.name}: logits are activated internally before propagation "
@@ -81,17 +86,17 @@ class DeterministicInference(ForwardInference):
 
     def _resolve(
         self,
-        variable: Variable,
+        cpd: ParametricCPD,
         params: Dict[str, torch.Tensor],
         temperature: torch.Tensor,
     ) -> torch.Tensor:
         """The family's canonical parameter — no sampling (``temperature`` unused)."""
-        fn = self.activations.get(variable.name)
+        fn = self.activations.get(cpd.variable.name)
         if fn is not None and self.activate_before_propagation and "logits" in params:
-            variable._require_member_layout(params["logits"], "logits")
+            cpd.variable._require_member_layout(params["logits"], "logits")
             return fn(params["logits"])
         return propagated_value(
-            variable,
+            cpd,
             params,
             activate=self.activate_before_propagation,
         )

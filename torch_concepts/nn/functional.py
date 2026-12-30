@@ -127,11 +127,10 @@ def grouped_concept_exogenous_mixture(c_emb: torch.Tensor,
         groups: List of group sizes (e.g., [3, 4] for two groups).
 
     Returns:
-        Tensor: Mixed exogenous of shape (B, len(groups), emb_size // 2).
+        Tensor: Mixed exogenous of shape (B, len(groups), emb_size).
 
     Raises:
         AssertionError: If group sizes don't sum to n_concepts.
-        AssertionError: If exogenous dimension is not even.
 
     References:
         Espinosa Zarlenga et al. "Concept Embedding Models: Beyond the
@@ -143,7 +142,7 @@ def grouped_concept_exogenous_mixture(c_emb: torch.Tensor,
         >>> from torch_concepts.nn.functional import grouped_concept_exogenous_mixture
         >>>
         >>> # 10 concepts in 3 groups: [3, 4, 3]
-        >>> # Embedding size = 20 (must be even)
+        >>> # Embedding size = 20
         >>> batch_size = 4
         >>> n_concepts = 10
         >>> emb_size = 20
@@ -591,6 +590,11 @@ def completeness_score(
     Main reference: `"On Completeness-aware Concept-Based Explanations in
     Deep Neural Networks" <https://arxiv.org/abs/1910.07969>`_
 
+    Note: this function returns the ratio of the two scores. The original
+    definition also subtracts the score of a random prediction from both terms,
+    so that an uninformative whitebox model scores 0. This baseline is omitted
+    here.
+
     Args:
         y_true (torch.Tensor): True labels.
         y_pred_blackbox (torch.Tensor): Predictions from the blackbox model.
@@ -699,7 +703,7 @@ def tcav_score(
     with positive sensitivity; scores far from 0.5 indicate the concept is
     relevant to the target. The paper's statistical significance test
     against CAVs fit on random labels is experiment protocol and is shown
-    in ``examples/utilization/0_layer/5_tcav.py``.
+    in ``examples/low_level/08_tcav.py``.
 
     Main reference:
     Kim et al. "Interpretability Beyond Feature Attribution: Quantitative

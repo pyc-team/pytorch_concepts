@@ -26,9 +26,9 @@ The common case only requires implementing :meth:`propose`, which returns the
 :meth:`sample` then handles the topological traversal, evidence clamping,
 reparameterised sampling, and ``log q`` accumulation — building the relaxed
 distribution from those parameters so the proposal stays in the *same family*
-as the model (which keeps the ``p / q`` density ratio well defined). For full
-control over the joint (e.g. a non-model proposal family or a non-BN
-factorisation), override :meth:`sample` directly.
+as the variable's model CPD (which keeps the ``p / q`` density ratio well
+defined). For full control over the joint (e.g. a non-model proposal family or
+a non-BN factorisation), override :meth:`sample` directly.
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ _BERNOULLI = (dist.Bernoulli, dist.RelaxedBernoulli)
 _ONEHOT = (dist.OneHotCategorical, dist.RelaxedOneHotCategorical)
 
 
-def _stabilize_relaxed(variable: Variable, sample: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
+def _stabilize_relaxed(family: type, sample: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
     """Nudge a relaxed discrete draw off the support boundary.
 
     At low temperature a Gumbel-Softmax / Concrete sample underflows to exact
@@ -59,10 +59,9 @@ def _stabilize_relaxed(variable: Variable, sample: torch.Tensor, eps: float = 1e
     both, the importance ratio is unaffected. Continuous families are returned
     untouched (their support is unbounded).
     """
-    D = variable.distribution
-    if issubclass(D, _BERNOULLI):
+    if issubclass(family, _BERNOULLI):
         return sample.clamp(eps, 1.0 - eps)
-    if issubclass(D, _ONEHOT):
+    if issubclass(family, _ONEHOT):
         # NOTE: ``sample`` arrives in **member layout**
         # ``(*leading, n_members, *member_shape)`` — see
         # ``build_relaxed_distribution``, which builds a plate as k independent
@@ -121,7 +120,7 @@ class BaseProposal(nn.Module, ABC):
         """Return the proposal-distribution parameters for one variable.
 
         Implementations return a ``{param_name: tensor}`` dict using the same
-        schema as the variable's distribution family (e.g. ``{'probs': ...}``
+        schema as the family of the variable's model CPD (e.g. ``{'probs': ...}``
         for Bernoulli / OneHotCategorical, ``{'loc': ..., 'scale': ...}`` for
         Normal), with a leading batch dimension of ``batch_size``.
 
@@ -217,11 +216,11 @@ class BaseProposal(nn.Module, ABC):
             # validate_args=False: at low temperature a relaxed draw lands on
             # the simplex / unit-interval boundary, which torch rejects in
             # log_prob even though it is expected here.
-            d = build_relaxed_distribution(var, params, temperature, validate_args=False)
+            d = build_relaxed_distribution(cpd, params, temperature, validate_args=False)
             # Force observed plate members onto the draw before stabilising and
             # scoring, so the proposal and the model score the same value.
             s = cpd.clamp_members(d.rsample(), member_evidence.get(name, {}))
-            s = _stabilize_relaxed(var, s)
+            s = _stabilize_relaxed(cpd.distribution, s)
             log_q = log_q + d.log_prob(s)
             samples[name] = var.as_event(s)
 

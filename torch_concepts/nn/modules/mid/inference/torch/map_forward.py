@@ -5,8 +5,8 @@ from typing import Dict, List, Optional, Union
 
 import torch
 
+from ...factors.cpd import ParametricCPD
 from ...graph.bayesian_network import BayesianNetwork
-from ...variable import Variable
 from ....outputs import InferenceOutput
 from .forward import ForwardInference
 from .utils import mode_value
@@ -46,10 +46,9 @@ class MAPForwardInference(ForwardInference):
         The model to query. Must be directed: the sweep walks ``pgm.levels`` in
         topological order, which only a ``BayesianNetwork`` provides.
     parallelize_levels : bool, optional
-        Evaluate the conditionally independent variables of one topological
-        level concurrently (see :meth:`ForwardInference.predict_level`). Unlike
-        a sampling engine this pass consumes no RNG, so parallelism costs no
-        reproducibility.
+        Dispatch the variables of one topological level with ``torch.jit.fork``,
+        which currently gives no speed-up (see
+        :meth:`ForwardInference.predict_level`).
 
     Raises
     ------
@@ -66,7 +65,7 @@ class MAPForwardInference(ForwardInference):
         out.samples["dysp"]     # the committed value: hard 0. or 1.
         out.logits["dysp"]      # the raw CPD output it was thresholded from
 
-    See ``examples/utilization/1_pgm/4_map_forward_inference.py`` for a runnable
+    See ``examples/mid_level/06_inference_engines.py`` for a runnable
     comparison against :class:`DeterministicInference`.
     """
 
@@ -118,9 +117,9 @@ class MAPForwardInference(ForwardInference):
 
     def _resolve(
         self,
-        variable: Variable,
+        cpd: ParametricCPD,
         params: Dict[str, torch.Tensor],
         temperature: torch.Tensor,
     ) -> torch.Tensor:
         """The CPD's most likely value — a hard mode (``temperature`` unused)."""
-        return mode_value(variable, params)
+        return mode_value(cpd, params)

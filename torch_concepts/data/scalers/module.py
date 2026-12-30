@@ -167,6 +167,10 @@ class ScalerModule(nn.Module):
         # stale as soon as the buffers are replaced; rebuilt lazily on next use.
         self._fused_cache = {}
 
+    def _load_from_state_dict(self, *args, **kwargs):
+        super()._load_from_state_dict(*args, **kwargs)
+        self._sync()  # the loaded statistics replace the fused ones too
+
     def _apply(self, *args, **kwargs):
         # ``.to()`` / ``.cuda()`` / ``.half()`` all funnel through _apply and
         # replace the buffers; re-point the scalers at the new tensors.
