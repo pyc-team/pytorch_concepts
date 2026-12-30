@@ -217,6 +217,11 @@ Expand each block below for an explanation and an example of how to use it.
       (all, the default), ``UncertaintyInterventionPolicy`` (least certain), ``GradientPolicy``
       (most influential).
 
+    ``GradientPolicy`` ranks concepts by decreasing absolute gradient. A gradient
+    of magnitude one yields a score of ``-1``. Scores at or below ``-1`` still
+    participate in the ranking but contribute zero to the straight-through
+    mask's logarithmic gradient proxy.
+
     .. code-block:: python
 
        from torch_concepts.nn import InterventionModule, DoIntervention

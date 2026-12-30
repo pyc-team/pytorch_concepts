@@ -87,15 +87,18 @@ class InterventionPolicy(nn.Module, ABC):
         before dividing (so the division itself never explodes, in value or
         gradient), then explicitly zeroing the result for those rows -- there
         is no informative ranking signal among candidates that are all tied.
+        Scores outside the domain of log1p contribute zero to the soft proxy
+        without changing the scores used for the hard ranking.
         """
         sel32 = sel.float()
         row_max = sel32.max(dim=1, keepdim=True).values
         degenerate = row_max < 1e-6
         safe_row_max = torch.where(degenerate, torch.ones_like(row_max), row_max + eps)
-        soft_sel = torch.log1p(sel32) / torch.log1p(safe_row_max)
+        # GradientPolicy can score a unit gradient as -1. Mask before log1p:
+        # replacing its result afterwards still leaves 0 / (1 - 1) in backward.
+        safe_sel = sel32.masked_fill(sel32 <= -1, 0.0)
+        soft_sel = torch.log1p(safe_sel) / torch.log1p(safe_row_max)
         soft_sel = torch.where(degenerate, torch.zeros_like(soft_sel), soft_sel)
-        # Belt-and-suspenders: catches anything unrelated to the tie case above,
-        # e.g. a custom policy returning scores <= -1 (log1p domain violation).
         soft_sel = torch.nan_to_num(soft_sel, nan=0.0, posinf=0.0, neginf=0.0)
         return soft_sel.to(dtype)
 
