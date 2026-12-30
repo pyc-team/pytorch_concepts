@@ -21,12 +21,12 @@ from torch_concepts.distributions import Delta
 
 def _plate_model():
     """x (delta root) -> g (plate: [m1, m2], bernoulli) -> y (bernoulli)."""
-    x = ConceptVariable("x", distribution=Delta, size=4)
-    g = ConceptVariable("g", members=["m1", "m2"], distribution=dist.Bernoulli)
-    y = ConceptVariable("y", distribution=dist.Bernoulli, size=1)
-    cpd_x = ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))})
-    cpd_g = ParametricCPD(variable=g, parametrization={"probs": nn.Sequential(nn.Linear(4, 2), nn.Sigmoid())}, parents=[x])
-    cpd_y = ParametricCPD(variable=y, parametrization=nn.Sequential(nn.Linear(2, 1), nn.Sigmoid()), parents=[g])
+    x = ConceptVariable("x", type="continuous", size=4)
+    g = ConceptVariable("g", members=["m1", "m2"], type="binary")
+    y = ConceptVariable("y", type="binary", size=1)
+    cpd_x = ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))})
+    cpd_g = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": nn.Sequential(nn.Linear(4, 2), nn.Sigmoid())}, parents=[x])
+    cpd_y = ParametricCPD(variable=y, distribution=dist.Bernoulli, parametrization=nn.Sequential(nn.Linear(2, 1), nn.Sigmoid()), parents=[g])
     return BayesianNetwork(variables=[x, g, y], factors=[cpd_x, cpd_g, cpd_y])
 
 

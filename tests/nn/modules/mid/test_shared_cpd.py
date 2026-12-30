@@ -23,15 +23,15 @@ from torch_concepts.distributions import Delta
 # ---------------------------------------------------------------------------
 
 def _plate2(name="g"):
-    return ConceptVariable(name, members=["m1", "m2"], distribution=dist.Bernoulli)
+    return ConceptVariable(name, members=["m1", "m2"], type="binary")
 
 
 def _plate3(name="g"):
-    return ConceptVariable(name, members=["c1", "c2", "c3"], distribution=dist.Bernoulli)
+    return ConceptVariable(name, members=["c1", "c2", "c3"], type="binary")
 
 
 def _root_model_with_plate(plate):
-    cpd = ParametricCPD(variable=plate, parametrization={"probs": LearnablePrior(plate.size)})
+    cpd = ParametricCPD(variable=plate, distribution=dist.Bernoulli, parametrization={"probs": LearnablePrior(plate.size)})
     return BayesianNetwork(variables=[plate], factors=[cpd])
 
 
@@ -65,16 +65,17 @@ class TestPlateVariableConstruction:
         assert g.size == 3
 
     def test_not_plate_for_normal_variable(self):
-        v = ConceptVariable("v", distribution=dist.Bernoulli, size=1)
+        v = ConceptVariable("v", type="binary", size=1)
         assert v.is_plate is False
 
-    def test_distribution_bernoulli(self):
+    def test_type_binary(self):
         g = _plate2()
-        assert g.distribution is dist.Bernoulli
+        assert g.type == "binary"
 
     def test_mvn_plate_not_allowed(self):
-        with pytest.raises(ValueError):
-            ConceptVariable("g", members=["a", "b"], distribution=dist.MultivariateNormal)
+        g = ConceptVariable("g", members=["a", "b"], type="continuous")
+        with pytest.raises(ValueError, match="non-per-element parameter"):
+            ParametricCPD(g, dist.MultivariateNormal, nn.Identity())
 
 
 # ===========================================================================
@@ -106,7 +107,7 @@ class TestPlateAddressing:
         assert h._plate is g
 
     def test_member_size_from_handle(self):
-        g = ConceptVariable("g", members=["c1", "c2"], distribution=dist.Bernoulli, size=2)
+        g = ConceptVariable("g", members=["c1", "c2"], type="binary", size=2)
         assert len(g.flat_columns("c1")) == 2
         assert g.member("c1").size == 2
 
@@ -128,48 +129,48 @@ class TestPlateAddressing:
 class TestPlateCPD:
     def test_root_plate_cpd_construction(self):
         g = _plate2()
-        cpd = ParametricCPD(variable=g, parametrization={"probs": LearnablePrior(g.size)})
+        cpd = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": LearnablePrior(g.size)})
         assert cpd.variable is g
 
     def test_root_plate_cpd_is_root(self):
         g = _plate2()
-        cpd = ParametricCPD(variable=g, parametrization={"probs": LearnablePrior(g.size)})
+        cpd = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": LearnablePrior(g.size)})
         assert cpd.is_root is True
 
     def test_root_plate_cpd_forward(self):
         """A CPD reports its parameters in member layout (*leading, n_members, member_size)."""
         g = _plate2()
-        cpd = ParametricCPD(variable=g, parametrization={"probs": LearnablePrior(g.size)})
+        cpd = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": LearnablePrior(g.size)})
         B = 5
         out = cpd.root_params(B)
         assert out["probs"].shape == (B, 2, 1)
         assert g.to_event(out["probs"], "probs").shape == (B, 2)
 
     def test_nonroot_plate_cpd_forward(self):
-        x = ConceptVariable("x", distribution=Delta, size=4)
+        x = ConceptVariable("x", type="continuous", size=4)
         g = _plate3()
-        cpd = ParametricCPD(variable=g, parametrization={"probs": nn.Sequential(nn.Linear(4, 3), nn.Sigmoid())}, parents=[x])
+        cpd = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": nn.Sequential(nn.Linear(4, 3), nn.Sigmoid())}, parents=[x])
         B = 3
         out = cpd(parent_values={"x": torch.randn(B, 4)})
         assert out["probs"].shape == (B, 3, 1)
 
     def test_whole_plate_in_event_layout(self):
         g = _plate2()
-        cpd = ParametricCPD(variable=g, parametrization={"probs": LearnablePrior(g.size)})
+        cpd = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": LearnablePrior(g.size)})
         B = 4
         params = cpd.root_params(B)
         assert g.to_event(params["probs"], "probs").shape == (B, 2)
 
     def test_member_of_member_name(self):
         g = _plate2()
-        cpd = ParametricCPD(variable=g, parametrization={"probs": LearnablePrior(g.size)})
+        cpd = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": LearnablePrior(g.size)})
         B = 4
         params = cpd.root_params(B)
         assert g.member_of(params["probs"], "m1", "probs").shape == (B, 1)
 
     def test_members_reconstruct_the_plate(self):
         g = _plate2()
-        cpd = ParametricCPD(variable=g, parametrization={"probs": LearnablePrior(g.size)})
+        cpd = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": LearnablePrior(g.size)})
         B = 2
         params = cpd.root_params(B)
         m1 = g.member_of(params["probs"], "m1", "probs")
@@ -189,7 +190,7 @@ class TestClampMembers:
 
     def test_empty_observed_no_op(self):
         g = _plate2()
-        cpd = ParametricCPD(variable=g, parametrization={"probs": LearnablePrior(g.size)})
+        cpd = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": LearnablePrior(g.size)})
         B = 3
         value = torch.rand(B, 2, 1)
         clamped = cpd.clamp_members(value, {})
@@ -197,7 +198,7 @@ class TestClampMembers:
 
     def test_clamp_m1_replaces_member(self):
         g = _plate2()
-        cpd = ParametricCPD(variable=g, parametrization={"probs": LearnablePrior(g.size)})
+        cpd = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": LearnablePrior(g.size)})
         B = 3
         value = torch.zeros(B, 2, 1)
         clamped = cpd.clamp_members(value, {"m1": torch.ones(B, 1)})
@@ -206,7 +207,7 @@ class TestClampMembers:
 
     def test_clamp_m2_replaces_member(self):
         g = _plate2()
-        cpd = ParametricCPD(variable=g, parametrization={"probs": LearnablePrior(g.size)})
+        cpd = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": LearnablePrior(g.size)})
         B = 3
         value = torch.zeros(B, 2, 1)
         clamped = cpd.clamp_members(value, {"m2": torch.ones(B, 1)})
@@ -215,7 +216,7 @@ class TestClampMembers:
 
     def test_clamp_both_members(self):
         g = _plate2()
-        cpd = ParametricCPD(variable=g, parametrization={"probs": LearnablePrior(g.size)})
+        cpd = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": LearnablePrior(g.size)})
         B = 2
         value = torch.zeros(B, 2, 1)
         clamped = cpd.clamp_members(value, {
@@ -227,7 +228,7 @@ class TestClampMembers:
 
     def test_clamp_does_not_mutate_original(self):
         g = _plate2()
-        cpd = ParametricCPD(variable=g, parametrization={"probs": LearnablePrior(g.size)})
+        cpd = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": LearnablePrior(g.size)})
         B = 2
         value = torch.zeros(B, 2, 1)
         value_copy = value.clone()
@@ -263,23 +264,23 @@ class TestBayesianNetworkPlate:
         assert m.resolve("m2") is g
 
     def test_plate_as_parent(self):
-        x = ConceptVariable("x", distribution=Delta, size=4)
+        x = ConceptVariable("x", type="continuous", size=4)
         g = _plate2()
-        c = ConceptVariable("c", distribution=dist.Bernoulli, size=1)
-        cpd_x = ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))})
-        cpd_g = ParametricCPD(variable=g, parametrization={"probs": nn.Sequential(nn.Linear(4, 2), nn.Sigmoid())}, parents=[x])
-        cpd_c = ParametricCPD(variable=c, parametrization=nn.Sequential(nn.Linear(2, 1), nn.Sigmoid()), parents=[g])
+        c = ConceptVariable("c", type="binary", size=1)
+        cpd_x = ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))})
+        cpd_g = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": nn.Sequential(nn.Linear(4, 2), nn.Sigmoid())}, parents=[x])
+        cpd_c = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization=nn.Sequential(nn.Linear(2, 1), nn.Sigmoid()), parents=[g])
         m = BayesianNetwork(variables=[x, g, c], factors=[cpd_x, cpd_g, cpd_c])
         assert m is not None
 
     def test_member_as_parent(self):
-        x = ConceptVariable("x", distribution=Delta, size=4)
+        x = ConceptVariable("x", type="continuous", size=4)
         g = _plate2()
-        c = ConceptVariable("c", distribution=dist.Bernoulli, size=1)
-        cpd_x = ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))})
-        cpd_g = ParametricCPD(variable=g, parametrization={"probs": nn.Sequential(nn.Linear(4, 2), nn.Sigmoid())}, parents=[x])
+        c = ConceptVariable("c", type="binary", size=1)
+        cpd_x = ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))})
+        cpd_g = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": nn.Sequential(nn.Linear(4, 2), nn.Sigmoid())}, parents=[x])
         m1_handle = g.member("m1")
-        cpd_c = ParametricCPD(variable=c, parametrization=nn.Sequential(nn.Linear(1, 1), nn.Sigmoid()), parents=[m1_handle])
+        cpd_c = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization=nn.Sequential(nn.Linear(1, 1), nn.Sigmoid()), parents=[m1_handle])
         m = BayesianNetwork(variables=[x, g, c], factors=[cpd_x, cpd_g, cpd_c])
         assert m is not None
 
@@ -290,10 +291,10 @@ class TestBayesianNetworkPlate:
 
 class TestInferenceWithPlate:
     def _make_model(self):
-        x = ConceptVariable("x", distribution=Delta, size=4)
+        x = ConceptVariable("x", type="continuous", size=4)
         g = _plate3()
-        cpd_x = ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))})
-        cpd_g = ParametricCPD(variable=g, parametrization={"probs": nn.Sequential(nn.Linear(4, 3), nn.Sigmoid())}, parents=[x])
+        cpd_x = ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))})
+        cpd_g = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": nn.Sequential(nn.Linear(4, 3), nn.Sigmoid())}, parents=[x])
         return BayesianNetwork(variables=[x, g], factors=[cpd_x, cpd_g])
 
     def test_deterministic_query_plate_name(self):
@@ -372,21 +373,21 @@ from torch_concepts.nn.modules.low.intervention.strategy.do import DoInterventio
 
 
 def _make_test_pgm():
-    x = ConceptVariable("x", distribution=Delta, size=4)
-    c = ConceptVariable("c", distribution=dist.Bernoulli, size=2)
-    cpd_x = ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))})
-    cpd_c = ParametricCPD(variable=c, parametrization=nn.Sequential(nn.Linear(4, 2), nn.Sigmoid()), parents=[x])
+    x = ConceptVariable("x", type="continuous", size=4)
+    c = ConceptVariable("c", type="binary", size=2)
+    cpd_x = ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))})
+    cpd_c = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization=nn.Sequential(nn.Linear(4, 2), nn.Sigmoid()), parents=[x])
     return BayesianNetwork(variables=[x, c], factors=[cpd_x, cpd_c])
 
 
 def _make_plate_pgm():
     """x -> g (plate, members m0/m1, one probs head) and x -> h (Normal, loc/scale heads)."""
-    x = ConceptVariable("x", distribution=Delta, size=4)
-    g = ConceptVariable("g", members=["m0", "m1"], distribution=dist.Bernoulli)
-    h = ConceptVariable("h", distribution=dist.Normal, size=2)
-    cpd_x = ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))})
-    cpd_g = ParametricCPD(variable=g, parametrization={"probs": nn.Sequential(nn.Linear(4, 2), nn.Sigmoid())}, parents=[x])
-    cpd_h = ParametricCPD(variable=h, parametrization={
+    x = ConceptVariable("x", type="continuous", size=4)
+    g = ConceptVariable("g", members=["m0", "m1"], type="binary")
+    h = ConceptVariable("h", type="continuous", size=2)
+    cpd_x = ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))})
+    cpd_g = ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"probs": nn.Sequential(nn.Linear(4, 2), nn.Sigmoid())}, parents=[x])
+    cpd_h = ParametricCPD(variable=h, distribution=dist.Normal, parametrization={
         "loc": nn.Linear(4, 2), "scale": nn.Sequential(nn.Linear(4, 2), nn.Softplus())}, parents=[x])
     return BayesianNetwork(variables=[x, g, h], factors=[cpd_x, cpd_g, cpd_h])
 
@@ -434,12 +435,12 @@ class TestMidIntervention:
     @pytest.mark.parametrize("names", [["m0", "m1", "m2"], ["g"]])  # the plate's name stands for its members
     def test_quantile_counts_categorical_members_whole(self, names):
         """A categorical member spans one column per state; the policy picks members, not columns."""
-        x = ConceptVariable("x", distribution=Delta, size=4)
-        g = ConceptVariable("g", members=["m0", "m1", "m2"], distribution=dist.OneHotCategorical, size=3)
+        x = ConceptVariable("x", type="continuous", size=4)
+        g = ConceptVariable("g", members=["m0", "m1", "m2"], type="categorical", size=3)
         layer = nn.Linear(4, 9)
         pgm = BayesianNetwork(variables=[x, g], factors=[
-            ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))}),
-            ParametricCPD(variable=g, parametrization={"logits": layer}, parents=[x]),
+            ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))}),
+            ParametricCPD(variable=g, distribution=dist.OneHotCategorical, parametrization={"logits": layer}, parents=[x]),
         ])
         x_in = torch.randn(3, 4)
         with intervention(pgm, DoIntervention(7.0), names, quantile=0.5):
@@ -476,13 +477,13 @@ class TestMidIntervention:
         """A layer with concept parents is called as ``layer(concepts=...)``; the
         policy and the strategy must not choke on that keyword."""
         from torch_concepts.nn import LinearConceptToConcept
-        x = ConceptVariable("x", distribution=Delta, size=4)
-        c = ConceptVariable("c", distribution=dist.Bernoulli, size=2)
-        y = ConceptVariable("y", distribution=dist.Bernoulli)
+        x = ConceptVariable("x", type="continuous", size=4)
+        c = ConceptVariable("c", type="binary", size=2)
+        y = ConceptVariable("y", type="binary")
         pgm = BayesianNetwork(variables=[x, c, y], factors=[
-            ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))}),
-            ParametricCPD(variable=c, parametrization={"logits": nn.Linear(4, 2)}, parents=[x]),
-            ParametricCPD(variable=y, parametrization={"logits": LinearConceptToConcept(2, 1)}, parents=[c]),
+            ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))}),
+            ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(4, 2)}, parents=[x]),
+            ParametricCPD(variable=y, distribution=dist.Bernoulli, parametrization={"logits": LinearConceptToConcept(2, 1)}, parents=[c]),
         ])
         engine = DeterministicInference(pgm)
         with intervention(pgm, DoIntervention(0.0), ["y"]):

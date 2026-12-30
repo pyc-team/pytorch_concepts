@@ -24,6 +24,12 @@ from torch_concepts.nn.modules.mid.inference.torch.map_forward import MAPForward
 from torch_concepts.nn.modules.mid.inference.torch.utils import mode_value
 
 
+def _cpd(family, type, size=1, members=None, parametrization=None):
+    """A CPD of ``family`` over a fresh variable."""
+    v = ConceptVariable("v", type=type, size=size, members=members)
+    return ParametricCPD(v, family, parametrization or nn.Identity())
+
+
 # A size-1 leading axis sits in the middle, never last: a tensor ending in
 # ``(..., 1, *event)`` is read with that 1 as the member axis (see
 # ``Variable._fit``), so a trailing singleton leading dim is ambiguous by
@@ -33,19 +39,20 @@ LEADINGS = [(6,), (2, 3), (3, 1, 2)]
 
 def _mixed_model():
     """x (delta root) -> g (plate: [m1, m2], bernoulli) -> y (bernoulli), n (normal)."""
-    x = ConceptVariable("x", distribution=Delta, size=4)
-    g = ConceptVariable("g", members=["m1", "m2"], distribution=dist.Bernoulli)
-    y = ConceptVariable("y", distribution=dist.Bernoulli, size=1)
-    n = ConceptVariable("n", distribution=dist.Normal, size=3)
+    x = ConceptVariable("x", type="continuous", size=4)
+    g = ConceptVariable("g", members=["m1", "m2"], type="binary")
+    y = ConceptVariable("y", type="binary", size=1)
+    n = ConceptVariable("n", type="continuous", size=3)
     return BayesianNetwork(
         variables=[x, g, y, n],
         factors=[
-            ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))}),
+            ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))}),
             # logits (not probs), so ``out.params`` is visibly un-thresholded
-            ParametricCPD(variable=g, parametrization={"logits": nn.Linear(4, 2)}, parents=[x]),
-            ParametricCPD(variable=y, parametrization={"logits": nn.Linear(2, 1)}, parents=[g]),
+            ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(4, 2)}, parents=[x]),
+            ParametricCPD(variable=y, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(2, 1)}, parents=[g]),
             ParametricCPD(
                 variable=n,
+                distribution=dist.Normal,
                 parametrization={
                     "loc": nn.Linear(2, 3),
                     "scale": nn.Sequential(nn.Linear(2, 3), nn.Softplus()),
@@ -58,34 +65,34 @@ def _mixed_model():
 
 def _categorical_model():
     """x (delta root) -> k (one-hot categorical, 3 classes)."""
-    x = ConceptVariable("x", distribution=Delta, size=4)
-    k = ConceptVariable("k", distribution=dist.OneHotCategorical, size=3)
+    x = ConceptVariable("x", type="continuous", size=4)
+    k = ConceptVariable("k", type="categorical", size=3)
     return BayesianNetwork(
         variables=[x, k],
         factors=[
-            ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))}),
-            ParametricCPD(variable=k, parametrization={"logits": nn.Linear(4, 3)}, parents=[x]),
+            ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))}),
+            ParametricCPD(variable=k, distribution=dist.OneHotCategorical, parametrization={"logits": nn.Linear(4, 3)}, parents=[x]),
         ],
     )
 
 
 def _categorical_plate_model():
     """x (delta root) -> p (plate: [a, b], one-hot categorical x 3 classes -> width 6)."""
-    x = ConceptVariable("x", distribution=Delta, size=4)
-    p = ConceptVariable("p", members=["a", "b"], distribution=dist.OneHotCategorical, size=3)
+    x = ConceptVariable("x", type="continuous", size=4)
+    p = ConceptVariable("p", members=["a", "b"], type="categorical", size=3)
     return BayesianNetwork(
         variables=[x, p],
         factors=[
-            ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(4))}),
-            ParametricCPD(variable=p, parametrization={"logits": nn.Linear(4, 6)}, parents=[x]),
+            ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(4))}),
+            ParametricCPD(variable=p, distribution=dist.OneHotCategorical, parametrization={"logits": nn.Linear(4, 6)}, parents=[x]),
         ],
     )
 
 
 def _mrf():
     """Undirected two-binary model — not a BayesianNetwork."""
-    a = ConceptVariable("a", distribution=dist.Bernoulli, size=1)
-    b = ConceptVariable("b", distribution=dist.Bernoulli, size=1)
+    a = ConceptVariable("a", type="binary", size=1)
+    b = ConceptVariable("b", type="binary", size=1)
     return MarkovNetwork(
         variables=[a, b],
         factors=[
@@ -171,11 +178,11 @@ class TestHardValues:
         assert torch.equal(p.sum(-1), 2 * torch.ones(5))  # one per member
 
     def test_ties_resolve_to_the_lowest_state(self):
-        b = ConceptVariable("b", distribution=dist.Bernoulli, size=2)
+        b = _cpd(dist.Bernoulli, "binary", size=2)
         assert torch.equal(
             mode_value(b, {"probs": torch.tensor([[0.5, 0.5]])}), torch.zeros(1, 2)
         )
-        k = ConceptVariable("k", distribution=dist.OneHotCategorical, size=3)
+        k = _cpd(dist.OneHotCategorical, "categorical", size=3)
         assert torch.equal(
             mode_value(k, {"probs": torch.ones(1, 3) / 3}),
             torch.tensor([[1.0, 0.0, 0.0]]),
@@ -338,12 +345,12 @@ class TestDeterminism:
 # ===========================================================================
 class TestModeValue:
     def test_flat_params_raise(self):
-        p = ConceptVariable("p", members=["a", "b"], distribution=dist.OneHotCategorical, size=3)
+        p = _cpd(dist.OneHotCategorical, "categorical", size=3, members=["a", "b"])
         with pytest.raises(ValueError, match="member layout"):
             mode_value(p, {"probs": torch.tensor([[0.1, 0.7, 0.2, 0.5, 0.3, 0.2]])})
 
     def test_bernoulli_probs_and_logits_agree(self):
-        b = ConceptVariable("b", distribution=dist.Bernoulli, size=3)
+        b = _cpd(dist.Bernoulli, "binary", size=3)
         logits = torch.tensor([[-1.0, 0.5, 2.0]])
         assert torch.equal(
             mode_value(b, {"logits": logits}),
@@ -352,47 +359,47 @@ class TestModeValue:
         assert torch.equal(mode_value(b, {"logits": logits}), torch.tensor([[0.0, 1.0, 1.0]]))
 
     def test_relaxed_families_resolve_like_their_exact_twins(self):
-        rb = ConceptVariable("rb", distribution=dist.RelaxedBernoulli, size=2)
+        rb = _cpd(dist.RelaxedBernoulli, "binary", size=2)
         assert torch.equal(
             mode_value(rb, {"probs": torch.tensor([[0.2, 0.8]])}), torch.tensor([[0.0, 1.0]])
         )
-        rk = ConceptVariable("rk", distribution=dist.RelaxedOneHotCategorical, size=3)
+        rk = _cpd(dist.RelaxedOneHotCategorical, "categorical", size=3)
         assert torch.equal(
             mode_value(rk, {"probs": torch.tensor([[0.1, 0.2, 0.7]])}),
             torch.tensor([[0.0, 0.0, 1.0]]),
         )
 
     def test_normal_and_delta_pass_through_untouched(self):
-        n = ConceptVariable("n", distribution=dist.Normal, size=2)
+        n = _cpd(dist.Normal, "continuous", size=2, parametrization={"loc": nn.Identity(), "scale": nn.Identity()})
         loc = torch.tensor([[1.5, -2.0]])
         assert torch.equal(mode_value(n, {"loc": loc, "scale": torch.ones(1, 2)}), loc)
-        d = ConceptVariable("d", distribution=Delta, size=2)
+        d = _cpd(Delta, "continuous", size=2)
         value = torch.tensor([[7.0, 8.0]])
         assert torch.equal(mode_value(d, {"value": value}), value)
 
     def test_plain_categorical_is_one_hot_of_width_size(self):
-        c = ConceptVariable("c", distribution=dist.Categorical, size=3)
+        c = _cpd(dist.Categorical, "categorical", size=3)
         out = mode_value(c, {"probs": torch.tensor([[0.1, 0.2, 0.7]])})
         assert out.shape == (1, 3)
         assert torch.equal(out, torch.tensor([[0.0, 0.0, 1.0]]))
 
     def test_bernoulli_plate_is_elementwise(self):
-        p = ConceptVariable("p", members=["m1", "m2"], distribution=dist.Bernoulli)
+        p = _cpd(dist.Bernoulli, "binary", members=["m1", "m2"])
         probs = torch.tensor([[[0.9], [0.1]]])  # member layout (1, n_members, 1)
         assert torch.equal(mode_value(p, {"probs": probs}), torch.tensor([[[1.0], [0.0]]]))
 
     def test_categorical_plate_folds_per_member(self):
-        p = ConceptVariable("p", members=["a", "b"], distribution=dist.OneHotCategorical, size=3)
+        p = _cpd(dist.OneHotCategorical, "categorical", size=3, members=["a", "b"])
         # Parameters arrive in member layout, as every CPD reports them: one
         # argmax per member, not one over the flattened six classes.
-        probs = p.to_member(torch.tensor([[0.1, 0.7, 0.2, 0.5, 0.3, 0.2]]), "probs")
+        probs = p.variable.to_member(torch.tensor([[0.1, 0.7, 0.2, 0.5, 0.3, 0.2]]), "probs")
         assert torch.equal(
             mode_value(p, {"probs": probs}),
             torch.tensor([[[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]]),
         )
 
     def test_dtype_is_preserved(self):
-        b = ConceptVariable("b", distribution=dist.Bernoulli, size=2)
+        b = _cpd(dist.Bernoulli, "binary", size=2)
         out = mode_value(b, {"probs": torch.tensor([[0.3, 0.7]], dtype=torch.float64)})
         assert out.dtype == torch.float64
 

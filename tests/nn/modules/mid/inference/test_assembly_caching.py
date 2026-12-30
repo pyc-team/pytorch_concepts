@@ -21,23 +21,23 @@ def _engine():
     variables reporting the *same* quantity, which is what makes the annotation
     signature observable (see the evidence-coverage test).
     """
-    x = EmbeddingVariable("x", distribution=Delta, size=4)
+    x = EmbeddingVariable("x", size=4)
     concepts = ConceptVariable("concepts", members=["c1", "c2", "c3"],
-                               distribution=dist.Bernoulli)
-    y = ConceptVariable("y", distribution=dist.Normal, size=2)
-    a = ConceptVariable("a", distribution=dist.Bernoulli)
-    b = ConceptVariable("b", distribution=dist.Bernoulli)
+                               type="binary")
+    y = ConceptVariable("y", type="continuous", size=2)
+    a = ConceptVariable("a", type="binary")
+    b = ConceptVariable("b", type="binary")
     factors = [
-        ParametricCPD(x, parametrization=LearnablePrior(4)),
-        ParametricCPD(concepts, parents=[x],
+        ParametricCPD(x, Delta, parametrization=LearnablePrior(4)),
+        ParametricCPD(concepts, dist.Bernoulli, parents=[x],
                       parametrization=nn.Sequential(nn.Linear(4, 3), nn.Sigmoid())),
-        ParametricCPD(y, parents=[concepts], parametrization={
+        ParametricCPD(y, dist.Normal, parents=[concepts], parametrization={
             "loc": nn.Linear(3, 2),
             "scale": nn.Sequential(nn.Linear(3, 2), nn.Softplus()),
         }),
-        ParametricCPD(a, parents=[x],
+        ParametricCPD(a, dist.Bernoulli, parents=[x],
                       parametrization=nn.Sequential(nn.Linear(4, 1), nn.Sigmoid())),
-        ParametricCPD(b, parents=[x],
+        ParametricCPD(b, dist.Bernoulli, parents=[x],
                       parametrization=nn.Sequential(nn.Linear(4, 1), nn.Sigmoid())),
     ]
     return DeterministicInference(

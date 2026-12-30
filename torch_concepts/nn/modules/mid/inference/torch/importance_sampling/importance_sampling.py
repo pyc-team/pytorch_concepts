@@ -44,19 +44,13 @@ import warnings
 from typing import Callable, Dict, List, Set, Union
 
 import torch
-import torch.distributions as dist
 
 from ....graph.bayesian_network import BayesianNetwork
-from ....distributions import spec_for
 from ...utils import build_distribution
 from .....outputs import InferenceOutput
 from ..base import TorchBaseInference
 from ..utils import build_relaxed_distribution
 from .base_proposal import BaseProposal
-
-
-_BERNOULLI = (dist.Bernoulli, dist.RelaxedBernoulli)
-_ONEHOT = (dist.OneHotCategorical, dist.RelaxedOneHotCategorical)
 
 
 def _soft_match(
@@ -68,17 +62,16 @@ def _soft_match(
     ``(N, B)`` in ``[0, 1]`` and converges to the hard indicator
     ``1[sample == target]`` as the relaxation temperature goes to zero.
 
-    * Bernoulli family: ``prod_d  s_d if t_d == 1 else (1 - s_d)``.
-    * OneHotCategorical family: ``<s, t>`` over one member's class axis, then
+    * Binary variable: ``prod_d  s_d if t_d == 1 else (1 - s_d)``.
+    * Categorical variable: ``<s, t>`` over one member's class axis, then
       the product over members.
     """
-    D = variable.distribution
     s = sample
     t = target.to(s.dtype)
-    if issubclass(D, _BERNOULLI):
+    if variable.type == "binary":
         m = t * s + (1.0 - t) * (1.0 - s)
         return m.flatten(2).prod(dim=-1)
-    if issubclass(D, _ONEHOT):
+    if variable.type == "categorical":
         # Read into member layout first. The event of a k-member plate is flat
         # (k * width), so contracting it whole would *sum* the per-member inner
         # products where the joint match is their *product* — which on a plate
@@ -89,9 +82,9 @@ def _soft_match(
             m = m.prod(dim=-1)
         return m
     raise ValueError(
-        f"ImportanceSampling: query variable {variable.name!r} has distribution "
-        f"{D.__name__!r}, which has no soft match. Query variables must be "
-        "Bernoulli, Categorical or OneHotCategorical."
+        f"ImportanceSampling: query variable {variable.name!r} is "
+        f"{variable.type}, which has no soft match. Query variables must be "
+        "binary or categorical."
     )
 
 
@@ -198,11 +191,11 @@ class ImportanceSampling(TorchBaseInference):
             # axis too — a flat (batch, size) row would not broadcast.
             value = var.to_member(samples[name])
             if name in evidence_names:
-                d = build_distribution(var, params)
+                d = build_distribution(cpd, params)
             else:
                 # validate_args=False: relaxed samples may sit on the support
                 # boundary at low temperature (see build_relaxed_distribution).
-                d = build_relaxed_distribution(var, params, temperature, validate_args=False)
+                d = build_relaxed_distribution(cpd, params, temperature, validate_args=False)
             log_p = log_p + d.log_prob(value)
         return log_p
 
@@ -345,12 +338,9 @@ class ImportanceSampling(TorchBaseInference):
 
     def _require_discrete(self, names: List[str]) -> None:
         for name in names:
-            v = self.pgm.resolve(name)  # a member's family is its plate's family
-            spec = spec_for(v.distribution, f"{self.name}: {name!r}")
-            if not spec.is_discrete:
+            if self.pgm.resolve(name).type == "continuous":
                 raise ValueError(
-                    f"{self.name}: query variable {name!r} has distribution "
-                    f"{v.distribution.__name__!r}, which is not discrete. Only "
-                    "discrete query variables are supported (the soft indicator "
-                    "needs a discrete target)."
+                    f"{self.name}: query variable {name!r} is continuous, not discrete. Only "
+                    "binary or categorical query variables are supported (the "
+                    "soft indicator needs a discrete target)."
                 )

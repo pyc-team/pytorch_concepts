@@ -162,33 +162,44 @@ class SteerlingModel(SteerlingLowLevelModel):
         # is not yet supported in PyC. We cannot use `OneHotCategorical`, as (B,T,vocab) 
         # would be inefficient considering the backbone expects integer ids.
         # Here, we model it as a Delta over the index and always require evidence over 'inputs'.
-        input = EmbeddingVariable("input", distribution=Delta, size=1)
-        h = EmbeddingVariable("h", distribution=Delta, size=self.latent_size)
-        k = ConceptVariable("concepts", members=self.known_names, distribution=Bernoulli)
+        input = EmbeddingVariable("input", size=1)
+        h = EmbeddingVariable("h", size=self.latent_size)
+        k = ConceptVariable("concepts", members=self.known_names, type="binary")
         # Concept-embedding matrices are fixed model state (``TiedPrior`` roots,
         # below), not evidence; their shape is fixed by the pretrained heads.
-        k_embs = EmbeddingVariable("embeddings", distribution=Delta, shape=tuple(self.known_embeddings_shape))
-        k_hat = EmbeddingVariable("k_hat", distribution=Delta, size=self.embedding_size)
+        k_embs = EmbeddingVariable(
+            "embeddings", shape=tuple(self.known_embeddings_shape)
+        )
+        k_hat = EmbeddingVariable("k_hat", size=self.embedding_size)
 
         if self.use_unknown:
-            u = ConceptVariable("unknown_concepts", members=self.unknown_names, distribution=Bernoulli)
+            u = ConceptVariable(
+                "unknown_concepts", members=self.unknown_names, type="binary"
+            )
             u_embs = EmbeddingVariable(
                 "unknown_embeddings",
-                distribution=Delta,
                 shape=tuple(self.unknown_embeddings_shape(cat_factorized=True)),
             )
-            u_hat = EmbeddingVariable("u_hat", distribution=Delta, size=self.embedding_size)
+            u_hat = EmbeddingVariable("u_hat", size=self.embedding_size)
 
-        epsilon = EmbeddingVariable("epsilon", distribution=Delta, size=self.embedding_size)
-        h_bar = EmbeddingVariable("h_bar", distribution=Delta, size=self.embedding_size)
-        new_token = ConceptVariable("new_token", distribution=OneHotCategorical, size=self.vocab_size)
+        epsilon = EmbeddingVariable("epsilon", size=self.embedding_size)
+        h_bar = EmbeddingVariable("h_bar", size=self.embedding_size)
+        new_token = ConceptVariable(
+            "new_token", type="categorical", size=self.vocab_size
+        )
 
         # ── CPDs ──────────────────────────────────────────────────────────
         # FIXME: placeholder prior for `input` until PyC supports a Categorical over the vocabulary.
         # (see above)
-        input_cpd = ParametricCPD(variable=input, parents=[], parametrization=FixedPrior(torch.zeros(1)))
+        input_cpd = ParametricCPD(
+            variable=input,
+            distribution=Delta,
+            parents=[],
+            parametrization=FixedPrior(torch.zeros(1)),
+        )
         h_cpd = ParametricCPD(
             variable=h,
+            distribution=Delta,
             parents=[input],
             parametrization=self.backbone,
             # NOTE: `input` carries token ids shaped ``(B, T, 1)``; the backbone expects ``(B, T)``.
@@ -198,16 +209,19 @@ class SteerlingModel(SteerlingLowLevelModel):
         )
         k_cpd = ParametricCPD(
             variable=k, 
+            distribution=Bernoulli,
             parents=[h], 
             parametrization={"logits": self.known_head}
         )
         k_embs_cpd = ParametricCPD(
             variable=k_embs,
+            distribution=Delta,
             parents=[],
             parametrization=TiedPrior(self.known_embeddings, broadcast=False)
         )
         k_hat_cpd = ParametricCPD(
             variable=k_hat,
+            distribution=Delta,
             parents=[k, k_embs],
             parametrization=self.known_concept_mixer,
         )
@@ -215,16 +229,19 @@ class SteerlingModel(SteerlingLowLevelModel):
         if self.use_unknown:
             u_cpd = ParametricCPD(
                 variable=u, 
+                distribution=Bernoulli,
                 parents=[h], 
                 parametrization={"logits": self.unknown_head}
             )
             u_embs_cpd = ParametricCPD(
                 variable=u_embs,
+                distribution=Delta,
                 parents=[],
                 parametrization=TiedPrior(lambda: self.unknown_embeddings(cat_factorized=True), broadcast=False),
             )
             u_hat_cpd = ParametricCPD(
                 variable=u_hat,
+                distribution=Delta,
                 parents=[u, u_embs],
                 parametrization=self.unknown_concept_mixer,
             )
@@ -233,6 +250,7 @@ class SteerlingModel(SteerlingLowLevelModel):
         # [target, *parts]; the aggregate hands it exactly that list.
         epsilon_cpd = ParametricCPD(
             variable=epsilon,
+            distribution=Delta,
             parents=[h, k_hat] + ([u_hat] if self.use_unknown else []),
             parametrization=self.epsilon_correction,
             aggregate=lambda parent_values: list(parent_values.values()),
@@ -240,12 +258,14 @@ class SteerlingModel(SteerlingLowLevelModel):
         # h_bar = sum(parts) + epsilon = k_hat (+ u_hat) + epsilon.
         h_bar_cpd = ParametricCPD(
             variable=h_bar,
+            distribution=Delta,
             parents=[k_hat] + ([u_hat] if self.use_unknown else []) + [epsilon],
             parametrization=nn.Identity(),
             aggregate=lambda parent_values: sum(parent_values.values()),
         )
         new_token_cpd = ParametricCPD(
             variable=new_token, 
+            distribution=OneHotCategorical,
             parents=[h_bar], 
             parametrization={"logits": self.lm_head}
         )

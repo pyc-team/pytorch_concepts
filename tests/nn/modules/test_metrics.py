@@ -170,11 +170,11 @@ class TestComputeCace(unittest.TestCase):
         from torch_concepts.distributions import Delta
         from torch_concepts.nn import (BayesianNetwork, DeterministicInference, LearnablePrior, ParametricCPD,
                                        compute_cace)
-        inputs = EmbeddingVariable("input", distribution=Delta, size=2)
-        concepts = ConceptVariable("concepts", members=["a", "b", "c"], distribution=Bernoulli)
+        inputs = EmbeddingVariable("input", size=2)
+        concepts = ConceptVariable("concepts", members=["a", "b", "c"], type="binary")
         model = DeterministicInference(BayesianNetwork(variables=[inputs, concepts], factors=[
-            ParametricCPD(inputs, parents=[], parametrization=LearnablePrior(2)),
-            ParametricCPD(concepts, parents=[inputs], parametrization={"logits": TestInterventionCurve._wrong_layer(2, 3)}),
+            ParametricCPD(inputs, Delta, parents=[], parametrization=LearnablePrior(2)),
+            ParametricCPD(concepts, Bernoulli, parents=[inputs], parametrization={"logits": TestInterventionCurve._wrong_layer(2, 3)}),
         ]))
         dataloader = [self._batch(torch.randn(8, 2), [1, 1, 1], Annotations(labels=["a", "b", "c"]))]
         on_itself = compute_cace(model=model, layer_name=None, concepts_to_intervene_on=["b"],
@@ -1545,11 +1545,11 @@ class TestInterventionCurve(unittest.TestCase):
         from torch_concepts.distributions import Delta
         from torch_concepts.nn import (BayesianNetwork, DeterministicInference, DoIntervention, LearnablePrior,
                                        ParametricCPD, UniformPolicy, intervention_curve)
-        inputs = EmbeddingVariable("input", distribution=Delta, size=2)
-        concepts = ConceptVariable("concepts", members=["a", "b", "c"], distribution=Bernoulli)
+        inputs = EmbeddingVariable("input", size=2)
+        concepts = ConceptVariable("concepts", members=["a", "b", "c"], type="binary")
         model = BayesianNetwork(variables=[inputs, concepts], factors=[
-            ParametricCPD(inputs, parents=[], parametrization=LearnablePrior(2)),
-            ParametricCPD(concepts, parents=[inputs], parametrization={"logits": self._wrong_layer(2, 3)}),
+            ParametricCPD(inputs, Delta, parents=[], parametrization=LearnablePrior(2)),
+            ParametricCPD(concepts, Bernoulli, parents=[inputs], parametrization={"logits": self._wrong_layer(2, 3)}),
         ])
         curve = intervention_curve(
             model=DeterministicInference(model),

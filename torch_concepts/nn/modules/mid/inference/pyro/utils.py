@@ -21,12 +21,12 @@ import torch
 import torch.distributions as td
 
 from ...distributions import spec_for
-from ...variable import Variable
+from ...factors.cpd import ParametricCPD
 from ....outputs import ParamDict
 
 
 def build_relaxed_pyro_distribution(
-    variable: Variable,
+    cpd: ParametricCPD,
     params: Dict[str, torch.Tensor],
     temperature: torch.Tensor,
 ) -> pyro_dist.Distribution:
@@ -42,11 +42,11 @@ def build_relaxed_pyro_distribution(
     *observed* site accepts a plain torch distribution, which is why
     ``model_fn`` builds those with ``build_distribution``.)
 
-    Soft or hard is decided by the **declared family**. A variable declared
-    ``Bernoulli`` / ``RelaxedBernoulli`` gets the plain relaxed (Concrete)
+    Soft or hard is decided by the **CPD's family**. A
+    ``Bernoulli`` / ``RelaxedBernoulli`` CPD gets the plain relaxed (Concrete)
     distribution, so the sampled value stays soft — what a descendant that
     *mixes* by that value needs, since a hard draw zeroes the gradient to
-    every state it did not select. Declaring
+    every state it did not select. Choosing
     ``RelaxedBernoulliStraightThrough`` instead selects Pyro's own
     straight-through estimator, which yields an exact bit / one-hot row and
     registers correctly with Pyro's effect-handler stack.
@@ -68,7 +68,7 @@ def build_relaxed_pyro_distribution(
     # ``pyro.plate("batch", ...)`` dim lines up with. ``event_ndims`` is
     # subtracted because a family like OneHotCategorical already claims its
     # trailing class axis.
-    D = variable.distribution
+    D, variable = cpd.distribution, cpd.variable
     spec = spec_for(D, f"Variable {variable.name!r}")
     n_event = 1 + len(variable.member_shape) - spec.event_ndims
     params = {

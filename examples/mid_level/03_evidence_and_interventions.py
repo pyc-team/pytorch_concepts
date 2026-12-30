@@ -54,10 +54,10 @@ x_train, x_test = x[:800], x[800:]
 c_train, c_test = c[:800], c[800:]
 y_train, y_test = y[:800], y[800:]
 
-input_var = EmbeddingVariable("input", distribution=Delta, size=2)
-latent = EmbeddingVariable("latent", distribution=Delta, size=16)
-concepts = ConceptVariable("concepts", members=["C1", "C2"], distribution=Bernoulli)
-xor = ConceptVariable("xor", distribution=Bernoulli)
+input_var = EmbeddingVariable("input", size=2)
+latent = EmbeddingVariable("latent", size=16)
+concepts = ConceptVariable("concepts", members=["C1", "C2"], type="binary")
+xor = ConceptVariable("xor", type="binary")
 
 encoder = torch.nn.Sequential(torch.nn.Linear(2, 16), torch.nn.LeakyReLU())
 concept_encoder = LinearEmbeddingToConcept(in_embeddings=16, out_concepts=2)
@@ -66,15 +66,17 @@ task_predictor = MLPConceptToConcept(in_concepts=2, out_concepts=1, hidden_size=
 model = BayesianNetwork(
     variables=[input_var, latent, concepts, xor],
     factors=[
-        ParametricCPD(input_var, parents=[], parametrization=LearnablePrior(2)),
-        ParametricCPD(latent, parents=[input_var], parametrization=encoder),
+        ParametricCPD(input_var, Delta, parents=[], parametrization=LearnablePrior(2)),
+        ParametricCPD(latent, Delta, parents=[input_var], parametrization=encoder),
         ParametricCPD(
             concepts,
+            Bernoulli,
             parents=[latent],
             parametrization={"logits": concept_encoder},
         ),
         ParametricCPD(
             xor,
+            Bernoulli,
             parents=[concepts],
             parametrization={"logits": task_predictor},
         ),

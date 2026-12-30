@@ -19,11 +19,11 @@ from torch_concepts.nn.modules.low.encoders.linear import LinearEmbeddingToConce
 
 
 def _bin(name):
-    return ConceptVariable(name, distribution=dist.Bernoulli, size=1)
+    return ConceptVariable(name, type="binary", size=1)
 
 
 def _cat(name, k):
-    return ConceptVariable(name, distribution=dist.OneHotCategorical, size=k)
+    return ConceptVariable(name, type="categorical", size=k)
 
 
 def _mlp(in_dim, hidden=16):
@@ -38,12 +38,12 @@ class TestEnumerableCardinality:
         assert enumerable_cardinality(_cat("b", 4)) == 4
 
     def test_multibit_bernoulli_raises(self):
-        v = ConceptVariable("v", distribution=dist.Bernoulli, size=3)
+        v = ConceptVariable("v", type="binary", size=3)
         with pytest.raises(ValueError, match="independent bits"):
             enumerable_cardinality(v)
 
     def test_continuous_raises(self):
-        v = ConceptVariable("v", distribution=dist.Normal, size=2)
+        v = ConceptVariable("v", type="continuous", size=2)
         with pytest.raises(ValueError, match="not discretely enumerable"):
             enumerable_cardinality(v)
 
@@ -74,7 +74,7 @@ class TestParametricPotential:
     def test_energy_uses_embedding_in_scope(self):
         """An embedding is an ordinary scope variable — no separate conditioning."""
         a = _bin("a")
-        emb = ConceptVariable("emb", distribution=dist.Normal, size=4)
+        emb = ConceptVariable("emb", type="continuous", size=4)
         pot = ParametricPotential(scope=[a, emb], parametrization=nn.Linear(1 + 4, 1),
                                   name="phi")
         e = pot.energy({a: torch.tensor([[1.0], [0.0], [1.0]]),
@@ -85,7 +85,7 @@ class TestParametricPotential:
         """Every scope variable must be in the assignment — the observed ones
         (an embedding) at their evidence value, not passed separately."""
         a = _bin("a")
-        emb = ConceptVariable("emb", distribution=dist.Normal, size=4)
+        emb = ConceptVariable("emb", type="continuous", size=4)
         pot = ParametricPotential(scope=[a, emb], parametrization=nn.Linear(1 + 4, 1),
                                   name="phi")
         av = torch.tensor([[1.0], [0.0], [1.0]])
@@ -96,7 +96,7 @@ class TestParametricPotential:
 
     def test_scope_and_name(self):
         a, b = _bin("a"), _bin("b")
-        emb = ConceptVariable("emb", distribution=dist.Normal, size=2)
+        emb = ConceptVariable("emb", type="continuous", size=2)
         pot = ParametricPotential(scope=[a, b, emb], parametrization=nn.Linear(4, 1),
                                   name="phi")
         assert [v.name for v in pot.scope] == ["a", "b", "emb"]
@@ -152,8 +152,8 @@ class TestLazyConstructorPotential:
     def test_lazy_sizes_from_scope(self):
         """in_concepts is the summed size of the concept-typed scope variables;
         out_concepts is always 1, regardless of the variables' own sizes."""
-        a = ConceptVariable("a", distribution=dist.Bernoulli, size=3)
-        b = ConceptVariable("b", distribution=dist.Bernoulli, size=5)
+        a = ConceptVariable("a", type="binary", size=3)
+        b = ConceptVariable("b", type="binary", size=5)
         lazy = LazyConstructor(LinearConceptToConcept)
         pot = ParametricPotential(scope=[a, b], parametrization=lazy, name="phi")
         module = pot.parametrization["energy"]
@@ -164,8 +164,8 @@ class TestLazyConstructorPotential:
         """in_embeddings is the summed size of the embedding-typed scope
         variables, wired through LazyConstructor.build's PyTorch-standard
         `in_features` alias."""
-        e1 = EmbeddingVariable("e1", distribution=dist.Normal, size=4)
-        e2 = EmbeddingVariable("e2", distribution=dist.Normal, size=6)
+        e1 = EmbeddingVariable("e1", size=4)
+        e2 = EmbeddingVariable("e2", size=6)
         lazy = LazyConstructor(LinearEmbeddingToConcept)
         pot = ParametricPotential(scope=[e1, e2], parametrization=lazy, name="phi")
         module = pot.parametrization["energy"]
@@ -222,32 +222,32 @@ class TestLazyConstructorPotential:
 
 class TestCPDFactorInterface:
     def test_scope_and_name(self):
-        x = ConceptVariable("x", distribution=dist.Normal, size=2)
+        x = ConceptVariable("x", type="continuous", size=2)
         c = _bin("c")
-        cpd = ParametricCPD(variable=c, parametrization={"logits": nn.Linear(2, 1)}, parents=[x])
+        cpd = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(2, 1)}, parents=[x])
         assert cpd.name == "c"
         assert [v.name for v in cpd.scope] == ["c", "x"]
 
     def test_log_potential_equals_logprob(self):
-        x = ConceptVariable("x", distribution=dist.Normal, size=2)
+        x = ConceptVariable("x", type="continuous", size=2)
         c = _bin("c")
-        cpd = ParametricCPD(variable=c, parametrization={"logits": nn.Linear(2, 1)}, parents=[x])
+        cpd = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(2, 1)}, parents=[x])
         xv = torch.randn(4, 2)
         cv = torch.tensor([[1.0], [0.0], [1.0], [0.0]])
         lp = cpd.log_potential({c: cv, x: xv})
         params = cpd(parent_values={"x": xv, "c": cv})
         # build_distribution lays the distribution out per member, so the value
         # is read into member layout — exactly what log_potential does.
-        expected = build_distribution(c, params).log_prob(c.to_member(cv))
+        expected = build_distribution(cpd, params).log_prob(c.to_member(cv))
         assert lp.shape == (4,)
         assert torch.allclose(lp, expected)
 
     def test_root_cpd_log_potential(self):
         a = _bin("a")
-        cpd = ParametricCPD(variable=a, parametrization={"logits": LearnablePrior(1)})
+        cpd = ParametricCPD(variable=a, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(1)})
         av = torch.tensor([[1.0], [0.0]])
         lp = cpd.log_potential({a: av})
-        expected = build_distribution(a, cpd.root_params(2)).log_prob(a.to_member(av))
+        expected = build_distribution(cpd, cpd.root_params(2)).log_prob(a.to_member(av))
         assert lp.shape == (2,)
         assert torch.allclose(lp, expected)
 
@@ -259,10 +259,11 @@ class TestBuildDistributionPlates:
 
     def test_categorical_plate_scores_each_member_independently(self):
         h = ConceptVariable(
-            "h", members=["h1", "h2"], distribution=dist.OneHotCategorical, size=3
+            "h", members=["h1", "h2"], type="categorical", size=3
         )
         logits = torch.randn(4, 6)
-        d = build_distribution(h, {"logits": logits})
+        cpd = ParametricCPD(h, dist.OneHotCategorical, nn.Identity())
+        d = build_distribution(cpd, {"logits": logits})
         # A value where *both* members are one-hot must be in support and score
         # as the sum of the two members' log-probs.
         value = torch.tensor([[1.0, 0, 0, 0, 0, 1]]).expand(4, 6)
@@ -272,15 +273,17 @@ class TestBuildDistributionPlates:
 
     def test_categorical_plate_samples_are_per_member_one_hot(self):
         h = ConceptVariable(
-            "h", members=["h1", "h2"], distribution=dist.OneHotCategorical, size=3
+            "h", members=["h1", "h2"], type="categorical", size=3
         )
-        s = build_distribution(h, {"logits": torch.zeros(64, 6)}).sample()
+        cpd = ParametricCPD(h, dist.OneHotCategorical, nn.Identity())
+        s = build_distribution(cpd, {"logits": torch.zeros(64, 6)}).sample()
         assert s.shape == (64, 2, 3)  # member layout: one one-hot row per member
         assert torch.allclose(s.sum(-1), torch.ones(64, 2))
         assert set(s.unique().tolist()) <= {0.0, 1.0}
 
     def test_bernoulli_plate_unchanged(self):
-        g = ConceptVariable("g", members=["g1", "g2"], distribution=dist.Bernoulli)
-        d = build_distribution(g, {"logits": torch.zeros(1, 2)})
+        g = ConceptVariable("g", members=["g1", "g2"], type="binary")
+        cpd = ParametricCPD(g, dist.Bernoulli, nn.Identity())
+        d = build_distribution(cpd, {"logits": torch.zeros(1, 2)})
         assert isinstance(d, dist.Independent)
         assert d.log_prob(torch.tensor([[1.0, 0.0]])).shape == (1,)

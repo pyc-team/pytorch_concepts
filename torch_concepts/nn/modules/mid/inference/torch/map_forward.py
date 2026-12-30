@@ -5,8 +5,8 @@ from typing import Dict, List, Optional, Union
 
 import torch
 
+from ...factors.cpd import ParametricCPD
 from ...graph.bayesian_network import BayesianNetwork
-from ...variable import Variable
 from ....outputs import InferenceOutput
 from .forward import ForwardInference
 from .utils import mode_value
@@ -118,9 +118,9 @@ class MAPForwardInference(ForwardInference):
 
     def _resolve(
         self,
-        variable: Variable,
+        cpd: ParametricCPD,
         params: Dict[str, torch.Tensor],
         temperature: torch.Tensor,
     ) -> torch.Tensor:
         """The CPD's most likely value — a hard mode (``temperature`` unused)."""
-        return mode_value(variable, params)
+        return mode_value(cpd, params)

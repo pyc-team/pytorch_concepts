@@ -20,24 +20,24 @@ from torch_concepts.nn import (
 
 
 def _plate(name):
-    return ConceptVariable(name, members=[f"{name}_a", f"{name}_b"], distribution=Delta)
+    return ConceptVariable(name, members=[f"{name}_a", f"{name}_b"], type="continuous")
 
 
 def _cpd(variable, *parents):
     """A FixedPrior at a root, a linear map of the parents otherwise."""
     if not parents:
-        return ParametricCPD(variable, parametrization=FixedPrior(torch.zeros(variable.size)))
+        return ParametricCPD(variable, Delta, parametrization=FixedPrior(torch.zeros(variable.size)))
     size = sum(p.size for p in parents)
-    return ParametricCPD(variable, parents=list(parents), parametrization=nn.Linear(size, variable.size))
+    return ParametricCPD(variable, Delta, parents=list(parents), parametrization=nn.Linear(size, variable.size))
 
 
 def _model():
     torch.manual_seed(0)
-    x = EmbeddingVariable("x", distribution=Delta, size=3)
+    x = EmbeddingVariable("x", size=3)
     c, u = _plate("c"), _plate("u")
-    h = EmbeddingVariable("h", distribution=Delta, size=2)
-    y = ConceptVariable("y", distribution=dist.Bernoulli)
-    head = ParametricCPD(y, parents=[c], parametrization={"logits": nn.Linear(2, 1)})
+    h = EmbeddingVariable("h", size=2)
+    y = ConceptVariable("y", type="binary")
+    head = ParametricCPD(y, dist.Bernoulli, parents=[c], parametrization={"logits": nn.Linear(2, 1)})
     return DynamicBayesianNetwork(
         variables=[x, c, h, y, u],
         initial=[_cpd(x), _cpd(c, x), _cpd(h, x, c), head],
@@ -49,10 +49,10 @@ def _model():
 # ---------------------------------------------------------------- previous() ----
 
 def test_previous_is_the_variable_one_step_earlier():
-    for v in (_plate("c"), EmbeddingVariable("h", distribution=Delta, shape=(2, 3))):
+    for v in (_plate("c"), EmbeddingVariable("h", shape=(2, 3))):
         p = v.previous()
         assert type(p) is type(v)
-        assert (p.name, p.distribution, p.members, p.shape) == (v.name, v.distribution, v.members, v.shape)
+        assert (p.name, p.type, p.members, p.shape) == (v.name, v.type, v.members, v.shape)
 
 
 def test_previous_takes_a_variable_or_a_plate():
@@ -63,7 +63,7 @@ def test_previous_takes_a_variable_or_a_plate():
 
 
 def test_a_member_of_the_step_before_as_a_parent():
-    x, c, d = _plate("x"), _plate("c"), ConceptVariable("d", distribution=Delta)
+    x, c, d = _plate("x"), _plate("c"), ConceptVariable("d", type="continuous")
     dbn = DynamicBayesianNetwork(
         variables=[x, c, d],
         initial=[_cpd(x), _cpd(c, x)],
@@ -74,14 +74,26 @@ def test_a_member_of_the_step_before_as_a_parent():
     assert parent.name == "c_a_1" and parent.plate is bn.variables["c_1"]
 
 
-def test_each_step_keeps_the_options_of_its_variable():
-    z = ConceptVariable("z", distribution=dist.RelaxedBernoulli, dist_kwargs={"temperature": 0.5})
+def test_each_step_keeps_the_family_of_its_cpd():
+    z = ConceptVariable("z", type="binary")
+    t = {"temperature": 0.5}
     dbn = DynamicBayesianNetwork(
         variables=[z],
-        initial=[ParametricCPD(z, parametrization={"logits": LearnablePrior(1)})],
-        transition=[ParametricCPD(z, parents=[z.previous()], parametrization={"logits": nn.Linear(1, 1)})],
+        initial=[
+            ParametricCPD(z, dist.RelaxedBernoulli, {"logits": LearnablePrior(1)}, dist_kwargs=t)
+        ],
+        transition=[
+            ParametricCPD(
+                z,
+                dist.RelaxedBernoulli,
+                {"logits": nn.Linear(1, 1)},
+                parents=[z.previous()],
+                dist_kwargs=t,
+            )
+        ],
     )
-    assert dbn.variables["z_1"].dist_kwargs == {"temperature": 0.5}
+    step = dbn.factors["z_1"]
+    assert (step.distribution, step.dist_kwargs) == (dist.RelaxedBernoulli, {"temperature": 0.5})
 
 
 def test_the_steps_share_their_modules():
@@ -107,7 +119,7 @@ def test_unroll():
 
 def test_steps():
     # x at step 0 only, c at every step, v from step 1 on.
-    x, c, v = EmbeddingVariable("x", distribution=Delta, size=3), _plate("c"), _plate("v")
+    x, c, v = EmbeddingVariable("x", size=3), _plate("c"), _plate("v")
     dbn = DynamicBayesianNetwork(
         [x, c, v],
         initial=[_cpd(x), _cpd(c, x)],
@@ -148,13 +160,13 @@ def test_a_static_engine_on_the_dbn_gives_steps_0_and_1():
 def _plated_chain():
     """A binary plate z, of members z_a and z_b, and a binary observation o of it at every step."""
     torch.manual_seed(0)
-    z = ConceptVariable("z", members=["z_a", "z_b"], distribution=dist.Bernoulli)
-    o = ConceptVariable("o", distribution=dist.Bernoulli)
-    emission = ParametricCPD(o, parents=[z], parametrization={"logits": nn.Linear(2, 1)})
+    z = ConceptVariable("z", members=["z_a", "z_b"], type="binary")
+    o = ConceptVariable("o", type="binary")
+    emission = ParametricCPD(o, dist.Bernoulli, parents=[z], parametrization={"logits": nn.Linear(2, 1)})
     return DynamicBayesianNetwork(
         variables=[z, o],
-        initial=[ParametricCPD(z, parametrization={"logits": LearnablePrior(2)}), emission],
-        transition=[ParametricCPD(z, parents=[z.previous()], parametrization={"logits": nn.Linear(2, 2)}),
+        initial=[ParametricCPD(z, dist.Bernoulli, parametrization={"logits": LearnablePrior(2)}), emission],
+        transition=[ParametricCPD(z, dist.Bernoulli, parents=[z.previous()], parametrization={"logits": nn.Linear(2, 2)}),
                     emission],
     )
 
@@ -284,7 +296,7 @@ def test_duplicate_names_raise(variables):
 
 @pytest.mark.parametrize("variables", [
     [_plate("c"), _plate("c_1")],  # c_1 would also be c at step 1
-    [ConceptVariable("b", members=["b_0", "b_1"], distribution=Delta)],  # b at steps 0 and 1
+    [ConceptVariable("b", members=["b_0", "b_1"], type="continuous")],  # b at steps 0 and 1
 ])
 def test_a_name_that_is_another_name_at_a_step_raises(variables):
     with pytest.raises(ValueError, match="that name at step t"):

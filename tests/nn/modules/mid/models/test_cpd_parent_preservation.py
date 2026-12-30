@@ -24,15 +24,15 @@ from torch_concepts.distributions import Delta
 
 def _build_chain_model():
     """x (delta, root) -> a (bernoulli) -> b (bernoulli) -> c (bernoulli)."""
-    x = ConceptVariable("x", distribution=Delta, size=4)
-    a = ConceptVariable("a", distribution=dist.Bernoulli, size=1)
-    b = ConceptVariable("b", distribution=dist.Bernoulli, size=1)
-    c = ConceptVariable("c", distribution=dist.Bernoulli, size=1)
+    x = ConceptVariable("x", type="continuous", size=4)
+    a = ConceptVariable("a", type="binary", size=1)
+    b = ConceptVariable("b", type="binary", size=1)
+    c = ConceptVariable("c", type="binary", size=1)
 
-    cpd_x = ParametricCPD(variable=x, parametrization={"value": LearnablePrior(4)})
-    cpd_a = ParametricCPD(variable=a, parametrization=nn.Linear(4, 1), parents=[x])
-    cpd_b = ParametricCPD(variable=b, parametrization=nn.Linear(1, 1), parents=[a])
-    cpd_c = ParametricCPD(variable=c, parametrization=nn.Linear(1, 1), parents=[b])
+    cpd_x = ParametricCPD(variable=x, distribution=Delta, parametrization={"value": LearnablePrior(4)})
+    cpd_a = ParametricCPD(variable=a, distribution=dist.Bernoulli, parametrization=nn.Linear(4, 1), parents=[x])
+    cpd_b = ParametricCPD(variable=b, distribution=dist.Bernoulli, parametrization=nn.Linear(1, 1), parents=[a])
+    cpd_c = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization=nn.Linear(1, 1), parents=[b])
     m = BayesianNetwork(variables=[x, a, b, c], factors=[cpd_x, cpd_a, cpd_b, cpd_c])
     return m, (x, a, b, c)
 
@@ -62,12 +62,12 @@ class TestCPDParentsAfterModelConstruction:
         assert m.factors["c"].parents[0] is b
 
     def test_multiple_parents_preserved(self):
-        p1 = ConceptVariable("p1", distribution=dist.Bernoulli, size=2)
-        p2 = ConceptVariable("p2", distribution=dist.Bernoulli, size=3)
-        c = ConceptVariable("c", distribution=dist.Bernoulli, size=1)
-        cpd_p1 = ParametricCPD(variable=p1, parametrization={"logits": LearnablePrior(2)})
-        cpd_p2 = ParametricCPD(variable=p2, parametrization={"logits": LearnablePrior(3)})
-        cpd_c = ParametricCPD(variable=c, parametrization=nn.Linear(5, 1), parents=[p1, p2])
+        p1 = ConceptVariable("p1", type="binary", size=2)
+        p2 = ConceptVariable("p2", type="binary", size=3)
+        c = ConceptVariable("c", type="binary", size=1)
+        cpd_p1 = ParametricCPD(variable=p1, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(2)})
+        cpd_p2 = ParametricCPD(variable=p2, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(3)})
+        cpd_c = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization=nn.Linear(5, 1), parents=[p1, p2])
         m = BayesianNetwork(variables=[p1, p2, c], factors=[cpd_p1, cpd_p2, cpd_c])
         parent_names = [p.name for p in m.factors["c"].parents]
         assert set(parent_names) == {"p1", "p2"}
@@ -95,30 +95,30 @@ class TestCPDVariableAfterModelConstruction:
 
 class TestLazyCPDParentsPreserved:
     def test_lazy_cpd_parents_preserved(self):
-        x = ConceptVariable("x", distribution=Delta, size=8)
-        c = ConceptVariable("c", distribution=dist.Bernoulli, size=2)
+        x = ConceptVariable("x", type="continuous", size=8)
+        c = ConceptVariable("c", type="binary", size=2)
         lazy = LazyConstructor(LinearConceptToConcept)
-        cpd_x = ParametricCPD(variable=x, parametrization={"value": LearnablePrior(8)})
-        cpd_c = ParametricCPD(variable=c, parametrization=lazy, parents=[x])
+        cpd_x = ParametricCPD(variable=x, distribution=Delta, parametrization={"value": LearnablePrior(8)})
+        cpd_c = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization=lazy, parents=[x])
         m = BayesianNetwork(variables=[x, c], factors=[cpd_x, cpd_c])
         # parents must be preserved
         assert len(m.factors["c"].parents) == 1
         assert m.factors["c"].parents[0] is x
 
     def test_lazy_cpd_variable_preserved(self):
-        x = ConceptVariable("x", distribution=Delta, size=8)
-        c = ConceptVariable("c", distribution=dist.Bernoulli, size=2)
+        x = ConceptVariable("x", type="continuous", size=8)
+        c = ConceptVariable("c", type="binary", size=2)
         lazy = LazyConstructor(LinearConceptToConcept)
-        cpd_x = ParametricCPD(variable=x, parametrization={"value": LearnablePrior(8)})
-        cpd_c = ParametricCPD(variable=c, parametrization=lazy, parents=[x])
+        cpd_x = ParametricCPD(variable=x, distribution=Delta, parametrization={"value": LearnablePrior(8)})
+        cpd_c = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization=lazy, parents=[x])
         m = BayesianNetwork(variables=[x, c], factors=[cpd_x, cpd_c])
         assert m.factors["c"].variable is c
 
     def test_lazy_cpd_forward_after_construction(self):
-        x = ConceptVariable("x", distribution=Delta, size=8)
-        c = ConceptVariable("c", distribution=dist.Bernoulli, size=2)
+        x = ConceptVariable("x", type="continuous", size=8)
+        c = ConceptVariable("c", type="binary", size=2)
         lazy = LazyConstructor(LinearConceptToConcept)
-        cpd_c = ParametricCPD(variable=c, parametrization=lazy, parents=[x])
+        cpd_c = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization=lazy, parents=[x])
         B = 4
         out = cpd_c(parent_values={"x": torch.randn(B, 8)})
         assert "probs" in out
@@ -152,12 +152,12 @@ class TestForwardPassParentConsistency:
         assert params_c["probs"].shape == (B, 1, 1)
 
     def test_multi_parent_feature_sizes(self):
-        p1 = ConceptVariable("p1", distribution=dist.Bernoulli, size=2)
-        p2 = ConceptVariable("p2", distribution=dist.Bernoulli, size=3)
-        c = ConceptVariable("c", distribution=dist.Bernoulli, size=1)
-        cpd_p1 = ParametricCPD(variable=p1, parametrization={"logits": LearnablePrior(2)})
-        cpd_p2 = ParametricCPD(variable=p2, parametrization={"logits": LearnablePrior(3)})
-        cpd_c = ParametricCPD(variable=c, parametrization=nn.Linear(5, 1), parents=[p1, p2])
+        p1 = ConceptVariable("p1", type="binary", size=2)
+        p2 = ConceptVariable("p2", type="binary", size=3)
+        c = ConceptVariable("c", type="binary", size=1)
+        cpd_p1 = ParametricCPD(variable=p1, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(2)})
+        cpd_p2 = ParametricCPD(variable=p2, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(3)})
+        cpd_c = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization=nn.Linear(5, 1), parents=[p1, p2])
         m = BayesianNetwork(variables=[p1, p2, c], factors=[cpd_p1, cpd_p2, cpd_c])
         B = 4
         v_p1 = torch.rand(B, 2)

@@ -15,7 +15,6 @@ import pytest
 import torch
 
 from torch_concepts.annotations import Annotations
-from torch_concepts.distributions import Delta
 from torch_concepts.nn.modules.high.base.model import BaseModel
 from torch_concepts.nn.modules.mid.variable import ConceptVariable, EmbeddingVariable
 from torch_concepts.tensor import AnnotatedTensor
@@ -30,7 +29,7 @@ class ConcreteModel(BaseModel):
 
 def _concept_variable(name, members):
     """A concept variable over ``members``; _query_plan reads only those two."""
-    return ConceptVariable(name, distribution=Delta, members=members)
+    return ConceptVariable(name, type="continuous", members=members)
 
 
 class _FakePGM:
@@ -66,7 +65,7 @@ class TestQueryPlan:
         annotations = Annotations(labels=['c0'], cardinalities=[1], types=['binary'])
         variables = [
             _concept_variable('concepts', ['c0']),
-            EmbeddingVariable('latent', distribution=Delta),
+            EmbeddingVariable('latent'),
         ]
         model = make_model(annotations, variables)
         names = [name for name, _ in model._query_plan]

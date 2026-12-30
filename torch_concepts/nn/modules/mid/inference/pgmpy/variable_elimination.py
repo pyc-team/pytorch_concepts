@@ -171,8 +171,8 @@ class PgmpyVariableElimination(PgmpyBaseInference):
             ).reshape(*leading, -1)
             variable = handles[m]
             # BP's convention: a k-way categorical reports the full
-            # distribution, a binary variable only P(x=1), since P(x=0) is
-            # redundant in the width its family uses.
+            # distribution, a binary variable only P(x=1), its Bernoulli
+            # ``probs``.
             marginals[m] = (
                 probs[..., 1:2]
                 if enumerable_cardinality(variable) == 2 and variable.size == 1

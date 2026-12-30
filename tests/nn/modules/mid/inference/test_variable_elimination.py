@@ -24,7 +24,6 @@ from torch_concepts.nn.modules.mid.inference.pgmpy.variable_elimination import (
     PgmpyVariableElimination,
 )
 from torch_concepts.nn.modules.low.priors import LearnablePrior
-from torch_concepts.distributions import Delta
 
 
 class _ConcreteModel(ProbabilisticModel):
@@ -36,11 +35,11 @@ class _ConcreteModel(ProbabilisticModel):
 # Helpers (mirrored from test_belief_propagation.py)
 # --------------------------------------------------------------------------
 def _bin(name):
-    return ConceptVariable(name, distribution=dist.Bernoulli, size=1)
+    return ConceptVariable(name, type="binary", size=1)
 
 
 def _cat(name, k):
-    return ConceptVariable(name, distribution=dist.OneHotCategorical, size=k)
+    return ConceptVariable(name, type="categorical", size=k)
 
 
 def _energy_net(scope, conditioning=None, hidden=16):
@@ -213,9 +212,9 @@ class TestVEMatchesBPOnTrees:
         sees a TabularCPD and never needs per-parent normalisation."""
         torch.manual_seed(2)
         a, b = _bin("a"), _bin("b")
-        cpd_a = ParametricCPD(variable=a, parametrization={"logits": LearnablePrior(1)})
+        cpd_a = ParametricCPD(variable=a, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(1)})
         cpd_b = ParametricCPD(
-            variable=b, parametrization={"logits": nn.Linear(1, 1)}, parents=[a]
+            variable=b, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(1, 1)}, parents=[a]
         )
         fg = _ConcreteModel(variables=[a, b], factors=[cpd_a, cpd_b])
         names = ["a", "b"]
@@ -292,7 +291,7 @@ class TestVEConditionalAndEvidence:
         it could take, since pgmpy's own ``evidence=`` takes state names."""
         torch.manual_seed(3)
         a, b = _bin("a"), _bin("b")
-        emb = ConceptVariable("emb", distribution=dist.Normal, size=4)
+        emb = ConceptVariable("emb", type="continuous", size=4)
         fg = _ConcreteModel(
             variables=[a, b, emb], factors=[_pot([a, b], "phi", conditioning=[emb])]
         )
@@ -338,7 +337,7 @@ class TestVELeadingDims:
     def test_two_leading_dims_preserved(self):
         torch.manual_seed(6)
         a, b = _bin("a"), _bin("b")
-        emb = ConceptVariable("emb", distribution=dist.Normal, size=3)
+        emb = ConceptVariable("emb", type="continuous", size=3)
         fg = _ConcreteModel(
             variables=[a, b, emb], factors=[_pot([a, b], "phi", conditioning=[emb])]
         )
@@ -354,7 +353,7 @@ class TestVELeadingDims:
         """Rows conditioned identically agree; rows conditioned differently do not."""
         torch.manual_seed(7)
         a = _bin("a")
-        emb = ConceptVariable("emb", distribution=dist.Normal, size=3)
+        emb = ConceptVariable("emb", type="continuous", size=3)
         fg = _ConcreteModel(
             variables=[a, emb], factors=[_pot([a], "ua", conditioning=[emb])]
         )
@@ -373,14 +372,14 @@ class TestVEPlateMembers:
     def _two_plate_bn(self, seed=30):
         torch.manual_seed(seed)
         root = _bin("root")
-        g = ConceptVariable("g", members=["g1", "g2"], distribution=dist.Bernoulli)
-        h = ConceptVariable("h", members=["h1", "h2", "h3"], distribution=dist.Bernoulli)
+        g = ConceptVariable("g", members=["g1", "g2"], type="binary")
+        h = ConceptVariable("h", members=["h1", "h2", "h3"], type="binary")
         return BayesianNetwork(
             variables=[root, g, h],
             factors=[
-                ParametricCPD(root, {"logits": LearnablePrior(1)}),
-                ParametricCPD(g, {"logits": nn.Linear(1, g.size)}, parents=[root]),
-                ParametricCPD(h, {"logits": nn.Linear(1, h.size)}, parents=[root]),
+                ParametricCPD(root, dist.Bernoulli, {"logits": LearnablePrior(1)}),
+                ParametricCPD(g, dist.Bernoulli, {"logits": nn.Linear(1, g.size)}, parents=[root]),
+                ParametricCPD(h, dist.Bernoulli, {"logits": nn.Linear(1, h.size)}, parents=[root]),
             ],
         )
 
@@ -490,7 +489,7 @@ class TestVENoGradAndErrors:
 
     def test_continuous_free_variable_raises(self):
         a = _bin("a")
-        z = ConceptVariable("z", distribution=Delta, size=2)
+        z = ConceptVariable("z", type="continuous", size=2)
         fg = _ConcreteModel(variables=[a, z], factors=[_pot([a, z], "az")])
         with pytest.raises(ValueError, match="not discretely enumerable"):
             PgmpyVariableElimination(fg).query(query=["a"], evidence={})
@@ -586,7 +585,7 @@ class TestVEQueryProbability:
     def test_continuous_evidence_batched(self):
         torch.manual_seed(51)
         a, b = _bin("a"), _bin("b")
-        emb = ConceptVariable("emb", distribution=dist.Normal, size=4)
+        emb = ConceptVariable("emb", type="continuous", size=4)
         fg = _ConcreteModel(
             variables=[a, b, emb], factors=[_pot([a, b], "phi", conditioning=[emb])]
         )

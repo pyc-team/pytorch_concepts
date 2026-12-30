@@ -70,8 +70,15 @@ pass, Lightning training, concept queries — is inherited.
    - ``self.concept_annotations`` — the :class:`~torch_concepts.Annotations` object.
    - ``self.intermediate_concept_names`` — concept labels that are *not* task labels.
    - ``self.task_names`` — task label names.
-   - ``self.distribution_of(name)`` — returns the distribution class for a concept.
-   - ``self.dist_kwargs_of(name)`` — returns distribution kwargs for a concept.
+   - ``self.concept_cpd(variable, parents, first, second=None, activate=True, **kwargs)``
+     — the CPD of a concept or task variable, in the family this model gives its type
+     (see *Configuring Distributions*), so your model works with whatever family a
+     user picks. ``first`` is the raw head of the family's main parameter (``logits``,
+     ``probs``, ``value`` or ``loc``); ``second`` is the scale head a continuous family
+     needs (a layer, or ``"copy"`` for a copy of ``first``). Each head gets its
+     parameter's activation. Other keyword arguments, such as ``aggregate``, go to
+     :class:`~torch_concepts.nn.ParametricCPD`. For a CPD with a fixed family, such
+     as a VAE's guide, call ``ParametricCPD`` directly.
    - ``self.build_concept_variables(names, plate_name)`` — the shared factory every
      shipped model uses to turn a list of concept names into ``ConceptVariable`` objects:
      homogeneous concepts (same type *and* cardinality) are grouped into the minimum
@@ -91,24 +98,23 @@ pass, Lightning training, concept queries — is inherited.
    every shipped model (CBM, CEM) defines its own copy — so write it once in your class::
 
        def _input_latent_block(self):
-           input_var = EmbeddingVariable("input", distribution=Delta, shape=self.input_size)
-           latent_var = EmbeddingVariable("latent", distribution=Delta, size=self.latent_size)
+           input_var = EmbeddingVariable("input", shape=self.input_size)
+           latent_var = EmbeddingVariable("latent", size=self.latent_size)
            input_cpd = ParametricCPD(
-               input_var, parents=[], parametrization=LearnablePrior(input_var.shape),
+               input_var, Delta, parents=[], parametrization=LearnablePrior(input_var.shape),
            )
            latent_cpd = ParametricCPD(
-               latent_var, parents=[input_var], parametrization=self.backbone,
+               latent_var, Delta, parents=[input_var], parametrization=self.backbone,
            )
            return input_var, latent_var, input_cpd, latent_cpd
 
    This returns four objects:
 
-   - ``EmbeddingVariable("input", distribution=Delta, shape=self.input_size)`` — receives
-     raw data as evidence.
-   - ``EmbeddingVariable("latent", distribution=Delta, size=self.latent_size)`` — the
-     backbone output.
-   - A :class:`~torch_concepts.nn.ParametricCPD` for ``input`` (a :class:`~torch_concepts.nn.LearnablePrior`).
-   - A :class:`~torch_concepts.nn.ParametricCPD` for ``latent | input`` (``self.backbone``).
+   - ``EmbeddingVariable("input", shape=self.input_size)`` — receives raw data as
+     evidence.
+   - ``EmbeddingVariable("latent", size=self.latent_size)`` — the backbone output.
+   - A ``Delta`` :class:`~torch_concepts.nn.ParametricCPD` for ``input`` (a :class:`~torch_concepts.nn.LearnablePrior`).
+   - A ``Delta`` :class:`~torch_concepts.nn.ParametricCPD` for ``latent | input`` (``self.backbone``).
 
    After that, build your concept and task variables with the shared factories above
    and wire their CPDs — this single method (conventionally named ``_build_model``,
@@ -236,13 +242,13 @@ pass, Lightning training, concept queries — is inherited.
 
           def _input_latent_block(self):
               """Raw input -> latent block (copy-pasted per model, see above)."""
-              input_var = EmbeddingVariable("input", distribution=Delta, shape=self.input_size)
-              latent_var = EmbeddingVariable("latent", distribution=Delta, size=self.latent_size)
+              input_var = EmbeddingVariable("input", shape=self.input_size)
+              latent_var = EmbeddingVariable("latent", size=self.latent_size)
               input_cpd = ParametricCPD(
-                  input_var, parents=[], parametrization=LearnablePrior(input_var.shape),
+                  input_var, Delta, parents=[], parametrization=LearnablePrior(input_var.shape),
               )
               latent_cpd = ParametricCPD(
-                  latent_var, parents=[input_var], parametrization=self.backbone,
+                  latent_var, Delta, parents=[input_var], parametrization=self.backbone,
               )
               return input_var, latent_var, input_cpd, latent_cpd
 
@@ -264,6 +270,7 @@ pass, Lightning training, concept queries — is inherited.
               # latent -> embeddings: one batched encoder per group.
               emb_cpd = ParametricCPD(
                   variable=embeddings,
+                  distribution=Delta,
                   parents=[latent_var],
                   parametrization=[
                       {"value": LinearEmbeddingEncoder(
@@ -277,17 +284,14 @@ pass, Lightning training, concept queries — is inherited.
 
               # embeddings -> concepts: one score per state embedding, per group.
               concept_cpd = [
-                  ParametricCPD(
-                      variable=cvar,
+                  self.concept_cpd(
+                      cvar,
                       parents=[evar],
-                      parametrization=self._flexible_parametrization(
-                          variable=cvar,
-                          first=Sequential(
-                              LinearEmbeddingToConcept(in_embeddings=self.embedding_size, out_concepts=1),
-                              nn.Flatten(start_dim=-2),
-                          ),
-                          second="copy",
+                      first=Sequential(
+                          LinearEmbeddingToConcept(in_embeddings=self.embedding_size, out_concepts=1),
+                          nn.Flatten(start_dim=-2),
                       ),
+                      second="copy",
                   )
                   for cvar, evar in zip(concepts, embeddings)
               ]
@@ -305,23 +309,20 @@ pass, Lightning training, concept queries — is inherited.
                       "embeddings": torch.cat(list(embeddings.values()), dim=-2),
                   }
 
-              task_cpd = ParametricCPD(
-                  variable=tasks,
-                  parents=[*concepts, *embeddings],
-                  parametrization=[
-                      self._flexible_parametrization(
-                          variable=tvar,
-                          first=MixConceptEmbeddingToConcept(
-                              in_concepts=mix_axis,
-                              in_embeddings=self.embedding_size,
-                              out_concepts=tvar.size,
-                          ),
-                          second="copy",
-                      )
-                      for tvar in tasks
-                  ],
-                  aggregate=mix_parents,
-              )
+              task_cpd = [
+                  self.concept_cpd(
+                      tvar,
+                      parents=[*concepts, *embeddings],
+                      first=MixConceptEmbeddingToConcept(
+                          in_concepts=mix_axis,
+                          in_embeddings=self.embedding_size,
+                          out_concepts=tvar.size,
+                      ),
+                      second="copy",
+                      aggregate=mix_parents,
+                  )
+                  for tvar in tasks
+              ]
 
               return BayesianNetwork(
                   variables=[input_var, latent_var, *embeddings, *concepts, *tasks],
@@ -365,8 +366,10 @@ pass, Lightning training, concept queries — is inherited.
 
    Each model class carries a ``variable_distributions`` class attribute — a dict that
    maps a concept type string (``'binary'``, ``'categorical'``, ``'continuous'``) to a
-   ``torch.distributions`` class. The base class resolves the distribution for each
-   concept at construction time using its type from the :class:`~torch_concepts.Annotations`.
+   ``torch.distributions`` class. ``self.concept_cpd`` gives each concept or task CPD
+   the family this dict holds for the variable's type (from the
+   :class:`~torch_concepts.Annotations`), and that family's keyword arguments from
+   ``variable_dist_kwargs``.
 
    **Default distributions** (same as CBM and CEM):
 
@@ -411,7 +414,8 @@ pass, Lightning training, concept queries — is inherited.
       )
 
    Both the class-level and instance-level overrides work through the base class
-   — you do not need to do anything special in your ``__init__`` to support them.
+   — you do not need to do anything special in your ``__init__`` to support them, as
+   long as you build your concept and task CPDs with ``concept_cpd``.
 
 
 .. dropdown:: Registering the Model

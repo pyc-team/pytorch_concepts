@@ -20,7 +20,6 @@ and by exact variable elimination.
 
 # %%
 import torch
-from torch.distributions import Bernoulli
 
 from torch_concepts import ConceptVariable, seed_everything
 from torch_concepts.nn import (
@@ -46,9 +45,9 @@ data = {"N1": n1, "N2": n2, "N3": n3}
 # -----
 # A unary potential on each input neuron, and one potential over all three
 # that scores every configuration of the gate.
-N1 = ConceptVariable("N1", distribution=Bernoulli)
-N2 = ConceptVariable("N2", distribution=Bernoulli)
-N3 = ConceptVariable("N3", distribution=Bernoulli)
+N1 = ConceptVariable("N1", type="binary")
+N2 = ConceptVariable("N2", type="binary")
+N3 = ConceptVariable("N3", type="binary")
 model = MarkovNetwork(
     variables=[N1, N2, N3],
     factors=[
