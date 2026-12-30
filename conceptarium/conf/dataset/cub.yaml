@@ -1,6 +1,5 @@
 defaults:
   - _commons
-  - cub
   - _self_
 
 name: cub
