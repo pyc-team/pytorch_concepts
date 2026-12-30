@@ -15,16 +15,16 @@ _target_: "torch_concepts.nn.CompositeLoss"
 weights: [0.5, 1.0, 5.0, 1.0]
 
 terms:
-  # Delta observation: 0.5*||x - v||^2 summed over pixels, averaged over the
-  # batch — the KL's convention too, so the two are comparable.
+  # Squared error summed over pixels and averaged over the batch, as the KL is
+  # summed over latent dimensions and averaged over the batch.
   - _target_: "torch_concepts.nn.MSEReconstructionLoss"
     variable: input
 
   - _target_: "torch_concepts.nn.KLDivergenceLoss"
     latents: [z]
-    free_bits: 0.05  # nats per latent dimension; 32*this is the KL's floor
+    free_bits: 0.05  # minimum KL per latent dimension, in nats
 
-  # The model reports `logits`, so the logit-space losses.
+  # The model outputs `logits`, so these losses take logits.
   - _target_: "torch_concepts.nn.ConceptLoss"
     binary:
       _target_: "torch.nn.BCEWithLogitsLoss"
@@ -33,8 +33,8 @@ terms:
     continuous:
       _target_: "torch.nn.MSELoss"
 
-  # Drop this term under `use_unknown: false` -- there is no residual context to
-  # push against, and the loss raises rather than quietly scoring 0.
+  # Remove this term (`loss.terms.3=null`) if the model has `use_unknown: false` as 
+  # there would be no unsupervised context and the loss would raise an error.
   - _target_: "torch_concepts.nn.OrthogonalityLoss"
     variable: mixing
     residual: unknown

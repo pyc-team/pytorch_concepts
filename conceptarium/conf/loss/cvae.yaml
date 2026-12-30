@@ -1,24 +1,23 @@
 # =============================================================
-# ELBO for a conditional VAE: conf/loss/cbvae.yaml minus the
-# orthogonality term (no unsupervised context to push away from
-# anything). Three terms:
+# ELBO for a conditional VAE: conf/loss/cbvae.yaml without the
+# orthogonality term. Three terms:
 #
 #   reconstruction  0.5 * || input - decoder(z, concepts) ||^2
 #   KL              KL( q(z|input,concepts) || p(z|concepts) )
-#   concept         fits the MARGINAL p(c)
+#   concept         fits the marginal p(c)
 #
-# The concept term trains no predictor: a CVAE reads its concepts
-# and never infers them, and no gradient runs from p(c) to the
-# decoder. It fits p(c) to the empirical frequencies so that an
-# UNCONDITIONAL draw (for FID) gets a plausible condition — not a
-# trade-off against reconstruction, so 1.0 is fine.
+# A CVAE reads its concepts and does not predict them. The concept
+# term fits p(c) to the empirical frequencies, so that sampling
+# without a condition draws plausible concepts. It sends no
+# gradient to the decoder, so its weight does not affect the
+# reconstruction.
 # =============================================================
 _target_: "torch_concepts.nn.CompositeLoss"
 
 weights: [0.5, 1.0, 1.0]
 
 terms:
-  # Identical to conf/loss/cbvae.yaml, so the two models' losses are comparable.
+  # Identical to conf/loss/cbvae.yaml.
   - _target_: "torch_concepts.nn.MSEReconstructionLoss"
     variable: input
 
@@ -26,7 +25,7 @@ terms:
     latents: [z]
     free_bits: 0.1   # nats per latent dimension
 
-  # The model reports `logits`, so the logit-space losses.
+  # The model outputs `logits`, so these losses take logits.
   - _target_: "torch_concepts.nn.ConceptLoss"
     binary:
       _target_: "torch.nn.BCEWithLogitsLoss"
@@ -35,5 +34,5 @@ terms:
     continuous:
       _target_: "torch.nn.MSELoss"
 
-# Same short names as cbvae.yaml, so the logged terms line up across the two.
+# Same names as cbvae.yaml, so the logged terms can be compared.
 names: [reco, kl, concept]

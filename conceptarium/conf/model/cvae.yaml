@@ -21,20 +21,19 @@ model_cls:
   embedding_size: 16
   plate: false
 
-  # true makes the KL's target learnable, which opens a collapse mode: watch the
-  # `kl` term, not val_loss (see the class Notes).
+  # true makes the target of the KL term learnable. The KL can then collapse to
+  # zero, so monitor the `kl` term as well as val_loss (see the class Notes).
   conditional_prior: true
 
-  # p(z|c)'s trunk; input width is derived from the condition, so only the
-  # hidden layer needs stating. Pass `prior_encoder` for a pre-built module.
+  # MLP of the prior p(z|c); its input width is derived from the condition.
+  # Pass `prior_encoder` to use a pre-built module instead.
   prior_net_kwargs:
     hidden_size: 256
     activation: leaky_relu
 
-  # Variational for BOTH train and eval; the analysis script swaps in ancestral
-  # sampling. `p_int` stays 1.0 on BOTH engines, unlike cbvae.yaml: the concepts
-  # ARE the condition, so they are forced at every split and there is no RandInt
-  # knob here. At 0.0 the decoder would read a sampled condition instead.
+  # Variational inference for training and evaluation. The concepts are the
+  # condition of the model, so they are always observed: keep `p_int` at 1.0 for
+  # both engines. With 0.0 the decoder would read sampled concepts instead.
   inference:
     _target_: "torch_concepts.nn.VariationalInference"
     _partial_: true
@@ -43,10 +42,11 @@ model_cls:
   train_inference_kwargs:
     p_int: 1.0
 
-  # Same nets as cbvae.yaml, so the two models' losses and FIDs are comparable:
-  # DCGAN-style conv stacks for 3x28x28, pinned to that input size. The decoder
-  # reads [z | embedded c], hence `latent_size + n_concepts * embedding_size`.
-  # Its output is the reconstruction, unactivated (a Delta observation).
+  # Same networks as cbvae.yaml, so that the two models are comparable:
+  # DCGAN-style conv stacks for 3x28x28 inputs. The decoder reads z concatenated
+  # with the concept embeddings, so its input width is
+  # `latent_size + n_concepts * embedding_size`. Its output is the
+  # reconstruction, without a final activation.
   encoder:
     _target_: torch.nn.Sequential
     _args_:
@@ -96,6 +96,6 @@ model_cls:
         stride: 2
         padding: 1
 
-# The conv encoder above is the guide's whole feature extractor, so there is no
-# separate latent encoder. Needs `dataset.backbone=null` too.
+# ConditionalVAE accepts no `backbone`, so both the latent encoder and the
+# dataset's backbone must be disabled (`dataset.backbone=null`).
 latent_encoder: null

@@ -31,8 +31,8 @@ def main(cfg: DictConfig) -> None:
     # ----------------------------------
     # Datamodule
     # 1. Instantiate the datamodule
-    # 2. Eventually instantiate the backbone
-    # 3. Eventually pre-compute embeddings with backbone
+    # 2. Instantiate the backbone, if any
+    # 3. Pre-compute the embeddings with the backbone, if requested
     # 4. Setup the data (split and fit scalers)
     # 5. Update config based on data
     # ----------------------------------
@@ -49,7 +49,7 @@ def main(cfg: DictConfig) -> None:
     # Model
     # 1. Instantiate the loss function
     # 2. Instantiate the metrics
-    # 3. Eventually attach the latent encoder to the backbone
+    # 3. Attach the latent encoder to the backbone, if any
     # 4. Instantiate the model
     # ----------------------------------
     logger.info("----------------------INIT MODEL-------------------------------------")

@@ -26,7 +26,9 @@ def math_eval(node):
         int or float: Result of the evaluated expression.
 
     Raises:
-        TypeError: If the node contains unsupported operations.
+        TypeError: If the node is not an arithmetic expression (e.g. a name
+            or a function call).
+        KeyError: If the operator is not supported (e.g. ``%``).
 
     Note:
         Adapted from https://stackoverflow.com/a/9558001
@@ -86,11 +88,12 @@ def register_custom_resolvers():
     
     Example:
         In a YAML config file after calling register_custom_resolvers():
-        
-        >>> # config.yaml
-        >>> dimensions: ${as_tuple:64,128,256}  # (64, 128, 256)
-        >>> batch_size: ${math:"2 ** 5"}  # 32
-        >>> checkpoint_dir: ${cache:checkpoints}  # /cache/path/checkpoints
+
+        .. code-block:: yaml
+
+            dimensions: ${as_tuple:64,128,256}  # (64, 128, 256)
+            batch_size: ${math:"2 ** 5"}  # 32
+            checkpoint_dir: ${cache:checkpoints}  # /cache/path/checkpoints
     """
     OmegaConf.register_new_resolver("as_tuple", lambda *args: tuple(args))
     OmegaConf.register_new_resolver(

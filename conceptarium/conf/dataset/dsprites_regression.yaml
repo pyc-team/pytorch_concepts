@@ -10,8 +10,7 @@ datamodule:
   # dataset parameters
   concept_subset: null
 
-  # Every concept here is continuous and the ranges differ by orders of
-  # magnitude, so standardise them for training.
+  # All concepts are continuous, with different ranges: standardise them.
   scalers:
     concepts:
       _target_: torch_concepts.data.scalers.StandardScaler

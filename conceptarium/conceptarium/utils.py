@@ -1,21 +1,13 @@
-"""Utility functions for configuration, seeding, and class instantiation.
-
-This module provides helper functions for:
-- Setting random seeds across all libraries (re-exported from torch_concepts)
-- Configuring runtime environment from Hydra configs
-- Dynamic class loading and instantiation
-- Managing concept annotations and distributions
+"""Utility functions used by ``run_experiment.py``.
 """
-import math
 import os
 import torch
 import logging
 import pandas as pd
 from torch import nn
-from omegaconf import DictConfig, OmegaConf, open_dict
+from omegaconf import DictConfig, open_dict
 from hydra.utils import instantiate
 from torch_concepts import seed_everything, Backbone, ConceptGraph
-from torch_concepts.nn import MLP
 from torch_concepts.utils import ensure_list
 from torch_concepts.data.base import ConceptDataModule
 
@@ -27,7 +19,9 @@ from torch_concepts.env import DATA_ROOT
 def setup_run_env(cfg: DictConfig):
     """Configure runtime environment from Hydra configuration.
     
-    Sets up threading, random seeds and matrix multiplication precision.
+    Sets up threading, random seeds and matrix multiplication precision. If
+    ``dataset.datamodule.root`` is not set, it becomes the folder
+    ``dataset.name`` inside ``torch_concepts.env.DATA_ROOT``.
     
     Args:
         cfg: Hydra DictConfig containing runtime parameters:
@@ -96,8 +90,7 @@ def resolve_graph(graph, annotations, task_names) -> ConceptGraph:
 
     When the datamodule provides no graph, build the same adjacency as
     :class:`~torch_concepts.nn.modules.high.base.bipartite.BipartiteMixin`: every
-    concept points to every task and tasks have no outgoing edges. Lets a model
-    that needs a graph fall back gracefully when none is supplied.
+    concept points to every task and tasks have no outgoing edges.
 
     Args:
         graph: An explicit :class:`ConceptGraph`, or ``None`` for the fallback.
@@ -133,8 +126,8 @@ def attach_latent_encoder(cfg: DictConfig, backbone: nn.Module) -> nn.Module:
     - encoder     -> the latent encoder alone (runs on cached embeddings / raw features)
     - none        -> ``None`` (model uses its input directly, via ``nn.Identity``)
 
-    The returned module always exposes ``out_features`` so the model can infer
-    its ``latent_size`` (a bare encoder does not expose it on its own).
+    The returned module, if any, exposes ``out_features`` so the model can infer
+    its ``latent_size``.
     """
     encoder_cfg = cfg.model.get("latent_encoder")
     has_backbone = backbone is not None
@@ -177,7 +170,7 @@ def update_config_from_data(cfg: DictConfig, dm: ConceptDataModule) -> DictConfi
     - ``n_concept_states``
 
     Args:
-        cfg: Hydra model config.
+        cfg: Full Hydra configuration.
         dm: Datamodule with feature and annotation metadata.
 
     Returns:
