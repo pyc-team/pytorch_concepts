@@ -2,11 +2,11 @@
 A Custom Concept Layer
 ======================
 
-Every PyC layer extends ``BaseConceptLayer``: it takes concepts and/or
-embeddings as input and returns concepts. Subclassing it is all it takes to
-write a new one. The base class stores the input and output sizes, whether
-they are given as integers or as ``Annotations``; with annotations, the layer
-also knows the names of its output concepts and can label its outputs.
+Every PyC concept layer extends ``ConceptLayer``. It takes concepts and/or
+embeddings as input and returns concepts. A new layer is defined by subclassing
+it. The base class stores the input and output sizes, given as integers or as
+``Annotations``. With annotations, the layer also knows the names of its output
+concepts and can label its outputs.
 """
 
 # %%
@@ -22,7 +22,7 @@ seed_everything(42)
 # Defining the layer
 # ------------------
 # A linear map from the concatenated concepts and embeddings to new concepts.
-class LinearConceptEmbeddingToConcept(pyc.nn.BaseConceptLayer):
+class LinearConceptEmbeddingToConcept(pyc.nn.ConceptLayer):
     def __init__(self, in_concepts, in_embeddings, out_concepts):
         super().__init__(
             in_concepts=in_concepts,

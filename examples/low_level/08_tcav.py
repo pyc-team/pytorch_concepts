@@ -96,9 +96,10 @@ for concept, value in zip(concepts, probe_accuracy):
 # %%
 # TCAV scores and significance
 # ----------------------------
-# TCAV looks at the class examples: does the class logit grow when they move
-# towards a concept? The scores of 10 CAV fits are compared (Welch's t-test,
-# Bonferroni-corrected) against 10 fits on randomly permuted concept labels.
+# The TCAV score of a concept is the fraction of class examples whose class logit
+# increases when they move towards the concept. The scores of 10 CAV fits are
+# compared (Welch's t-test, Bonferroni-corrected) against 10 fits on randomly
+# permuted concept labels.
 class_examples = x_test[y_test[:, 0] == 1]
 scores, random_scores = [], []
 for run in range(10):

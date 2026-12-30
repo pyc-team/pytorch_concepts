@@ -5,8 +5,8 @@ Concept-based Memory Reasoner
 A Concept-based Memory Reasoner (CMR) predicts the task with a logic rule
 picked from a learned memory. The memory decodes, for every rule, the role each
 concept plays in it: positive literal, negative literal, or irrelevant. A
-selector weighs the rules per sample, and the task probability is the selected
-rules evaluated on the concept probabilities.
+selector weighs the rules per sample. The task probability is the weighted sum of
+the rules, evaluated on the concept probabilities.
 
 ``RuleMemory`` holds the rules and ``RuleConceptEmbeddingToConcept`` evaluates
 them. The same layer gives CMR's two task paths: at ``rec_weight=0`` a rule is

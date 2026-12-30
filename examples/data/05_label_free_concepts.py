@@ -2,24 +2,23 @@
 Label-Free Concepts
 ===================
 
-When a dataset has no concept labels, they can be generated:
+When a dataset has no concept labels, they can be generated in three steps:
 
-1. an LLM proposes a vocabulary of visual concepts, prompted with a few labeled
+1. an LLM proposes a set of visual concepts, prompted with a few labeled
    training images (``LLMConceptGenerator`` with ``LiteLLMBackend``);
 2. CLIP scores every image against every concept (``CLIPAnnotator``);
-3. the scores are calibrated into probabilities and uncertain annotations are
-   filtered out (``SigmoidCalibrator``, ``ThresholdAnnotationFilter``).
+3. the scores are mapped to [0, 1] with a sigmoid, and those below 0.5 are set
+   to zero (``SigmoidCalibrator``, ``ThresholdAnnotationFilter``).
 
 ``ConceptGenerationPipeline`` chains the three steps, and
 ``datamodule.generate_concepts`` attaches its output to the dataset, next to
-the native concepts. Here the vocabulary is generated from the training images
-only and annotated on all of them; the pipeline also accepts index lists or
-separate datasets per split. A concept bottleneck model is then trained to
-predict the native ``parity`` of Color-MNIST digits from the generated
-concepts.
+the native concepts. Here the concepts are generated from the training images
+only, and all images are annotated. A concept bottleneck model is then trained to
+predict the native ``parity`` of Color-MNIST digits from the generated concepts.
 
-Requires an API key for the LLM provider, e.g. ``export GEMINI_API_KEY=...``
-(``OPENAI_API_KEY`` for an ``openai/...`` model). MNIST (~60 MB) and CLIP are
+The LLM is a multimodal model served locally by Ollama, which must be running. To
+use another provider, set ``LLM`` to its LiteLLM model id and export its API key,
+e.g. ``OPENAI_API_KEY`` for an ``openai/...`` model. MNIST (~12 MB) and CLIP are
 downloaded on first run.
 
 References: Oikarinen et al., "Label-Free Concept Bottleneck Models", ICLR
@@ -58,9 +57,8 @@ from torch_concepts.nn import (
 
 seed_everything(0)
 
-# Get Ollamaa from https://ollama.com/
-# > ollama pull gemma4 (or your favourite LiteLLM model)
-# https://getdeploying.com/guides/local-gemma4
+# Install Ollama from https://ollama.com/ and run ``ollama pull gemma4:e4b``.
+# See also https://getdeploying.com/guides/local-gemma4
 LLM = "ollama_chat/gemma4:e4b"  # any LiteLLM model id
 
 # %%
@@ -80,10 +78,10 @@ dataset = datamodule.dataset
 # %%
 # The prompt
 # ----------
-# A few training images with their digit and color go to the LLM, which expands
-# them into a broader vocabulary. ``indices`` are the rows the pipeline allows
-# for concept discovery: here, the training split. Concepts that name the task
-# (parity, even, odd) are ruled out: they would hand the answer to the model.
+# The prompt contains four training images with their digit and color, and asks the
+# LLM for a broader set of concepts. ``indices`` are the ``generation_indices`` given
+# to the pipeline below, i.e. the training split. The prompt excludes concepts that
+# name the task (parity, even, odd), since they would reveal the label.
 def image_url(image):
     """Encode a (3, H, W) image for a multimodal prompt."""
     array = image.clamp(0, 1).mul(255).byte().permute(1, 2, 0).numpy()
@@ -122,7 +120,8 @@ def prompt(dataset, class_names=None, indices=None, **kwargs):
 # -----------------------
 # CLIP's similarities fall in a narrow range, with a different baseline for each
 # concept. ``standardize=True`` rescales each concept's scores to zero mean and
-# unit variance before the sigmoid, so the filter keeps above-average matches.
+# unit variance before the sigmoid. The filter then keeps the scores above the
+# average of each concept.
 pipeline = ConceptGenerationPipeline(
     generators=LLMConceptGenerator(
         llm=LiteLLMBackend(model=LLM, temperature=0.0, timeout=120.0),
@@ -154,14 +153,13 @@ print("generated concepts:", generated.annotations.labels)
 #
 # - ``"native"``: the dataset's own labels (digit, color, parity);
 # - ``"generated"``: one entry per pipeline output;
-# - ``"c"``: the target that models train on, a single source: the native
-#   concepts by default, or a generated one selected with ``use_as_gt=True``.
+# - ``"c"``: the target that models are trained on. It contains the native concepts
+#   by default, or one of the generated outputs with ``use_as_gt=True``.
 #
-# Here we want to play with a model that uses both: the generated concepts as its
-# concepts and the native ``parity`` as its task. So the two are joined into one source,
-# stored with ``set_generated_concepts`` (which replaces the generated sources)
-# and selected as the target. The datamodule reads its batches and its
-# ``annotations`` from the dataset, so nothing needs rebuilding.
+# The model below has the generated concepts as its concepts and the native
+# ``parity`` as its task. The two are therefore joined into one tensor, which
+# ``set_generated_concepts`` stores in the dataset in place of the previous generated
+# outputs and selects as the target.
 parity = dataset.native_concepts[["parity"]]
 dataset.set_generated_concepts(
     {"clip_and_parity": generated.union_with(parity)},
@@ -184,7 +182,7 @@ model = ConceptBottleneckModel(
     metrics=ConceptMetrics(
         annotations=datamodule.annotations,
         binary={"accuracy": BinaryAccuracy},
-        summary=False,  # parity only: the generated labels are soft, not 0/1
+        summary=False,  # accuracy on parity only: the generated labels are not 0/1
         per_concept=["parity"],
     ),
     optim_class=torch.optim.AdamW,

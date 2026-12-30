@@ -107,8 +107,9 @@ print(f"no knowledge:               task accuracy {task_accuracy(no_knowledge):.
 # %%
 # Evidence
 # --------
-# Observe one member of the plate, or the whole plate, by name. Evidence takes
-# plain tensors: ``.tensor`` unwraps the annotated labels.
+# Observe one member of the plate, or the whole plate, by name. The values are
+# plain tensors here (``.tensor`` drops the labels); an ``AnnotatedTensor`` is
+# also accepted and is read by label.
 on_c1 = {"input": x_test, "C1": c_test[["C1"]].tensor}
 on_both = {"input": x_test, "concepts": c_test.tensor}
 with torch.no_grad():

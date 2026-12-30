@@ -37,8 +37,8 @@ print("Genotype slice:", logits["genotype"].shape)  # one concept
 print("Smoking and cancer slice:", logits["smoking", "cancer"].shape)  # several concepts
 print("Binary concepts:", logits.binary().annotations.labels)  # all concepts of a type
 
-# Tensor methods and arithmetic keep the annotations; ``torch.*`` functions and
-# modules return plain tensors, so layers never see them.
+# Tensor methods and arithmetic keep the annotations. ``torch.*`` functions and
+# ``torch.nn`` modules return plain tensors.
 print("Sigmoid of logits:", type(logits.sigmoid() * 2).__name__, type(torch.sigmoid(logits)).__name__)
 # %%
 # Labels

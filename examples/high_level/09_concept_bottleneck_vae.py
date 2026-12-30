@@ -5,7 +5,7 @@ Concept Bottleneck VAE
 A concept bottleneck generative model runs the other way round from a CBM:
 ``z -> concepts -> image``. A latent ``z`` produces an embedding per concept,
 each concept is decoded from its embeddings, the embeddings are mixed by the
-concept probabilities (as in a CEM), and the image is decoded from the mixed
+concept values (as in a CEM), and the image is decoded from the mixed
 embeddings and the concepts. An encoder ``q(z | image)`` makes it a VAE,
 trained with variational inference on a reconstruction loss, a KL term and a
 concept loss.
@@ -13,7 +13,7 @@ concept loss.
 Because the image is generated *from* the concepts, setting them generates an
 image with the chosen digit and color.
 
-Data: Color-MNIST with the concepts ``digit`` and ``color``. MNIST (~60 MB) is
+Data: Color-MNIST with the concepts ``digit`` and ``color``. MNIST (~12 MB) is
 downloaded on first run; the images are saved as PNG files if matplotlib is
 installed.
 

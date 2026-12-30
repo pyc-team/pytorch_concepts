@@ -3,10 +3,9 @@ Markov Network
 ==============
 
 In an undirected model, variables are coupled by potentials instead of being
-linked by directed edges. 
-Here three binary neurons: ``N1`` and ``N2`` fire at random, and
-``N3`` computes ``N1 AND N2``, with 2.5% noise. A single potential over all
-three learns the gate.
+linked by directed edges. The example has three binary neurons: ``N1`` and
+``N2`` fire at random, and ``N3`` computes ``N1 AND N2``, with 2.5% noise. A
+single potential over all three learns the gate.
 
 The model is trained by **pseudo-likelihood**: each variable is predicted from
 all the others, ``p(N1 | N2, N3) * p(N2 | N1, N3) * p(N3 | N1, N2)``. Each factor is
@@ -85,21 +84,21 @@ for epoch in range(500):
 # %%
 # Queries
 # -------
-# First qurey: ``P(N3=1 | N1, N2)``
-# Second query: ``P(N1=1, N2=1 | N3=1)``
+# First query: ``P(N3=1 | N1, N2)``.
+# Second query: ``P(N1=1, N2=1 | N3=1)``.
 
-# First query using loopy BP
+# First query, with belief propagation
 Probs = engine(query={'N3':torch.Tensor([1,1,1,1])}, evidence={"N1":torch.Tensor([0,0,1,1]), "N2":torch.Tensor([0,1,0,1])}).probabilities
 Probs = [x.item() for x in list(Probs)]
 print("P(N3 | N1, N2)", Probs)
 
-# Second query using BP. This engine cannot estimate conditionals with multiple variables in the query.
-# Therefore, we apply the chain rule.
+# Second query. ``BeliefPropagation`` takes a single query variable, so the joint
+# is computed with the chain rule: P(N1 | N3) * P(N2 | N1, N3).
 p_N1_given_N3 = engine(query={'N1':torch.Tensor([1])}, evidence={"N3":torch.Tensor([1])}).probabilities.item()
 p_N2_given_N3_N1 = engine(query={'N2':torch.Tensor([1])}, evidence={"N3":torch.Tensor([1]),'N1':torch.Tensor([1])}).probabilities.item()
-print("P(N1=1, N2=2 | N3=1)", p_N1_given_N3 * p_N2_given_N3_N1)
+print("P(N1=1, N2=1 | N3=1)", p_N1_given_N3 * p_N2_given_N3_N1)
 
-# Now the variable elimination engine
+# The same queries by variable elimination, which takes several query variables
 engine = PgmpyVariableElimination(model)
 
 # First query
@@ -109,7 +108,7 @@ print("P(N3 | N1, N2)", Probs)
 
 # Second query
 Probs = engine(query={'N1':torch.Tensor([1]), 'N2':torch.Tensor([1])}, evidence={"N3":torch.Tensor([1])}).probabilities.item()
-print("P(N1=1, N2=2 | N3=1)", Probs)
+print("P(N1=1, N2=1 | N3=1)", Probs)
 
 
 # %%

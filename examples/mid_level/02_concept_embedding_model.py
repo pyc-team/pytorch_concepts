@@ -103,8 +103,9 @@ test_engine = DeterministicInference(model)
 # %%
 # Training
 # --------
-# With ``p_int=0.5``, each predicted concept is replaced by its target half of
-# the time (random interventions, as in the CEM paper). The targets come with
+# With ``p_int=0.5``, the predicted concepts of a sample are replaced by their
+# targets half of the time (random interventions, as in the CEM paper; the two
+# concepts are one plate, so they are replaced together). The targets come with
 # the query, as ``{name: target}``: a list of names carries none.
 optimizer = torch.optim.AdamW(model.parameters(), lr=0.01)
 loss_fn = torch.nn.BCEWithLogitsLoss()

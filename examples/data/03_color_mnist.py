@@ -13,7 +13,7 @@ How the color is assigned decides what a model can learn from it:
   shortcut into a distribution shift.
 
 The statistic ``P(red | digit < 5)`` tells them apart: 0.5 without a shortcut,
-1.0 with it, and 0.0 where the test coloring reverses it. MNIST (~60 MB) is
+1.0 with it, and 0.0 where the test coloring reverses it. MNIST (~12 MB) is
 downloaded on first run.
 """
 

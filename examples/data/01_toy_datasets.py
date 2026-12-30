@@ -7,12 +7,13 @@ first use and cached in the PyC cache (``~/.cache/pyc``). Each one holds input
 features, concept labels (the tasks are stored as concepts too) and a graph
 over the concepts.
 
-- ``ToyDataset``: ``xor``, ``trigonometry`` and ``dot``, where a task is
-  computed from two or three concepts, and ``checkmark``, whose concepts follow
-  a small causal graph.
+- ``ToyDataset``: ``xor``, where the task is computed from two concepts;
+  ``trigonometry`` and ``dot``, where the task and the concepts depend on the same
+  hidden variables, and the concepts alone do not determine the task; and
+  ``checkmark``, whose concepts follow a small causal graph.
 - ``CompletenessDataset``: a task generated from concepts, some of which can be
-  hidden from the model, to study what happens when the concepts are not
-  enough to explain the task. It is generated in memory, not cached.
+  hidden from the model, to study the case in which the concepts are not
+  sufficient to predict the task. It is generated in memory and not cached.
 """
 
 # %%
@@ -34,8 +35,9 @@ for name in ["xor", "trigonometry", "dot", "checkmark"]:
 # %%
 # Incomplete concepts
 # -------------------
-# Ten concepts generate the task, but only seven of them are given. The hidden
-# ones carry 30% of the task; the best accuracy from the given ones shows the cost.
+# The task is generated from ten concepts, of which only seven are given. The other
+# three account for 30% of the variance of the score that determines the task.
+# ``bayes_accuracy`` estimates the best accuracy achievable from the given concepts.
 dataset = CompletenessDataset(n_gen=1000, n_concepts=10, observed_fraction=0.7, hidden_importance=0.3)
 print("completeness")
 print(f"  inputs:   {tuple(dataset.input_data.shape)}")
