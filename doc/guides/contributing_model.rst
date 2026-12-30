@@ -486,7 +486,7 @@ pass, Lightning training, concept queries — is inherited.
 
    Add a test in ``tests/`` that constructs your model, runs a forward pass, and
    checks the output shapes. Mirror the existing tests in
-   ``tests/test_high_level.py`` for the expected structure.
+   ``tests/nn/modules/high/models/test_cbm.py`` for the expected structure.
 
 
 Next Steps

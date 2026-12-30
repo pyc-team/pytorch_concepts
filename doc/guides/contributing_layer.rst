@@ -119,9 +119,9 @@ Expand each block below for a step-by-step walkthrough.
        layer = NormedConceptToConcept(in_concepts=5, out_concepts=2)
        out = layer(concepts=torch.randn(8, 5))   # (8, 2)
 
-       # Annotations — output is an AnnotatedTensor
-       layer = NormedConceptToConcept(in_concepts=annotations, out_concepts=2)
-       out = layer(concepts=torch.randn(8, 5))   # AnnotatedTensor (8, 2)
+       # Annotations for out_concepts — output is an AnnotatedTensor
+       layer = NormedConceptToConcept(in_concepts=5, out_concepts=annotations)
+       out = layer(concepts=torch.randn(8, 5))   # AnnotatedTensor (8, 5)
        print(out["genotype"])                    # slice by name
 
 
@@ -144,18 +144,13 @@ Expand each block below for a step-by-step walkthrough.
        class TypeAwareConceptLayer(BaseConceptLayer):
            def __init__(self, in_concepts: Annotations, out_concepts: int):
                super().__init__(in_concepts=in_concepts, out_concepts=out_concepts)
-               # Build one head per concept type
-               binary_size = sum(
-                   c for c, t in zip(in_concepts.cardinalities, in_concepts.types)
-                   if t == "binary"
-               )
-               self.binary_head = nn.Linear(binary_size, out_concepts)
+               # Build one head per concept type, from the columns of that type
+               self.binary_idx = in_concepts.type_groups["binary"]["logits_idx"]
+               self.binary_head = nn.Linear(len(self.binary_idx), out_concepts)
                # ... other heads
 
            def forward(self, concepts: torch.Tensor) -> torch.Tensor:
-               ann: Annotations = self.in_concepts
-               binary = concepts[:, [i for i, t in enumerate(ann.types) if t == "binary"]]
-               return self.binary_head(binary)
+               return self.binary_head(concepts[:, self.binary_idx])
 
     :class:`~torch_concepts.nn.MixConceptEmbeddingToConcept` is the canonical example —
     it requires ``Annotations`` for ``in_concepts`` so it can split columns by cardinality

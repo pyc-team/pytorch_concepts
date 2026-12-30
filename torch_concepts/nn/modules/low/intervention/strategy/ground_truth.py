@@ -11,7 +11,9 @@ class GroundTruthIntervention(ConceptInterventionStrategy):
     concept values based on a binary mask.
 
     Args:
-        ground_truth: Ground truth concept values of shape (batch_size, n_concepts).
+        ground_truth: Ground truth concept values of shape (batch_size, n_concepts),
+            on the scale of the layer output. For a layer that outputs logits, convert
+            0/1 labels with ``torch.logit(labels, eps=1e-6)``.
     """
 
     def __init__(self, ground_truth: torch.Tensor):

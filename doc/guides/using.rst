@@ -32,6 +32,14 @@ Three Levels of Control and Abstraction
 |pyc_logo| PyC exposes **three API levels**. They share the same primitives but offer
 increasing amounts of abstraction, and they build on top of one another.
 
+.. image:: /_static/img/pyc_software_stack.png
+   :alt: PyC software stack. The low-level API (annotations, annotated tensors, layers, interventions,
+         losses) supports the mid-level API (probabilistic graphical models and inference), which
+         supports the high-level API (out-of-the-box models and datasets). PyC builds on PyTorch,
+         Pyro, pgmpy and PyTorch Lightning.
+   :align: center
+   :width: 100%
+
 .. grid:: 1 1 3 3
     :margin: 3 0 0 0
     :gutter: 2
@@ -103,7 +111,7 @@ increasing amounts of abstraction, and they build on top of one another.
 
         **Best for:** implementing a new model, or designing its objective.
 
-    .. grid-item-card::  :octicon:`workflow;1em;sd-text-primary` Concept Generation
+    .. grid-item-card::  :octicon:`light-bulb;1em;sd-text-primary` Concept Generation
         :link: using_generation
         :link-type: doc
         :shadow: lg

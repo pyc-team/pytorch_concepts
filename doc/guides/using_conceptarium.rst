@@ -116,17 +116,23 @@ Detailed Guides
    
    **Basic Usage**
    
-   Run a single experiment with default configuration:
+   Run a single experiment by giving one dataset and one model:
+   
+   .. code-block:: bash
+   
+      python run_experiment.py dataset=celeba model=cbm
+   
+   Run every combination in the default sweep file, ``conf/sweep.yaml``:
    
    .. code-block:: bash
    
       python run_experiment.py
    
-   Run a sweep over multiple configurations:
+   Run another sweep file, for example ``conf/sweep_blackbox.yaml``:
    
    .. code-block:: bash
    
-      python run_experiment.py --config-name sweep
+      python run_experiment.py --config-name sweep_blackbox
    
    Override parameters from command line:
    
@@ -314,27 +320,22 @@ Detailed Guides
       defaults:
         - _commons
         - _self_
-   
-      _target_: torch_concepts.data.datamodules.CUBDataModule
-      
+
       name: cub
-      
-      # Backbone for feature extraction
+
+      datamodule:
+        _target_: torch_concepts.data.datamodules.cub.CUBDataModule
+        image_size: 224
+        splitter:                      # use the official train/val/test split
+          _target_: torch_concepts.data.splitters.native.NativeSplitter
+        label_descriptions: null       # optional {concept name: description}
+
+      default_task_names: [class]
+
       backbone:
-        _target_: torchvision.models.resnet18
-        pretrained: true
-      
-      precompute_embs: true  # Precompute features to speed up training
-      
-      # Task variables to predict
-      default_task_names: [bird_species]
-      
-      # Concept descriptions (optional, for interpretability)
-      label_descriptions:
-        - has_wing_color::blue: Wing color is blue
-        - has_upperparts_color::blue: Upperparts color is blue
-        - has_breast_pattern::solid: Breast pattern is solid
-        - has_back_color::brown: Back color is brown
+        _target_: torch_concepts.backbone.ImageBackbone
+        name: resnet50
+        freeze: True
    
    **Example - CelebA Dataset**
    
@@ -345,25 +346,24 @@ Detailed Guides
         - _commons
         - _self_
    
-      _target_: torch_concepts.data.datamodules.CelebADataModule
-      
       name: celeba
       
-      backbone:
-        _target_: torchvision.models.resnet18
-        pretrained: true
-      
-      precompute_embs: true
+      datamodule:
+        _target_: torch_concepts.data.datamodules.celeba.CelebADataModule
+        splitter:
+          _target_: torch_concepts.data.splitters.native.NativeSplitter
+        label_descriptions: null
       
       # Predict attractiveness from facial attributes
       default_task_names: [Attractive]
       
-      label_descriptions:
-        - Smiling: Person is smiling
-        - Male: Person is male
-        - Young: Person is young
-        - Eyeglasses: Person wears eyeglasses
-        - Attractive: Person is attractive
+      backbone:
+        _target_: torch_concepts.backbone.ImageBackbone
+        name: resnet50
+        freeze: True
+   
+   Backbone embeddings are computed once and cached. This is controlled by
+   ``precompute_embeddings`` in ``conf/_default.yaml`` (``True`` by default).
    
    **Common Dataset Parameters**
    
@@ -371,15 +371,16 @@ Detailed Guides
    
    .. code-block:: yaml
    
-      batch_size: 256          # Training batch size
-      val_size: 0.15           # Validation split fraction
-      test_size: 0.15          # Test split fraction
-      num_workers: 4           # DataLoader workers
-      pin_memory: true         # Pin memory for GPU
+      datamodule:
+        batch_size: 512          # Training batch size
+        seed: ${seed}            # Seed of the train/val/test split
+        val_size: 0.1            # Validation split fraction
+        test_size: 0.2           # Test split fraction
+        max_samples: null        # null = use all samples
+        concept_subset: null     # null = use all concepts
+        scalers: null            # Scalers fitted on the training split
       
-      # Optional: Subsample concepts
-      concept_subset: null     # null = use all concepts
-      # concept_subset: [concept1, concept2, concept3]
+      backbone: null
    
    **Overriding Dataset Parameters**
    
@@ -388,13 +389,13 @@ Detailed Guides
    .. code-block:: bash
    
       # Change batch size
-      python run_experiment.py dataset.batch_size=512
+      python run_experiment.py dataset.datamodule.batch_size=256
       
-      # Use only specific concepts
-      python run_experiment.py dataset.concept_subset=[has_wing_color::blue,has_back_color::brown]
+      # Use only specific concepts (keep the task among them)
+      python run_experiment.py dataset=celeba 'dataset.datamodule.concept_subset=[Smiling,Young,Attractive]'
       
       # Change validation split
-      python run_experiment.py dataset.val_size=0.2
+      python run_experiment.py dataset.datamodule.val_size=0.2
    
    In a custom sweep file:
    
@@ -406,8 +407,9 @@ Detailed Guides
         - _self_
       
       dataset:
-        batch_size: 512
-        val_size: 0.2
+        datamodule:
+          batch_size: 256
+          val_size: 0.2
 
 .. dropdown:: Working with Models
    :icon: cpu
@@ -526,24 +528,22 @@ Detailed Guides
    .. code-block:: yaml
    
       # conf/metrics/standard.yaml
-      discrete:
-        binary:
-          accuracy:
-            path: torchmetrics.classification.BinaryAccuracy
-            kwargs: {}
-        categorical:
-          accuracy:
-            path: torchmetrics.classification.MulticlassAccuracy
-            kwargs:
-              average: micro
+      _target_: torch_concepts.nn.ConceptMetrics
       
+      summary: true        # Metrics over all concepts of a type
+      per_concept: true    # Metrics of each concept: true, false or a list of names
+      
+      binary:
+        accuracy:
+          _target_: torchmetrics.classification.BinaryAccuracy
+      categorical:
+        accuracy:          # A (class, arguments) pair: the number of classes is added per concept
+          - _target_: hydra.utils.get_class
+            path: torchmetrics.classification.MulticlassAccuracy
+          - average: micro
       continuous:
-        mae:
-          path: torchmetrics.regression.MeanAbsoluteError
-          kwargs: {}
         mse:
-          path: torchmetrics.regression.MeanSquaredError
-          kwargs: {}
+          _target_: torchmetrics.MeanSquaredError
    
    **Overriding Model Parameters**
    
@@ -589,13 +589,8 @@ Detailed Guides
    
    **Single Experiment**
    
-   Run with default configuration:
-   
-   .. code-block:: bash
-   
-      python run_experiment.py
-   
-   Specify dataset and model:
+   Specify one dataset and one model. Without them, ``run_experiment.py`` runs every
+   combination listed in ``conf/sweep.yaml``:
    
    .. code-block:: bash
    
@@ -717,13 +712,8 @@ Detailed Guides
                   │   │   ├── hydra.yaml          # Hydra settings
                   │   │   └── overrides.yaml      # CLI overrides
                   │   ├── checkpoints/            # Model checkpoints
-                  │   │   ├── best.ckpt           # Best model
-                  │   │   └── last.ckpt           # Last epoch
-                  │   ├── logs/                   # Training logs
-                  │   │   └── version_0/
-                  │   │       ├── events.out.tfevents  # TensorBoard
-                  │   │       └── hparams.yaml    # Hyperparameters
-                  │   └── run.log                 # Console output
+                  │   │   └── epoch=12-step=338.ckpt  # Best model
+                  │   └── my_experiment.log       # Console output
                   ├── 1/                          # Second run
                   ├── 2/                          # Third run
                   └── multirun.yaml               # Sweep configuration
@@ -732,10 +722,11 @@ Detailed Guides
    
    Each run directory contains:
    
-   - **Checkpoints**: ``checkpoints/best.ckpt`` - Best model based on validation metric
-   - **Logs**: ``logs/version_0/`` - TensorBoard logs
+   - **Checkpoints**: ``checkpoints/epoch=<epoch>-step=<step>.ckpt`` - Best model based on validation metric
    - **Configuration**: ``.hydra/config.yaml`` - Full configuration used for this run
-   - **Console output**: ``run.log`` - All printed output
+   - **Console output**: ``<hydra.job.name>.log`` - Messages logged during the run
+
+   Training curves are only saved when the W&B logger is enabled (see below).
    
    Load a checkpoint: rebuild the model from the run's ``.hydra/config.yaml`` the way
    ``run_experiment.py`` does (datamodule, backbone, then ``cfg.model.model_cls``), and
@@ -743,9 +734,12 @@ Detailed Guides
 
    .. code-block:: python
 
+      from pathlib import Path
       import torch
 
-      checkpoint = torch.load(f'{run_dir}/checkpoints/best.ckpt', weights_only=False)
+      run_dir = Path("outputs/multirun/2025-11-27/14-30-15_my_experiment/0")   # your run
+      checkpoint_path = next((run_dir / "checkpoints").glob("epoch=*.ckpt"))
+      checkpoint = torch.load(checkpoint_path, weights_only=False)
       model.load_state_dict(checkpoint['state_dict'])
       model.eval()
    
@@ -776,17 +770,15 @@ Detailed Guides
    
          defaults:
            - _commons
-           - loss: _default
-           - metrics: _default
            - _self_
          
-         _target_: torch_concepts.nn.MyModel
-         
-         task_names: ${dataset.default_task_names}
-         
-         # Model-specific parameters
-         my_param: 42
-         another_param: hello
+         model_cls:
+           _target_: torch_concepts.nn.MyModel
+           task_names: ${dataset.default_task_names}
+           
+           # Model-specific parameters
+           my_param: 42
+           another_param: hello
    
    3. **Run experiments**:
    
@@ -806,23 +798,22 @@ Detailed Guides
            - _commons
            - _self_
          
-         _target_: my_package.MyDataModule
-         
          name: my_dataset
          
-         # Backbone (if needed)
-         backbone:
-           _target_: torchvision.models.resnet18
-           pretrained: true
-         
-         precompute_embs: false
+         datamodule:
+           _target_: my_package.MyDataModule
+           
+           # Dataset-specific parameters
+           root: /path/to/data
          
          # Default tasks
          default_task_names: [my_task]
          
-         # Dataset-specific parameters
-         data_path: /path/to/data
-         preprocess: true
+         # Backbone (if needed)
+         backbone:
+           _target_: torch_concepts.backbone.ImageBackbone
+           name: resnet50
+           freeze: True
    
    3. **Run experiments**:
    
@@ -848,6 +839,7 @@ Detailed Guides
       
       concept_weight: 0.5
       task_weight: 1.0
+      task_names: ${dataset.default_task_names}
    
    Use it:
    
@@ -922,7 +914,7 @@ Detailed Guides
    
          hydra:
            job:
-             name: ${model._target_}_${dataset.name}_seed${seed}
+             name: ${dataset.name}_seed${seed}
    
    2. **Keep Configs Small**
       
@@ -978,35 +970,35 @@ Detailed Guides
    
    **Experiments running slowly**
    
-   - Enable feature precomputation: ``dataset.precompute_embs=true``
-   - Increase batch size: ``dataset.batch_size=512``
-   - Use more workers: ``dataset.num_workers=8``
+   - Enable feature precomputation: ``precompute_embeddings=true`` (the default)
+   - Increase batch size: ``dataset.datamodule.batch_size=1024``
+   - Use more workers: ``+dataset.datamodule.workers=8``
    
    **Out of memory**
    
-   - Reduce batch size: ``dataset.batch_size=128``
+   - Reduce batch size: ``dataset.datamodule.batch_size=128``
    - Reduce model size: ``model.latent_encoder.hidden_size=64``
    - Enable gradient checkpointing (model-specific)
    
    **Debugging**
    
-   Check resolved configuration:
+   Print the configuration without running:
    
    .. code-block:: bash
    
       python run_experiment.py --cfg job
    
-   Print config without running:
+   Include Hydra's own settings:
    
    .. code-block:: bash
    
       python run_experiment.py --cfg all
    
-   Validate configuration:
+   Print it with all ``${...}`` references resolved:
    
    .. code-block:: bash
    
-      python run_experiment.py --resolve
+      python run_experiment.py --cfg job --resolve
 
 
 See Also

@@ -25,7 +25,7 @@ entry point if you think in terms of probabilistic or causal models.
 A mid-level model is assembled from four building blocks:
 
 - **Variables** — the random variables (concepts, embeddings) that make up the model.
-- **Factors** — conditional distributions or potential functions wiring variable together.
+- **Factors** — conditional distributions or potential functions wiring variables together.
 - **ProbabilisticModel** — the container that collects variables and factors into a PGM.
 - **Inference** — engines that answer queries over the model.
 
@@ -83,10 +83,11 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     relationship (conditional distributions for directed graphs, potential functions for
     undirected ones, etc.).
 
-    Currently, the only implemented factor is :class:`~torch_concepts.nn.ParametricCPD` — a
-    **conditional probability distribution** ``p(variable | parents)`` parameterised by a
-    |pyc_logo| PyC or |pytorch_logo| PyTorch module. Support for undirected factors (potentials)
-    is planned for the near future.
+    :class:`~torch_concepts.nn.ParametricCPD` is a **conditional probability distribution**
+    ``p(variable | parents)`` parameterised by a |pyc_logo| PyC or |pytorch_logo| PyTorch module.
+    :class:`~torch_concepts.nn.ParametricPotential` is its undirected counterpart, a potential
+    function over a set of variables. This guide focuses on CPDs, while
+    potentials are covered in the :doc:`Markov network example </auto_examples/mid_level/07_markov_network>`.
 
     Each ``ParametricCPD`` names its distribution — a ``torch.distributions`` class that can
     describe its variable's type, such as ``Bernoulli`` for a binary variable or
@@ -171,8 +172,9 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     :icon: package
 
     :class:`~torch_concepts.nn.ProbabilisticModel` is the abstract base for probabilistic graphical
-    models. The concrete class you instantiate is :class:`~torch_concepts.nn.BayesianNetwork`, a
-    directed model that wires a list of variables to a list of factors (one factor per variable).
+    models. For a directed model, instantiate :class:`~torch_concepts.nn.BayesianNetwork`, which
+    wires a list of variables to a list of factors (one factor per variable). For an undirected
+    one, use :class:`~torch_concepts.nn.MarkovNetwork`.
 
     .. code-block:: python
 
@@ -188,23 +190,39 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     :icon: telescope
 
     An inference engine answers queries of the form *"give me these variables, given this
-    evidence"* via ``engine.query(query, evidence)``. |pyc_logo| PyC ships several engines:
+    evidence"* via ``engine.query(query, evidence)``. |pyc_logo| PyC provides two families of
+    engines, which differ in how they treat evidence.
+
+    *Forward engines* evaluate the factors in topological order. Evidence on a variable affects only
+    its descendants and is not propagated to its ancestors, which corresponds to an intervention
+    ``do(variable = value)``.
 
     - :class:`~torch_concepts.nn.DeterministicInference` — propagates distribution parameters in
       topological order (a standard deep-learning forward pass). Use this for training and
       point predictions.
+    - :class:`~torch_concepts.nn.IndependentInference` — deterministic inference with teacher forcing always enabled.
     - :class:`~torch_concepts.nn.AncestralSamplingInference` — draws a (reparameterised) sample per
       variable in topological order.
+    - :class:`~torch_concepts.nn.MAPForwardInference` — propagates the most likely value of each
+      variable. This engine is intended for evaluation only.
+
+    *Conditioning engines* compute ``P(query | evidence)``, so evidence on a variable also updates the
+    distribution of its ancestors.
+
     - :class:`~torch_concepts.nn.BeliefPropagation` — differentiable sum-product marginals over any
       factor graph (directed, undirected or mixed). Exact on trees, the standard approximation with
       loops. This is the engine to *train* an undirected model with.
     - :class:`~torch_concepts.nn.PgmpyVariableElimination` — **exact** marginals on any factor
       graph, via pgmpy. Evaluation only: it exports a static table per observation, so it carries
       no gradients.
-    - :class:`~torch_concepts.nn.ForwardInference`, :class:`~torch_concepts.nn.IndependentInference`,
-      :class:`~torch_concepts.nn.RejectionSampling`, :class:`~torch_concepts.nn.ImportanceSampling`,
-      and the Pyro-backed :class:`~torch_concepts.nn.VariationalInference` provide further
-      probabilistic alternatives.
+    - :class:`~torch_concepts.nn.RejectionSampling`, :class:`~torch_concepts.nn.ImportanceSampling`
+      and the Pyro-backed :class:`~torch_concepts.nn.VariationalInference` — approximate
+      alternatives.
+
+    Conditioning and intervening are equivalent when evidence is given only on variables without
+    parents, such as the model input. The examples
+    :doc:`Seeing versus Doing </auto_examples/mid_level/04_causal_effects>` and
+    :doc:`Inference Engines </auto_examples/mid_level/06_inference_engines>` compare them.
 
     ``query`` accepts a **list** of variable names (predict them) or a **dict** mapping names to
     ground-truth values, which can be used to do teacher forcing by certain inference strategies; unlike
@@ -216,6 +234,7 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
 
     .. code-block:: python
 
+       import torch
        from torch_concepts.nn import DeterministicInference
 
        inference = DeterministicInference(model)
@@ -231,7 +250,10 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
     :icon: rocket
 
     The blocks above assemble into a full CBM. During training, pass observed concept and task
-    values as the query dict — they are clamped as evidence for teacher forcing:
+    values as the query dict. :class:`~torch_concepts.nn.IndependentInference` then computes the
+    task from the observed concepts instead of the predicted ones (teacher forcing). In
+    ``DeterministicInference``, teacher forcing is applied with probability ``p_int``, which defaults
+    to ``0``:
 
     .. code-block:: python
 
@@ -241,7 +263,7 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
        from torch_concepts.distributions import Delta
        from torch_concepts.nn import (
            LinearEmbeddingToConcept, LinearConceptToConcept,
-           ParametricCPD, BayesianNetwork, DeterministicInference, LearnablePrior,
+           ParametricCPD, BayesianNetwork, IndependentInference, LearnablePrior,
        )
 
        x_var = EmbeddingVariable("x", size=16)
@@ -252,15 +274,15 @@ Concept Bottleneck Model ``input → latent → concepts → task`` as a probabi
            variables=[x_var, *c_var, y_var],
            factors=[
                ParametricCPD(x_var, Delta, parents=[], parametrization=LearnablePrior(size=1)),
-               ParametricCPD(c_var, Bernoulli, parents=[x_var],
-                             parametrization={'logits': LinearEmbeddingToConcept(16, out_concepts=1)}),
+               *ParametricCPD(c_var, Bernoulli, parents=[x_var],   # one CPD per concept
+                              parametrization={'logits': LinearEmbeddingToConcept(16, out_concepts=1)}),
                ParametricCPD(y_var, Bernoulli, parents=[*c_var],
                              parametrization={'logits': LinearConceptToConcept(2, out_concepts=1)}),
            ],
        )
-       inference = DeterministicInference(model)
+       inference = IndependentInference(model)
 
-       # At training time, pass observed labels as query to clamp them as evidence
+       # At training time, pass the observed labels in the query for teacher forcing
        x = torch.randn(32, 16)
        c_true = torch.randint(0, 2, (32, 2)).float()
        y_true = torch.randint(0, 2, (32, 1)).float()

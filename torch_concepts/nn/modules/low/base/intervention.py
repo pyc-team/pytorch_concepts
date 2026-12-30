@@ -541,6 +541,7 @@ def intervention(
     Args:
         target: Layer, probabilistic model, high-level model, or InterventionModule.
         intervention_strategy: Computes the new values of the intervened outputs.
+            They replace the output of the layer and must be on the same scale, e.g. logits.
         out_concepts_to_intervene_on: Outputs that may be intervened on (see above).
         intervention_policy: Scores the outputs; the lowest are intervened on first,
             up to ``quantile`` of them. Defaults to :class:`UniformPolicy`, which with
@@ -561,7 +562,7 @@ def intervention(
 
         On a probabilistic or high-level model, name the concept instead::
 
-            with intervention(model, DoIntervention(1.0), ["c1"]):
+            with intervention(model, DoIntervention(10.0), ["c1"]):  # logit: c1 is true
                 out = model(query=["c1", "y"], input=x)
     """
     if isinstance(target, InterventionModule):

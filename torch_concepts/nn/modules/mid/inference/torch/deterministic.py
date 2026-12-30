@@ -14,10 +14,15 @@ from .utils import propagated_value
 
 
 class DeterministicInference(ForwardInference):
-    """Forward inference engine that returns MAP (deterministic) estimates.
+    """Forward inference engine that propagates distribution parameters.
 
-    All continuous variables are evaluated at their distribution mean; discrete
-    variables use the mode.  No sampling is performed.
+    Each variable passes its primary parameter on to its children: a discrete
+    variable its probabilities, a continuous one its location (e.g. a Normal's
+    ``loc``).  No sampling is performed.  To propagate the most likely value of
+    each variable instead, use :class:`MAPForwardInference`.
+
+    Evidence on a variable changes only its descendants, never its parents; to
+    condition on it, use e.g. :class:`BeliefPropagation`.
 
     Parameters
     ----------
@@ -27,9 +32,9 @@ class DeterministicInference(ForwardInference):
         Teacher-forcing probability used when a query variable has a known
         ground-truth value.  Defaults to ``0.0`` (never teacher-force).
     parallelize_levels : bool
-        Evaluate conditionally independent variables in the same topological
-        level concurrently (see :meth:`ForwardInference.predict_level`).
-        Defaults to ``False``.
+        Dispatch the variables of a topological level with ``torch.jit.fork``,
+        which currently gives no speed-up (see
+        :meth:`ForwardInference.predict_level`).  Defaults to ``False``.
     activations : dict, optional
         ``{variable name: callable}`` overriding the default activation that
         maps a ``logits``-parametrized variable to its primary parameter before

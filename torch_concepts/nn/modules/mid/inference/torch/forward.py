@@ -58,10 +58,8 @@ class ForwardInference(TorchBaseInference, ABC):
     annealing_rate : float, optional
         Decay rate consumed by the built-in ``annealing`` schedules.
     parallelize_levels : bool, optional
-        Evaluate the conditionally independent variables of one topological
-        level concurrently via ``torch.jit.fork``. For a stochastic engine this
-        makes the RNG draw order non-deterministic, trading reproducibility for
-        speed.
+        Dispatch the variables of one topological level with ``torch.jit.fork``.
+        This currently gives no speed-up; see :meth:`predict_level`.
 
     Raises
     ------
@@ -96,7 +94,7 @@ class ForwardInference(TorchBaseInference, ABC):
         )
         self._require_directed()
         # When True, variables in the same topological level (conditionally
-        # independent given the previous levels) are evaluated concurrently.
+        # independent given the previous levels) go through torch.jit.fork.
         self.parallelize_levels = bool(parallelize_levels)
         # Memoized required-variable sets, keyed by the (query, evidence) name
         # signature. The DAG is immutable, so a given signature always yields
@@ -265,10 +263,10 @@ class ForwardInference(TorchBaseInference, ABC):
         plate members (precomputed once per query).
 
         When :attr:`parallelize_levels` is enabled and the level holds more than
-        one variable, each call is dispatched with :func:`torch.jit.fork` (real
-        interop-thread parallelism, autograd-aware); otherwise they run
-        sequentially. For a stochastic engine the per-thread RNG order is not
-        deterministic, so parallelism trades reproducibility for speed.
+        one variable, each call is dispatched with :func:`torch.jit.fork`.
+        Outside TorchScript, ``fork`` runs each call synchronously on the calling
+        thread, so the results and the running time are those of the sequential
+        path.
         """
         if not self.parallelize_levels or len(level) == 1:
             return [

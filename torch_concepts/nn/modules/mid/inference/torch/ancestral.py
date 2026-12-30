@@ -47,10 +47,9 @@ class AncestralSamplingInference(ForwardInference):
         the draw does not depend on how the model was written. Not differentiable;
         defaults to ``False``.
     parallelize_levels : bool
-        Evaluate conditionally independent variables in the same topological
-        level concurrently (see :meth:`ForwardInference.predict_level`). Because
-        sampling consumes the global RNG, enabling this makes the draw order
-        across a level non-deterministic. Defaults to ``False``.
+        Dispatch the variables of a topological level with ``torch.jit.fork``,
+        which currently gives no speed-up (see
+        :meth:`ForwardInference.predict_level`). Defaults to ``False``.
     """
 
     name = "AncestralSamplingInference"

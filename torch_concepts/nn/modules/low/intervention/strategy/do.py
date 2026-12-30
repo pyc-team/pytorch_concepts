@@ -9,7 +9,8 @@ class DoIntervention(ConceptInterventionStrategy):
 
     Args:
         constants: A scalar, one value per output (shape ``[F]``), or any shape
-            that broadcasts to the layer output ``[..., F]``.
+            that broadcasts to the layer output ``[..., F]``. Values must be on
+            the scale of that output, e.g. logits.
 
     Example:
         >>> import torch
