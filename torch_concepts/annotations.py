@@ -466,7 +466,12 @@ class Annotations:
             >>> ann = Annotations(labels=['color', 'shape', 'size'], cardinalities=[3, 2, 1])
             >>> ann.concept_slices['color']
             slice(0, 3, None)
+
+        Raises:
+            ValueError: If some labels are repeated.
         """
+        if len(set(self.labels)) != len(self.labels):
+            raise ValueError("Columns cannot be selected by name: some labels are repeated.")
         cum = self.cumulative_cardinalities
         return {name: slice(cum[i], cum[i+1])
                 for i, name in enumerate(self.labels)}

@@ -45,8 +45,8 @@ class AnnotatedTensor:
       the annotation and return a plain tensor.
 
       Reordering the columns by position (``t[:, [1, 0]]``, ``t.flip(-1)``)
-      leaves the labels in their original order. Reorder by name instead:
-      ``t["dog", "cat"]``. Only the sizes are compared, so the labels are also
+      also drops the annotation. Reorder by name instead:
+      ``t["dog", "cat"]``. Otherwise only the sizes are compared: the labels are
       kept if the columns are combined and their number does not change, e.g.
       ``t @ weight`` with a square ``weight``, or ``t.sum(-1)`` if the batch size
       equals the number of columns.
@@ -225,7 +225,10 @@ class AnnotatedTensor:
             return self._wrap_resolved(self._annotations.resolve(key))
 
         # Regular tensor indexing; re-wrap if the annotated axis is unchanged
-        return self._wrap(self._data[key])
+        result = self._data[key]
+        if not isinstance(key, tuple) and result.dim() == self._data.dim() > 1:
+            return self._wrap(result)  # only rows were selected
+        return self._wrap_moved(result)
 
     def _wrap_resolved(self, resolved) -> 'AnnotatedTensor':
         """Build the sub-tensor for a ``(selector, sub_annotations)`` from ``resolve``."""
@@ -465,11 +468,12 @@ class AnnotatedTensor:
     # Transparent tensor proxy                                             #
     # ------------------------------------------------------------------ #
 
-    #: Methods that reorder axes without changing rank. They keep the annotation
+    #: Methods that reorder axes or columns. They keep the annotation
     #: only when the annotated axis stays put; ``_wrap`` sees only shapes and
     #: cannot make that call, so these route through :meth:`_wrap_moved`.
     _AXIS_MOVERS = frozenset(
-        {"transpose", "swapaxes", "swapdims", "permute", "movedim", "moveaxis"}
+        {"transpose", "swapaxes", "swapdims", "permute", "movedim", "moveaxis", "t",
+         "select", "flip", "fliplr", "roll", "rot90", "index_select", "gather", "take_along_dim"}
     )
 
     def __getattr__(self, name: str):
@@ -496,20 +500,23 @@ class AnnotatedTensor:
     # ------------------------------------------------------------------ #
 
     def _wrap_moved(self, result) -> Union['AnnotatedTensor', torch.Tensor]:
-        """Re-wrap the result of an axis-permuting method iff the annotated axis
-        stayed in place.
+        """Re-wrap the result of a method that reorders axes or columns iff the
+        annotated axis stayed in place.
 
-        These methods return views, so a permutation only reorders the axes'
+        A copy may have its columns in any order, so its annotation is dropped.
+        In a view, a permutation only reorders the axes'
         ``(size, stride)`` pairs. The annotated axis kept its slot iff the pair
         there is unchanged; otherwise a different axis now sits in it and the
         annotation is dropped (e.g. ``transpose(0, 1)`` on ``(R, N, K)`` keeps
         the last-axis labels, but ``transpose(1, 2)`` on ``(B, 3, 3)`` does not).
         """
+        wrapped = self._wrap(result)
         if (
-            result.shape[self._axis] == self._data.shape[self._axis]
+            isinstance(wrapped, AnnotatedTensor)
+            and result.untyped_storage().data_ptr() == self._data.untyped_storage().data_ptr()
             and result.stride(self._axis) == self._data.stride(self._axis)
         ):
-            return AnnotatedTensor(result, self._annotations, self._axis)
+            return wrapped
         return result
 
     def _wrap(self, result) -> Union['AnnotatedTensor', torch.Tensor]:
