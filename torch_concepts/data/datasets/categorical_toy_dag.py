@@ -199,7 +199,7 @@ class ToyDAGDataset(ConceptDataset):
                           - ``(root,)`` or ``"root"``: probabilities of a variable without
                             parents. If omitted, it is sampled uniformly.
 
-                          The parents must be given in the order of their edges in ``dag``.
+                          In a table, the parents follow the order of their edges in ``dag``.
                           If None or empty, random tables are drawn with ``seed``.
         root: Root directory to store/load the dataset. If None, defaults to
             ``~/.cache/pyc/toy_dag`` (or ``$PYC_CACHE/toy_dag``).
@@ -341,11 +341,8 @@ class ToyDAGDataset(ConceptDataset):
                         
                         for state_str, probs in value.items():
                             # Parse "parent1=0,parent2=1,..." format
-                            parent_vals = []
-                            for assignment in state_str.split(','):
-                                var_name, var_val = assignment.split('=')
-                                var_val = int(var_val.strip())
-                                parent_vals.append(var_val)
+                            states = dict(map(str.strip, a.split('=')) for a in state_str.split(','))
+                            parent_vals = [int(states[parent]) for parent in parents]
                             
                             probs_array = np.array(probs, dtype=np.float32)
                             idx = tuple([slice(None)] + parent_vals)

@@ -521,6 +521,13 @@ def test_child_of_two_parents_follows_its_joint_table(tmp_path):
     assert torch.equal(_column(dataset, 'c'), _column(dataset, 'a') ^ _column(dataset, 'b'))
 
 
+def test_parent_states_are_read_by_name(tmp_path):
+    copy_a = {'b=0,a=0': [1, 0], 'b=1,a=0': [1, 0], 'b=0, a=1': [0, 1], 'b=1, a=1': [0, 1]}
+    dataset = _toy_dag(tmp_path, variables=['a', 'b', 'c'], cardinalities=dict.fromkeys('abc', 2),
+                       dag=[('a', 'c'), ('b', 'c')], conditional_probs={'c': copy_a})
+    assert torch.equal(_column(dataset, 'c'), _column(dataset, 'a'))
+
+
 def test_categorical_states_follow_their_table(tmp_path):
     # b has three states: a=0 sends it to state 2, a=1 to state 0 or 1
     dataset = _toy_dag(tmp_path, variables=['a', 'b'], cardinalities={'a': 2, 'b': 3}, dag=[('a', 'b')],
