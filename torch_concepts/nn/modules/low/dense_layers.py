@@ -214,7 +214,7 @@ class ResidualMLP(nn.Module):
 
         self.skip_connections = nn.ModuleList()
         for i in range(n_layers):
-            if i == 0 and input_size != output_size:
+            if i == 0 and input_size != hidden_size:
                 self.skip_connections.append(nn.Linear(input_size,
                                                        hidden_size))
             elif parametrized_skip:

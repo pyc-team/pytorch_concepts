@@ -233,6 +233,8 @@ class TestResidualMLP(unittest.TestCase):
         x = torch.randn(2, 10)
         output = mlp(x)
         self.assertEqual(output.shape, (2, 64))
+        same_output_size = ResidualMLP(input_size=10, hidden_size=64, output_size=10)
+        self.assertEqual(same_output_size(x).shape, (2, 10))
 
     def test_parametrized_skip(self):
         """Test with parametrized skip connections."""
