@@ -1,8 +1,7 @@
 """Pure-PyTorch distribution utilities for the pytorch inference backend.
 
 Provides reparameterisable relaxed surrogates for discrete families, a
-deterministic-value dispatcher, and a sampler — all using only
-``torch.distributions`` without any Pyro dependency.
+deterministic-value dispatcher, and a sampler.
 
 Entry points:
 - :func:`build_relaxed_distribution` — reparameterisable surrogate distribution.
@@ -18,7 +17,7 @@ import torch
 import torch.distributions as dist
 
 from ...distributions import spec_for
-from ...variable import Variable
+from ...factors.cpd import ParametricCPD
 
 
 # ---------------------------------------------------------------------------
@@ -26,7 +25,7 @@ from ...variable import Variable
 # ---------------------------------------------------------------------------
 
 def build_relaxed_distribution(
-    variable: Variable,
+    cpd: ParametricCPD,
     params: Dict[str, torch.Tensor],
     temperature: torch.Tensor,
     validate_args: Optional[bool] = None,
@@ -34,9 +33,9 @@ def build_relaxed_distribution(
     """Build a reparameterised distribution.
 
     Discrete families use their relaxed (Concrete / Gumbel-Softmax) counterpart,
-    whose ``rsample`` yields differentiable *soft* samples so that gradients flow
-    without a straight-through estimator. Continuous families fall back to the
-    exact distribution (which is already reparameterisable via ``rsample``).
+    whose ``rsample`` yields differentiable samples: *soft* ones, or hard ones
+    with a soft gradient for the straight-through families. Continuous families
+    use the exact distribution, which is already reparameterisable.
 
     ``validate_args`` is forwarded to the distribution constructors. Pass
     ``False`` when the relaxed samples will be scored with ``log_prob`` (e.g.
@@ -45,11 +44,11 @@ def build_relaxed_distribution(
     rejects even though it is the expected behaviour. The default ``None``
     preserves torch's global setting for callers that only ``rsample``.
     """
-    D = variable.distribution
-    # A variable may be declared with either the base family (Bernoulli,
+    variable = cpd.variable
+    # A CPD may be given either the base family (Bernoulli,
     # OneHotCategorical) or its relaxed counterpart — both carry the same
     # ``relaxed`` factory in their spec, with the engine supplying ``temperature``.
-    spec = spec_for(D, f"Variable {variable.name!r}")
+    spec = spec_for(cpd.distribution, f"Variable {variable.name!r}")
     from ..utils import build_distribution, build_in_member_layout
 
     if spec.relaxed is not None:
@@ -60,20 +59,18 @@ def build_relaxed_distribution(
             variable, spec, params,
             lambda p: spec.relaxed(p, temperature, validate_args),
         )
-    if spec.no_relaxed_reason is not None:
-        raise ValueError(f"Variable {variable.name!r}: {spec.no_relaxed_reason}")
     # Continuous families are already reparameterisable — use the exact one.
-    return build_distribution(variable, params)
+    return build_distribution(cpd, params)
 
 
-def _activate(variable: Variable, param_name: str, value: torch.Tensor) -> torch.Tensor:
+def _activate(cpd: ParametricCPD, param_name: str, value: torch.Tensor) -> torch.Tensor:
     """Map ``value`` from ``param_name`` into the primary parameter's domain.
 
     Identity if ``param_name`` already is the primary parameter. Otherwise
-    ``param_name`` is ``"logits"``, converted via
-    :class:`~torch_concepts.nn.DefaultActivation` (sigmoid, per-member softmax, ...).
+    ``param_name`` is ``"logits"``, converted by the activation that the family
+    declares for its primary parameter (sigmoid, per-member softmax, ...).
     """
-    spec = spec_for(variable.distribution)
+    spec = spec_for(cpd.distribution)
     if param_name == spec.primary_param:
         return value
     # ``value`` is in member layout, so each member already owns the last axis:
@@ -82,12 +79,12 @@ def _activate(variable: Variable, param_name: str, value: torch.Tensor) -> torch
     factory = spec.param_activations.get(spec.primary_param)
     if factory is None:
         return value
-    width = variable.member_size
+    width = cpd.variable.member_size
     return factory(width, width)(value)
 
 
 def propagated_value(
-    variable: Variable, params: Dict[str, torch.Tensor], activate: bool = False,
+    cpd: ParametricCPD, params: Dict[str, torch.Tensor], activate: bool = False,
 ) -> torch.Tensor:
     """Return the canonical deterministic value for a parameter dict.
 
@@ -100,22 +97,22 @@ def propagated_value(
     raises ``ValueError``: activating it would take a categorical plate's
     softmax over all members' classes at once.
     """
-    spec = spec_for(variable.distribution, f"Variable {variable.name!r}")
+    spec = spec_for(cpd.distribution, f"Variable {cpd.variable.name!r}")
     for param_name in (spec.primary_param, "logits"):
         if param_name in params:
-            variable._require_member_layout(params[param_name], param_name)
+            cpd.variable._require_member_layout(params[param_name], param_name)
             return (
-                _activate(variable, param_name, params[param_name])
+                _activate(cpd, param_name, params[param_name])
                 if activate
                 else params[param_name]
             )
     raise ValueError(
-        f"{variable.distribution.__name__}: cannot propagate a value from parameters "
+        f"{cpd.distribution.__name__}: cannot propagate a value from parameters "
         f"{sorted(params)}; expected {spec.primary_param!r} or 'logits'."
     )
 
 
-def _apply_mode(variable: Variable, value: torch.Tensor) -> torch.Tensor:
+def _apply_mode(cpd: ParametricCPD, value: torch.Tensor) -> torch.Tensor:
     """Quantize an already-activated value to the family's hard mode.
 
     Starts from a value in the *activated* domain (probs, not logits) and
@@ -125,11 +122,11 @@ def _apply_mode(variable: Variable, value: torch.Tensor) -> torch.Tensor:
     (Normal's ``loc``, Delta's ``value``) declare no rule and come back
     untouched.
     """
-    spec = spec_for(variable.distribution, f"Variable {variable.name!r}")
+    spec = spec_for(cpd.distribution, f"Variable {cpd.variable.name!r}")
     return value if spec.mode is None else spec.mode(value)
 
 
-def mode_value(variable: Variable, params: Dict[str, torch.Tensor]) -> torch.Tensor:
+def mode_value(cpd: ParametricCPD, params: Dict[str, torch.Tensor]) -> torch.Tensor:
     """Return the family's *mode* — its most likely value — for a parameter dict.
 
     The hard counterpart of :func:`propagated_value`, in the same member layout
@@ -143,21 +140,21 @@ def mode_value(variable: Variable, params: Dict[str, torch.Tensor]) -> torch.Ten
     ``argmax`` is invariant under ``softmax``. See :func:`_apply_mode` for the
     quantization itself.
     """
-    value = propagated_value(variable, params, activate=True)
-    return _apply_mode(variable, value)
+    value = propagated_value(cpd, params, activate=True)
+    return _apply_mode(cpd, value)
 
 
 def sample_from(
-    variable: Variable,
+    cpd: ParametricCPD,
     params: Dict[str, torch.Tensor],
     temperature: torch.Tensor,
 ) -> torch.Tensor:
-    """Reparameterised sample for the given variable.
+    """Reparameterised sample of the CPD's variable.
 
-    Soft or hard is decided by the **declared family**, not by the engine: a
-    variable declared ``Bernoulli`` / ``RelaxedBernoulli`` draws a soft Concrete
-    sample, while ``RelaxedBernoulliStraightThrough`` draws an exact bit with a
-    soft gradient. Both resolve through the family's ``relaxed`` factory (see
+    Soft or hard is decided by the **CPD's family**, not by the engine: a
+    ``Bernoulli`` / ``RelaxedBernoulli`` CPD draws a soft Concrete sample, while
+    ``RelaxedBernoulliStraightThrough`` draws an exact bit with a soft gradient.
+    Both resolve through the family's ``relaxed`` factory (see
     :func:`build_relaxed_distribution`).
     """
-    return build_relaxed_distribution(variable, params, temperature).rsample()
+    return build_relaxed_distribution(cpd, params, temperature).rsample()

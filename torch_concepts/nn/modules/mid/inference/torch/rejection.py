@@ -2,28 +2,24 @@
 
 Algorithm
 ---------
+For each row b in the batch:
+
 1. Draw ``n_samples`` joint samples from the PGM in topological order
    (:meth:`RejectionSampling._draw_joint`), clamping any root evidence.
-2. For each row b in the batch:
-   a. Build an **evidence mask**: samples where every E variable equals e_b.
-   b. Build a **full mask**: evidence mask AND every Q variable equals q_b.
-   c. Estimate P(Q=q_b | E=e_b) = |full mask| / |evidence mask|.
-   d. Return hidden-variable samples from the full-masked pool as draws from
-      P(H | Q=q_b, E=e_b).
+2. Build an **evidence mask**: samples where every E variable equals e_b.
+3. Build a **full mask**: evidence mask AND every Q variable equals q_b.
+4. Estimate P(Q=q_b | E=e_b) = |full mask| / |evidence mask|.
 
 Inputs / Outputs
 ----------------
 Query and evidence tensors are ``(*leading, *event)`` with at least one leading
-(batch-like) dimension. Outputs are ragged because different rows may accept
-different numbers of samples:
-
-- ``out.probabilities``  — ``(*leading,)`` tensor of P(Q=q_b | E=e_b).
+(batch-like) dimension. The only output is ``out.probabilities``, a
+``(*leading,)`` tensor of P(Q=q_b | E=e_b).
 
 Constraints
 -----------
-- Query variables and **non-root** evidence variables **must** be discrete
-  (Bernoulli, Categorical, OneHotCategorical): they are matched by exact
-  equality.
+- Query variables and **non-root** evidence variables **must** be binary or
+  categorical: they are matched by exact equality.
 - Evidence on a **root** variable may be continuous (e.g. an input embedding):
   it is clamped into every joint draw, never matched.
 - Hidden variables (neither query nor evidence) may be continuous.
@@ -38,7 +34,6 @@ from typing import Dict, List, Set
 import torch
 
 from ...graph.bayesian_network import BayesianNetwork
-from ...distributions import spec_for
 from ....outputs import InferenceOutput
 from .ancestral import AncestralSamplingInference
 from .base import TorchBaseInference
@@ -62,10 +57,10 @@ def _match(sampled: torch.Tensor, observed: torch.Tensor) -> torch.Tensor:
 class RejectionSampling(TorchBaseInference):
     """Approximate conditional inference via pure rejection sampling.
 
-    The joint draw is :class:`AncestralSamplingInference` in ``exact=True`` mode:
-    the same topological traversal, but hard draws from the exact family. The
-    relaxed surrogate would propagate *soft* parent values, which leaves the
-    marginals right and the joint wrong — and rejection filters on the joint.
+    Draws hard joint samples from the model, as
+    :class:`AncestralSamplingInference` with ``exact=True``, and keeps those that
+    match the evidence. The fraction of them that also matches the query is
+    returned in ``out.probabilities`` as the estimate of ``P(Q=q | E=e)``.
 
     Parameters
     ----------
@@ -74,7 +69,8 @@ class RejectionSampling(TorchBaseInference):
     n_samples : int
         Number of joint samples drawn per observation on each ``query`` call.
     warn_low_acceptance : float
-        Warn when the acceptance rate drops below this fraction (default 1 %).
+        Warn when the fraction of the samples that match both the query and the
+        evidence drops below this value (default 1 %).
     """
 
     name = "RejectionSampling"
@@ -113,15 +109,11 @@ class RejectionSampling(TorchBaseInference):
 
     def _require_discrete(self, names: List[str], role: str) -> None:
         for name in names:
-            v = self.pgm.resolve(name)  # a member's family is its plate's family
-            spec = spec_for(v.distribution, f"{self.name}: {name!r}")
-            if not spec.is_discrete:
+            if self.pgm.resolve(name).type == "continuous":
                 raise ValueError(
-                    f"{self.name}: {role} variable {name!r} has "
-                    f"distribution {v.distribution.__name__!r} which is not "
-                    "discrete. Exact equality matching needs a discrete family "
-                    "(Bernoulli / Categorical / OneHotCategorical, or their "
-                    "relaxed variants) for query/evidence variables."
+                    f"{self.name}: {role} variable {name!r} is continuous, not discrete. "
+                    "Exact equality matching needs binary or categorical "
+                    "query/evidence variables."
                 )
 
     def _require_tensor_values(self, d: Dict[str, object], role: str) -> None:
@@ -149,7 +141,7 @@ class RejectionSampling(TorchBaseInference):
         N = self.n_samples
         evidence = {}
         for name, val in root_evidence.items():
-            val = self.pgm.variables[name].to_member(val)
+            # One observation in event layout, as ``_run`` reads evidence.
             evidence[name] = val.unsqueeze(0).expand(N, *val.shape)
         with torch.no_grad():
             _, cache, _ = sampler._run(
@@ -183,9 +175,12 @@ class RejectionSampling(TorchBaseInference):
     ) -> InferenceOutput:
         """Run rejection sampling to estimate P(Q=q_b | E=e_b) for a batch.
 
-        Query and evidence accept plate-member names as well as variable names.
-        Member evidence joins the rejection mask, so for this engine it is **exact
-        conditioning** (not the value forcing the other engines apply).
+        Every query variable needs a tensor with its target value. Query and
+        evidence accept plate-member names as well as variable names. Evidence on
+        a member joins the rejection mask, so the estimate conditions on it.
+
+        A row with no sample that matches the evidence gets probability ``0.0``,
+        with a warning.
 
         Tensors may carry any number of leading (batch-like) dimensions. Because
         the estimator loops over observations independently, those dimensions are

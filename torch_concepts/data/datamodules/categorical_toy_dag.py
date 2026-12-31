@@ -12,17 +12,16 @@ from ..base.datamodule import ConceptDataModule
 class ToyDAGDataModule(ConceptDataModule):
     """DataModule for ToyDAG synthetic datasets.
     
-    Handles data loading, splitting, and batching for DAG-based synthetic datasets
-    with support for concept-based learning.
-    
-    This datamodule wraps the ToyDAGDataset and provides standard train/val/test splits
-    along with splitting and DataLoader creation.
+    Handles data loading, splitting, and batching for
+    :class:`~torch_concepts.data.ToyDAGDataset`.
     
     Args:
         variables: List of all variable names in the DAG.
         cardinalities: Dictionary mapping variable names to their cardinality.
         dag: List of edges representing the DAG structure as (parent, child) tuples.
-        conditional_probs: Dictionary mapping variables to their conditional probability tables.
+        conditional_probs: Dictionary of conditional probability tables, in the formats
+            accepted by ToyDAGDataset. If None, random tables are drawn with
+            ``generation_seed``.
         seed: Random seed for the train/val/test split.
         generation_seed: Random seed for data generation.
         root: Root directory to store/load the dataset.
@@ -36,6 +35,7 @@ class ToyDAGDataModule(ConceptDataModule):
         label_descriptions: Dictionary mapping concept names to descriptions.
         autoencoder_kwargs: Configuration for autoencoder-based feature extraction.
         workers: Number of workers for dataloaders.
+        **kwargs: Additional arguments of ConceptDataModule.
     """
     
     def __init__(

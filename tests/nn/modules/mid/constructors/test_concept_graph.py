@@ -1,5 +1,6 @@
 """Tests for ConceptGraph class."""
 import unittest
+import networkx as nx
 import torch
 from torch_concepts import ConceptGraph
 
@@ -269,6 +270,24 @@ class TestConceptGraphModuleFunctions(unittest.TestCase):
         ei, ew = dense_to_sparse(g)
         self.assertEqual(ei.shape[1], 0)
         self.assertEqual(ew.shape[0], 0)
+
+    def test_dense_to_sparse_threshold(self):
+        """The function applies the threshold like the method."""
+        from torch_concepts.concept_graph import dense_to_sparse
+        adj = torch.tensor([[0., 0.2], [-0.9, 0.]])
+        for ei, ew in (dense_to_sparse(adj, threshold=0.5),
+                       ConceptGraph(adj).dense_to_sparse(threshold=0.5)):
+            self.assertEqual(ei.tolist(), [[1], [0]])
+            self.assertTrue(torch.equal(ew, torch.tensor([-0.9])))
+
+    def test_the_networkx_graph_is_read_only(self):
+        """It is cached, so an edit would change this graph too."""
+        g = ConceptGraph(torch.tensor([[0., 1.], [0., 0.]]), node_names=['a', 'b'])
+        for _ in range(2):  # the first call fills the cache, the second reads it
+            with self.assertRaisesRegex(nx.NetworkXError, "Frozen"):
+                g.to_networkx().add_edge('b', 'a')
+        g.to_networkx().copy().add_edge('b', 'a')
+        self.assertTrue(g.is_dag())
 
     def test_dense_to_sparse_tensor_input(self):
         from torch_concepts.concept_graph import dense_to_sparse

@@ -26,7 +26,7 @@ class GradientPolicy(InterventionPolicy):
             return {"concept_grads": grads.detach()}
 
         intervention_module = InterventionModule(
-            concept_encoder, strategy, GradientPolicy(), [0, 1, 2],
+            concept_encoder, strategy, [0, 1, 2], GradientPolicy(),
             build_context=build_context,
             extra_modules={"task_head": task_head},
             quantile=0.5,
@@ -49,9 +49,8 @@ class GradientPolicy(InterventionPolicy):
         Args:
             x: Layer output of shape ``(batch_size, n_concepts)``.
             concept_grads: Gradient of a downstream output w.r.t. each concept,
-                same shape as ``x``. Supplied automatically when a
-                ``build_context`` function is attached to the
-                :class:`InterventionModule`.
+                same shape as ``x``. Returned by the ``build_context`` function of
+                the :class:`InterventionModule`.
 
         Returns:
             torch.Tensor: ``-|concept_grads|``, so that the lowest scores, which

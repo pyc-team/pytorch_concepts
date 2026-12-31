@@ -25,9 +25,9 @@ The core building blocks of this API level are:
 
 - **Annotations** — give names and types to the concepts on a tensor axis.
 - **Annotated Tensors** — tensors that carry their concept annotations along.
-- **PyC layers** — semntics-aware layers that produce concepts.
+- **PyC layers** — semantics-aware layers that produce concepts.
 - **Interventions** — modules to temporarily override layers.
-- **Functionals** — evaluation metrics and loss functions.
+- **Functionals** — evaluation metrics and other stateless operations.
 
 Expand each block below for an explanation and an example of how to use it.
 
@@ -36,9 +36,10 @@ Expand each block below for an explanation and an example of how to use it.
     :icon: tag
 
     :class:`~torch_concepts.Annotations` give semantic meaning to the concept dimension of a
-    tensor. They store the ordered ``labels``, their ``cardinalities`` (``1`` for binary, ``>1``
-    for categorical), their ``types`` (``binary``, ``categorical`` or ``continuous``), and optional per-label ``metadata``. This is what lets you
-    refer to a concept by name instead of by column index.
+    tensor, so that a concept can be referred to by name instead of by column index. They store the
+    ordered ``labels``, their ``types`` (``binary``, ``categorical`` or ``continuous``), their
+    ``cardinalities`` (``1`` for a binary or continuous concept, the number of classes for a
+    categorical one), and optionally the names of the ``states`` of each concept.
 
     .. code-block:: python
 
@@ -59,12 +60,12 @@ Expand each block below for an explanation and an example of how to use it.
     :icon: package
 
     An :class:`~torch_concepts.AnnotatedTensor` pairs a plain :class:`torch.Tensor` with an
-    :class:`~torch_concepts.Annotations` describing one of its axes — the **last** axis by
-    default, or axis ``1`` for the concept axis of a ``(batch, concepts, embedding)`` tensor
-    (``axis`` must be given explicitly whenever the tensor has more than 2 dimensions).
-    You can then slice columns **by concept name** or **by type**. Any operation that leaves 
-    the annotated axis unchanged keeps the annotation attached — including moving the tensor 
-    across devices/dtypes with ``.to(...)``.
+    :class:`~torch_concepts.Annotations` describing one of its axes. By default this is the
+    **last** axis. If the tensor has more than 2 dimensions, ``axis`` must be given explicitly, e.g.
+    ``axis=1`` for the concept axis of a ``(batch, concepts, embedding)`` tensor.
+    Columns can then be selected **by concept name** or **by type**. The annotation is kept by
+    tensor methods and operators that leave the annotated axis unchanged, including ``.to(...)``.
+    ``torch.*`` functions and ``torch.nn`` modules return plain tensors.
 
     .. code-block:: python
 
@@ -82,12 +83,17 @@ Expand each block below for an explanation and an example of how to use it.
        categorical = tensor.categorical()             # sub-tensor of categorical concepts (or None)
 
     Several annotated tensors can be concatenated along the annotated axis with
-    ``union_with``, merging their annotations in the process. ``register_plate_label`` makes one
-    label act as an alias for a group of columns, selectable as a single block while each member
-    stays individually addressable:
+    ``union_with``, which also merges their annotations. An error is raised if a concept appears in
+    more than one tensor. With ``strict=False``, the columns of the first tensor are kept instead.
+    ``register_plate_label`` assigns one name to a group of concepts, which can then be selected
+    together. Each concept in the group can still be selected individually:
 
     .. code-block:: python
 
+       other_tensor = pyc.AnnotatedTensor(
+           data=torch.randn(10, 1),
+           annotations=pyc.Annotations(labels=["age"], cardinalities=[1], types=["continuous"]),
+       )
        merged = tensor.union_with(other_tensor)   # concat + merge annotations
 
        tensor.register_plate_label("concepts", ["smoking", "genotype", "tar"])
@@ -98,9 +104,8 @@ Expand each block below for an explanation and an example of how to use it.
 .. dropdown:: PyC layers
     :icon: stack
 
-    Layers are the heart of the Low-Level API. All layers extend ``BaseConceptLayer``: they
-    accept **concept scores** and/or **embeddings** as input (both optional) and always return
-    **concept scores**. Passing ``Annotations`` instead of an integer for ``in_concepts`` or
+    Concept layers extend ``ConceptLayer``. They take **concept scores**, **embeddings**, or
+    both as input, and return **concept scores**. Passing ``Annotations`` instead of an integer for ``in_concepts`` or
     ``out_concepts`` makes the layer **semantics-aware**: it knows concept names, cardinalities,
     and types, and can annotate its output as an ``AnnotatedTensor``.
 
@@ -120,9 +125,9 @@ Expand each block below for an explanation and an example of how to use it.
        concepts = encoder(embeddings=x)
        tasks = predictor(concepts=concepts)
 
-    ``MixConceptEmbeddingToConcept`` can be used to mix concept activations with concept embeddings. 
-    It requires ``Annotations`` for ``in_concepts`` — this makes
-    it inherently **type-aware**, grouping columns by cardinality and concept type:
+    ``MixConceptEmbeddingToConcept`` combines concept activations with concept embeddings, as in
+    concept embedding models. It requires ``Annotations`` for ``in_concepts``, because concepts of
+    different types are combined with their embeddings in different ways:
 
     .. code-block:: python
 
@@ -140,14 +145,14 @@ Expand each block below for an explanation and an example of how to use it.
            in_embeddings=16,
            out_concepts=1,
        )
-       concepts   = torch.randn(32, 6)        # (batch, sum(cardinalities))
+       concepts   = torch.rand(32, 6)         # probabilities, (batch, sum(cardinalities))
        embeddings = torch.randn(32, 6, 16)    # (batch, sum(cardinalities), emb_size)
        tasks = predictor(concepts=concepts, embeddings=embeddings)
 
     ``pyc.nn.Sequential`` extends ``torch.nn.Sequential`` so that its **first module can accept
     multiple inputs** (e.g. ``concepts`` and ``embeddings``). Every subsequent module still
-    receives a single tensor. It also accepts an optional ``out_concepts: Annotations`` to
-    annotate its output as an ``AnnotatedTensor``:
+    receives a single tensor. It also accepts an optional ``out_concepts: Annotations``,
+    which its ``annotate`` method uses to turn an output into an ``AnnotatedTensor``:
 
     .. code-block:: python
 
@@ -155,9 +160,12 @@ Expand each block below for an explanation and an example of how to use it.
        pipeline = pyc.nn.Sequential(
            pyc.nn.MixConceptEmbeddingToConcept(in_concepts=annotations, in_embeddings=16, out_concepts=2),
            torch.nn.ReLU(),
-           out_concepts=annotations,   # output is an AnnotatedTensor
+           out_concepts=annotations,   # used by annotate()
        )
+       concepts   = torch.rand(32, 2)
+       embeddings = torch.randn(32, 2, 16)
        out = pipeline(concepts=concepts, embeddings=embeddings)   # first layer takes both inputs
+       out = pipeline.annotate(out)                               # AnnotatedTensor
 
     Graph learners are special layers that discover relationships between concepts:
 
@@ -198,8 +206,8 @@ Expand each block below for an explanation and an example of how to use it.
 .. dropdown:: Interventions
     :icon: tools
 
-    ``InterventionModule`` wraps any layer as a **drop-in replacement**. The replacement 
-    has the same call signature, but concepts are selectively modified at inference time.
+    ``InterventionModule`` wraps a layer. The wrapped layer is called in the same way as the
+    original one, but returns modified values for the selected concepts.
 
     - A **strategy** decides *how* to intervene. Two kinds are supported:
 
@@ -210,21 +218,39 @@ Expand each block below for an explanation and an example of how to use it.
         *weights and connections* — e.g. ``PositiveWeightsIntervention`` (force positive
         weights, making the layer monotonic).
 
-    - A **policy** decides *which* concepts are targeted — e.g. ``UniformPolicy`` (all),
-      ``UncertaintyInterventionPolicy`` (least certain), ``GradientPolicy`` (most influential).
+    - An optional **policy** decides *which* concepts are targeted — e.g. ``UniformPolicy``
+      (all, the default), ``UncertaintyInterventionPolicy`` (least certain), ``GradientPolicy``
+      (most influential).
+
+    ``GradientPolicy`` ranks concepts by the absolute gradient of a downstream output, e.g. a task,
+    with respect to each concept. The gradients are supplied through the ``build_context`` argument.
+
+    An intervention replaces the output of a layer, so the new values must be on the scale of that
+    output. The encoder below outputs **logits**, where large positive and large negative values
+    correspond to probabilities close to 1 and 0, respectively, and ``0.0`` corresponds to a
+    probability of 0.5. Ground-truth labels can be converted with ``torch.logit(labels, eps=1e-6)``.
 
     .. code-block:: python
 
-       from torch_concepts.nn import InterventionModule, DoIntervention, UniformPolicy
+       from torch_concepts.nn import InterventionModule, DoIntervention
 
        intervened = InterventionModule(
            original_module=encoder,
-           intervention_strategy=DoIntervention(constants=1.0),
-           intervention_policy=UniformPolicy(),
+           intervention_strategy=DoIntervention(constants=10.0),   # logit, probability close to 1
            out_concepts_to_intervene_on=[0, 2],   # target concepts 0 and 2
        )
        concepts = intervened(embeddings=x)   # same interface as encoder
        tasks = predictor(concepts=concepts)
+
+    The context manager :func:`~torch_concepts.nn.intervention` applies an intervention to a layer, or
+    to a whole model, for the duration of a ``with`` block:
+
+    .. code-block:: python
+
+       from torch_concepts.nn import intervention
+
+       with intervention(encoder, DoIntervention(constants=10.0), [0, 2]):
+           tasks = predictor(concepts=encoder(embeddings=x))
 
 
 .. dropdown:: Functionals
@@ -237,11 +263,6 @@ Expand each block below for an explanation and an example of how to use it.
     .. code-block:: python
 
        from torch_concepts.nn import functional as F
-
-       # CaCE: causal effect of concept 0 on task predictions
-       concepts_c0 = concepts.clone(); concepts_c0[:, 0] = -1e6   # do(C_0 = 0)
-       concepts_c1 = concepts.clone(); concepts_c1[:, 0] =  1e6   # do(C_0 = 1)
-       cace = F.cace_score(predictor(concepts=concepts_c0), predictor(concepts=concepts_c1))
 
        # NCC: average number of concepts that explain 95% of each prediction
        ncc = F.number_of_contributing_concepts(predictor.predictor.weight, concepts)

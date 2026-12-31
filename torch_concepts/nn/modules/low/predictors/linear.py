@@ -8,7 +8,7 @@ from typing import Union
 
 import torch
 
-from torch_concepts import Annotations
+from torch_concepts import Annotations, AnnotatedTensor
 from ..base.layer import BaseConceptLayer
 
 from ....functional import prune_linear_layer
@@ -19,16 +19,19 @@ class LinearConceptToConcept(BaseConceptLayer):
     Linear concept predictor.
 
     This predictor transforms input concept representations into other concept
-    representations using a linear layer.
+    representations using a linear layer. No activation is applied to the output,
+    which is usually interpreted as logits.
 
     Attributes:
-        in_concepts (int): Number of input concept representations.
-        out_concepts (int): Number of output concept representations.
-        predictor (nn.Sequential): The prediction network.
+        in_concepts (int or Annotations): Input concepts, as given.
+        out_concepts (int or Annotations): Output concepts, as given.
+        predictor (nn.Linear): The linear layer.
 
     Args:
-        in_concepts: Number of input concept representations.
-        out_concepts: Number of output concept representations.
+        in_concepts: Number of input concept representations, or their annotations.
+        out_concepts: Number of output concept representations, or their annotations.
+        *args: Additional arguments for torch.nn.Linear.
+        **kwargs: Additional keyword arguments for torch.nn.Linear.
 
     Example:
         >>> import torch
@@ -89,16 +92,24 @@ class LinearConceptToConcept(BaseConceptLayer):
             concepts: Input concepts of shape (..., in_concepts).
 
         Returns:
-            torch.Tensor: Predicted concept probabilities of shape (..., out_concepts).
+            torch.Tensor: Predicted concepts (e.g. logits) of shape (..., out_concepts).
         """
         return self.predictor(concepts)
-        
+
+    @property
+    def named_weight(self) -> AnnotatedTensor:
+        """The weights, one column per input concept (per state if categorical), sliceable by
+        name: ``layer.named_weight["round"]``. Needs ``in_concepts`` given as Annotations."""
+        if not isinstance(self.in_concepts, Annotations):
+            raise ValueError("named_weight needs the layer built with in_concepts as Annotations, not a count.")
+        return AnnotatedTensor(self.predictor.weight, self.in_concepts)
 
     def prune(self, mask: torch.Tensor):
         """
-        Prune input features based on a binary mask.
+        Remove the input features where the mask is False/0.
 
-        Removes input features where mask is False/0, reducing model complexity.
+        The pruned layer reads its input by position, even if it was built with
+        ``in_concepts`` as Annotations.
 
         Args:
             mask: Binary mask of shape (in_concepts,) indicating which
@@ -116,8 +127,8 @@ class LinearConceptToConcept(BaseConceptLayer):
             >>>
             >>> # Now only accepts 7 input features
             >>> concepts = torch.randn(2, 7)
-            >>> probs = predictor(concepts)
-            >>> print(probs.shape)
+            >>> output = predictor(concepts)
+            >>> print(output.shape)
             torch.Size([2, 5])
         """
         self.in_concepts = sum(mask.int())

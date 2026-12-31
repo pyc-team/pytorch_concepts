@@ -1,27 +1,14 @@
 """Base model class for concept-based neural networks.
 
-This module defines the abstract BaseModel class that serves as the foundation
-for all concept-based models in the library. It handles backbone integration,
-encoder setup, and provides hooks for data preprocessing.
+This module defines the abstract BaseModel class, the parent of the high-level
+models. It stores the concept annotations and the backbone, builds the concept
+variables, and selects the inference engine. A model is a regular ``nn.Module``
+by default, and a PyTorch Lightning module with ``lightning=True``.
 
-BaseModel supports two usage modes:
-
-1. **Standard PyTorch Module** (training=False, default):
-   - Works as a regular nn.Module
-   - Manually define optimizer, loss function, training loop
-   - Full control over forward pass, loss computation, optimization
-   - Ideal for custom training procedures
-
-2. **PyTorch Lightning Module** (lightning=True):
-   - Initialize model with loss, optim_class, optim_kwargs parameters
-   - Use Lightning Trainer for automatic training/validation/testing
-   - Inherits training logic from BaseLearner
-   - Ideal for rapid experimentation with standard procedures
-
-See Also
---------
-torch_concepts.nn.modules.high.base.learner.BaseLearner : Lightning training logic
-torch_concepts.nn.modules.high.models.cbm.ConceptBottleneckModel : Concrete implementation
+See Also:
+    - ``torch_concepts.nn.modules.high.base.learner.BaseLearner``: Lightning training
+      logic
+    - :class:`~torch_concepts.nn.ConceptBottleneckModel`: a concrete model
 """
 
 from abc import ABC, abstractmethod
@@ -33,20 +20,18 @@ import torch.nn.functional as F
 
 from .....annotations import Annotations
 from .....tensor import AnnotatedTensor
-from .....distributions import Delta
 from ...utils import with_training_mode
 from ...outputs import InferenceOutput
 from ...low.encoders.linear import LinearEmbeddingToConcept
 from ...low.sequential import Sequential
 from ...mid.distributions import DEFAULT_DIST_KWARGS
-from ...mid.variable import _DEFAULT_DISTRIBUTIONS, ConceptVariable, EmbeddingVariable
+from ...mid.variable import ConceptVariable, EmbeddingVariable
 
 class BaseModel(nn.Module, ABC):
     """Abstract base class for concept-based models.
 
-    Provides common functionality for models that use backbones for feature extraction,
-    and encoders for latent representations. All concrete model implementations
-    should inherit from this class.
+    Stores the concept annotations and the backbone, and runs the queries on the
+    probabilistic graphical model (PGM) that each subclass builds in ``self.pgm``.
 
     BaseModel supports two usage modes controlled by the `lightning` parameter:
 
@@ -60,163 +45,138 @@ class BaseModel(nn.Module, ABC):
     Initialize model with lightning=True, loss, optim_class, and optim_kwargs 
     for automatic training via PyTorch Lightning Trainer.
 
-    Parameters
-    ----------
-    input_size : int or tuple
-        Shape of the raw input: an int for flat features, or a tuple (e.g.
-        ``(C, H, W)``) when a backbone consumes structured data.
-    annotations : Annotations
-        Concept annotations containing variable names, cardinalities, and optional
-        distribution metadata. Distributions specify how the model represents each
-        concept (e.g., Bernoulli for binary, OneHotCategorical for multi-class).
-    lightning : bool, default False
-        If True, adds Lightning training capabilities (BaseLearner mixin).
-        If False, works as a pure PyTorch module.
-    variable_distributions : Mapping, optional
-        Per-instance override of the model's per-*type* distribution policy,
-        mapping concept *types* (``'binary'`` / ``'categorical'`` /
-        ``'continuous'``) to ``torch.distributions`` classes
-        (e.g. ``{'binary': RelaxedBernoulli}``). Merged over the class-level
-        :attr:`variable_distributions` default. Distributions are model state —
-        they are NOT stored on the annotation. Defaults to None.
-    variable_dist_kwargs : Mapping, optional
-        Per-instance override of the per-*distribution* keyword arguments,
-        mapping a ``torch.distributions`` class to its kwargs
-        (e.g. ``{RelaxedBernoulli: {'temperature': 0.7}}`` to change the relaxation
-        temperature). Merged over the class-level :attr:`variable_dist_kwargs`
-        default. Defaults to None.
-    graph : ConceptGraph, optional
-        Directed acyclic graph (DAG) specifying causal or dependency relationships
-        between concepts. Nodes correspond to concept names in annotations; edges
-        encode parent-child dependencies used by graph-aware models (e.g., 
-        ``CausallyReliableConceptBottleneckModel``). If None, model assumes no explicit 
-        graph structure, and each model enforces its own.
-        Defaults to None.
-    backbone : nn.Module, optional
-        Module mapping the raw input (``input_size``) to the ``latent``
-        representation (``latent_size``). It runs *inside* the PGM as the
-        ``latent | input`` CPD. Can be any ``nn.Module`` (e.g. ResNet, ViT, MLP).
-        If None, defaults to ``nn.Identity`` (``latent`` equals the raw input).
-        Defaults to None.
-    latent_size : int, optional
-        Dimensionality of the ``latent`` variable (the backbone's output). 
-        Inferred from ``backbone.out_features`` when the backbone exposes it 
-        (e.g. :class:`~torch_concepts.Backbone`); otherwise required. 
-        Defaults to ``input_size`` when no backbone is used.
+    Args:
+        input_size (int or tuple): Shape of the raw input: an int for flat features, or
+            a tuple (e.g. ``(C, H, W)``) when a backbone consumes structured data.
+        annotations (Annotations): Concept annotations: the names, cardinalities and
+            types of the concepts.
+        lightning (bool, optional): If True, adds Lightning training capabilities
+            (BaseLearner mixin). ``loss`` and the arguments after it configure the
+            training and are accepted only in this case. If False, works as a pure
+            PyTorch module. Defaults to ``False``.
+        variable_distributions (Mapping, optional): Distribution family of each concept
+            type, mapping ``'binary'``, ``'categorical'`` or ``'continuous'`` to a
+            ``torch.distributions`` class (e.g. ``{'binary': RelaxedBernoulli}``). The
+            conditional probability distributions (CPDs) of the concepts of that type
+            use this family. Types left out keep the default of the model, the class
+            attribute :attr:`variable_distributions`. Defaults to None.
+        variable_dist_kwargs (Mapping, optional): Keyword arguments of each distribution
+            family, mapping a ``torch.distributions`` class to its kwargs (e.g.
+            ``{RelaxedBernoulli: {'temperature': 0.7}}`` to change the relaxation
+            temperature). Families left out keep the default of the model, the class
+            attribute :attr:`variable_dist_kwargs`. Defaults to None.
+        backbone (nn.Module, optional): Module mapping the raw input (``input_size``) to
+            the ``latent`` representation (``latent_size``). It runs *inside* the PGM as
+            the ``latent | input`` CPD. Can be any ``nn.Module`` (e.g. ResNet, ViT,
+            MLP). If None, defaults to ``nn.Identity`` (``latent`` equals the raw
+            input). Defaults to None.
+        latent_size (int, optional): Dimensionality of the ``latent`` variable (the
+            backbone's output). Inferred from ``backbone.out_features`` when the
+            backbone exposes it (e.g. :class:`~torch_concepts.Backbone`); otherwise
+            required. Defaults to ``input_size`` when no backbone is used.
+        plate (bool, optional): Layout of the concept variables. ``None`` (default) and
+            ``True`` group the concepts of the same type and cardinality into a single
+            variable, called a plate. ``False`` builds one variable per concept.
+        loss (nn.Module, optional): Loss function for training, called as
+            ``loss(output, target, model)`` (e.g.
+            :class:`~torch_concepts.nn.ConceptLoss`, which applies plain PyTorch losses
+            to each concept type).
+        metrics (ConceptMetrics, optional): Metrics for evaluation. They are cloned for
+            the train, validation and test splits.
+        optim_class (torch.optim.Optimizer, optional): Optimizer class (not instance),
+            e.g. ``torch.optim.AdamW``.
+        optim_kwargs (dict, optional): Keyword arguments for the optimizer, e.g.
+            ``{'lr': 0.001, 'weight_decay': 1e-4}``.
+        scheduler_class (torch.optim.lr_scheduler._LRScheduler, optional): Learning rate
+            scheduler class, e.g. ``StepLR`` or ``CosineAnnealingLR``.
+        scheduler_kwargs (dict, optional): Keyword arguments for the scheduler. Include
+            the ``'monitor'`` key for ``ReduceLROnPlateau``.
+        scale_concepts (bool, optional): Whether to train on scaled continuous concepts
+            when the batches provide a scaler for them. Metrics are computed on the
+            original scale in both cases. Defaults to ``True``.
 
-    Lightning Training Parameters (only used when lightning=True)
-    -------------------------------------------------------------
-    loss : nn.Module, optional
-        Loss function for training (e.g. ``ConceptLoss``).  Use per-type
-        composition via ``ConceptLoss`` to combine multiple terms (see
-        ``binary``, ``binary_weights``, etc.).
-    metrics : ConceptMetrics or dict, optional
-        Metrics for evaluation. Can be a ConceptMetrics object or dict with keys
-        'train_metrics', 'val_metrics', 'test_metrics' mapping to MetricCollections.
-    optim_class : torch.optim.Optimizer, optional
-        Optimizer class (not instance). E.g., torch.optim.Adam, torch.optim.AdamW.
-    optim_kwargs : dict, optional
-        Keyword arguments for optimizer. E.g., {'lr': 0.001, 'weight_decay': 1e-4}.
-    scheduler_class : torch.optim.lr_scheduler._LRScheduler, optional
-        Learning rate scheduler class. E.g., StepLR, CosineAnnealingLR.
-    scheduler_kwargs : dict, optional
-        Keyword arguments for scheduler. Include 'monitor' key for ReduceLROnPlateau.
-    **kwargs
-        Additional arguments passed to nn.Module superclass.
+    Attributes:
+        supported_concept_types (frozenset): Class-level declaration of which concept
+            types this model supports. An empty set means no restriction. Concrete
+            models set this to e.g. ``frozenset({"binary", "categorical"})``. The
+            recognized strings are the keys of
+            :attr:`~torch_concepts.annotations.Annotations.type_groups`: ``"binary"``,
+            ``"categorical"``, ``"continuous"``.
+        concept_annotations (Annotations): Concept-axis annotations for each concept.
+        concept_names (List[str]): List of concept variable names from annotations.
+        backbone (nn.Module): Module mapping the raw input to the ``latent`` variable
+            (``nn.Identity`` if none was provided). Runs inside the PGM as the
+            ``latent | input`` CPD.
+        input_size (int or tuple): Shape of the raw input (the PGM's ``input`` node).
+        latent_size (int): Dimensionality of the ``latent`` variable (input to the
+            concept encoders).
 
-    Attributes
-    ----------
-    supported_concept_types : frozenset
-        Class-level declaration of which concept types this model supports.
-        An empty set means no restriction. Concrete models set this to e.g.
-        ``frozenset({"binary", "categorical"})``. The recognised strings are the
-        keys of :attr:`~torch_concepts.annotations.Annotations.type_groups`:
-        ``"binary"``, ``"categorical"``, ``"continuous"``.
-    concept_annotations : Annotations
-        Concept-axis annotations for each concept.
-    concept_names : List[str]
-        List of concept variable names from annotations.
-    backbone : nn.Module
-        Module mapping the raw input to the ``latent`` variable (``nn.Identity`` if
-        none was provided). Runs inside the PGM as the ``latent | input`` CPD.
-    input_size : int
-        Dimensionality of the raw input (the PGM's ``input`` node).
-    latent_size : int
-        Dimensionality of the ``latent`` variable (input to the concept encoders).
+    Note:
+        - Subclasses must build ``self.pgm`` in their ``__init__`` and then call
+          :meth:`setup_inference`.
+        - Subclasses can redefine the class attributes :attr:`variable_distributions`
+          and :attr:`variable_dist_kwargs` to change the default distribution family
+          of a concept type.
 
-    Notes
-    -----
-    - **Concept Distributions**: Distributions are model state, not annotation
-      state. Each model has a per-*type* policy (the class attributes
-      :attr:`variable_distributions` / :attr:`variable_dist_kwargs`) mapping a
-      concept's type (binary/categorical/continuous) to a distribution class;
-      a subclass overrides these to change how it models a type, and a caller
-      can override per instance with the ``variable_distributions`` argument.
-      Activations are derived from the distribution at inference time (not stored).
-    - Subclasses must implement ``forward()``.
-    - For Lightning training, set lightning=True. The BaseLearner mixin is
-      automatically added via ``__new__``.
-    - The latent_size attribute is critical for downstream concept encoders
-      to determine input dimensionality.
+    Example:
+        The model picks a distribution for each concept from its type; override a
+        whole type with ``variable_distributions``:
 
-    Examples
-    --------
-    The model picks a distribution for each concept from its type; override a
-    whole type with ``variable_distributions``:
+        >>> import torch
+        >>> import torch.nn as nn
+        >>> from torch.distributions import Bernoulli, RelaxedBernoulli
+        >>> from torch_concepts.nn import ConceptBottleneckModel
+        >>> from torch_concepts.annotations import Annotations
+        >>>
+        >>> ann = Annotations(
+        ...     labels=['c1', 'c2', 'task'],
+        ...     cardinalities=[1, 1, 1],
+        ...     types=['binary', 'binary', 'binary'],
+        ... )
+        >>>
+        >>> # Option 1: let the model pick distributions from each concept's type
+        >>> model = ConceptBottleneckModel(
+        ...     input_size=10, annotations=ann, task_names=['task']
+        ... )
+        >>> model.variable_distributions['binary'] is Bernoulli
+        True
+        >>>
+        >>> # Option 2: override how this model models a whole type
+        >>> model = ConceptBottleneckModel(
+        ...     input_size=10, annotations=ann, task_names=['task'],
+        ...     variable_distributions={'binary': RelaxedBernoulli},
+        ... )
+        >>>
+        >>> # Manual training loop
+        >>> optimizer = torch.optim.AdamW(model.parameters(), lr=0.001)
+        >>> loss_fn = nn.BCEWithLogitsLoss()
+        >>> x = torch.randn(32, 10)
+        >>> y = torch.randint(0, 2, (32, 3)).float()
+        >>> 
+        >>> for epoch in range(3):
+        ...     optimizer.zero_grad()
+        ...     out = model(query=['c1', 'c2', 'task'], input=x)
+        ...     loss = loss_fn(out.logits, y)
+        ...     loss.backward()
+        ...     optimizer.step()
 
-    >>> import torch
-    >>> import torch.nn as nn
-    >>> from torch.distributions import Bernoulli, RelaxedBernoulli
-    >>> from torch_concepts.nn import ConceptBottleneckModel
-    >>> from torch_concepts.annotations import Annotations
-    >>>
-    >>> ann = Annotations(
-    ...     labels=['c1', 'c2', 'task'],
-    ...     cardinalities=[1, 1, 1],
-    ...     types=['binary', 'binary', 'binary'],
-    ... )
-    >>>
-    >>> # Option 1: let the model pick distributions from each concept's type
-    >>> model = ConceptBottleneckModel(
-    ...     input_size=10, annotations=ann, task_names=['task']
-    ... )
-    >>> model.variable_distributions['binary'] is Bernoulli
-    True
-    >>>
-    >>> # Option 2: override how this model models a whole type
-    >>> model = ConceptBottleneckModel(
-    ...     input_size=10, annotations=ann, task_names=['task'],
-    ...     variable_distributions={'binary': RelaxedBernoulli},
-    ... )
-    >>>
-    >>> # Manual training loop
-    >>> optimizer = torch.optim.AdamW(model.parameters(), lr=0.001)
-    >>> loss_fn = nn.BCEWithLogitsLoss()
-    >>> x = torch.randn(32, 10)
-    >>> y = torch.randint(0, 2, (32, 3)).float()
-    >>> 
-    >>> for epoch in range(3):
-    ...     optimizer.zero_grad()
-    ...     out = model(query=['c1', 'c2', 'task'], input=x)
-    ...     loss = loss_fn(out.logits, y)
-    ...     loss.backward()
-    ...     optimizer.step()
-
-    See Also
-    --------
-    torch_concepts.nn.modules.high.models.cbm.ConceptBottleneckModel : Concrete CBM implementation
-    torch_concepts.nn.modules.high.base.learner.BaseLearner : Lightning training logic
-    torch_concepts.annotations.Annotations : Concept annotation container
+    See Also:
+        - :class:`~torch_concepts.nn.ConceptBottleneckModel`: a concrete model
+        - ``torch_concepts.nn.modules.high.base.learner.BaseLearner``: Lightning
+          training logic
+        - :class:`~torch_concepts.Annotations`: concept annotation container
     """
 
     supported_concept_types: frozenset = frozenset()
 
-    #: Per-*type* distribution policy: which distribution this model uses for each
-    #: concept type (``'binary'`` / ``'categorical'`` / ``'continuous'``).
-    #: Distributions are a model concern; a subclass
-    #: overrides this to change how it models a type, and a caller can override it
-    #: per instance with the ``variable_distributions`` constructor arg.
-    variable_distributions: Dict[str, Type] = dict(_DEFAULT_DISTRIBUTIONS)
+    #: Distribution family that the CPDs of each concept type use
+    #: (``'binary'`` / ``'categorical'`` / ``'continuous'``). The constructor
+    #: argument of the same name overrides it for one instance.
+    variable_distributions: Dict[str, Type] = {
+        "binary": torch.distributions.Bernoulli,
+        "categorical": torch.distributions.OneHotCategorical,
+        "continuous": torch.distributions.Normal,
+    }
     #: Default keyword arguments per distribution class (e.g. relaxation temperature).
     variable_dist_kwargs: Dict[Type, dict] = dict(DEFAULT_DIST_KWARGS)
 
@@ -226,16 +186,13 @@ class BaseModel(nn.Module, ABC):
         This method dynamically creates a combined class that includes
         BaseLearner when lightning=True.
         
-        Parameters
-        ----------
-        lightning : bool, default False
-            If True, adds BaseLearner mixin for Lightning training.
-            If False, returns a pure PyTorch module without Lightning integration.
-        
-        Returns
-        -------
-        BaseModel
-            Instance of the combined class with BaseLearner mixin.
+        Args:
+            lightning (bool, optional): If True, adds BaseLearner mixin for Lightning
+                training. If False, returns a pure PyTorch module without Lightning
+                integration. Defaults to ``False``.
+
+        Returns:
+            BaseModel: Instance of the combined class with BaseLearner mixin.
         """
         combined_class = with_training_mode(cls, lightning)
         instance = object.__new__(combined_class)
@@ -272,12 +229,9 @@ class BaseModel(nn.Module, ABC):
         self._setup_backbone(backbone, input_size, latent_size)
 
     def _setup_annotations(self, annotations: Optional[Annotations]) -> None:
-        """Resolve concept annotations and store :attr:`concept_annotations`/:attr:`concept_names`.
+        """Store :attr:`concept_annotations` and :attr:`concept_names`.
 
-        The annotation carries only structural information (labels, types,
-        cardinalities); the distribution per concept is a model concern, resolved
-        from the per-type policy :attr:`variable_distributions`. Rejects concept
-        types this model cannot handle.
+        Rejects concept types this model cannot handle.
         """
         if annotations is None:
             return
@@ -288,14 +242,6 @@ class BaseModel(nn.Module, ABC):
         # Reject annotations that contain concept types this model cannot handle.
         self._validate_concept_types()
 
-    def distribution_of(self, name: str) -> Type:
-        """Distribution class this model uses for concept ``name`` (by its type)."""
-        return self.variable_distributions[self.concept_annotations.concept(name).type]
-
-    def dist_kwargs_of(self, name: str) -> dict:
-        """Distribution keyword arguments this model uses for concept ``name``."""
-        return dict(self.variable_dist_kwargs.get(self.distribution_of(name), {}))
-
     # ------------------------------------------------------------------
     # Level factories (plate grouping) — shared by all concept models
     # ------------------------------------------------------------------
@@ -303,12 +249,10 @@ class BaseModel(nn.Module, ABC):
         """Partition ``names`` into homogeneous ``(type, cardinality)`` groups.
 
         Returns ``[((type, cardinality), [names]), ...]`` in first-appearance
-        order — one entry per distinct ``(type, cardinality)``. A plate must be
-        homogeneous, so this is the **minimum** number of plates that can cover the
-        level: fully homogeneous → 1 group, two homogeneous families (e.g. 10
-        Bernoulli + 10 identical categorical) → 2 groups, all distinct → N groups.
-        Reads only annotation scalars — it builds no ``Variable`` objects — so it
-        stays cheap even for very large levels.
+        order, with one entry per distinct ``(type, cardinality)``. The members of
+        a plate share type and cardinality, so this is the **minimum** number of
+        plates that can cover ``names``. For example, 10 binary concepts and 10
+        categorical concepts of equal cardinality give 2 groups.
         """
         axis = self.concept_annotations
         groups: Dict[tuple, List[str]] = {}
@@ -348,10 +292,9 @@ class BaseModel(nn.Module, ABC):
         """A single plate :class:`ConceptVariable` over homogeneous ``members``."""
         c0 = self.concept_annotations.concept(members[0])
         return ConceptVariable(
-            names=name,
+            name=name,
             members=list(members),
-            distribution=self.distribution_of(c0.name),
-            dist_kwargs=self.dist_kwargs_of(c0.name),
+            type=c0.type,
             size=c0.cardinality,
         )
 
@@ -359,21 +302,21 @@ class BaseModel(nn.Module, ABC):
         """A single (non-plate) :class:`ConceptVariable` for concept ``name``."""
         c = self.concept_annotations.concept(name)
         return ConceptVariable(
-            names=c.name,
-            distribution=self.distribution_of(c.name),
-            dist_kwargs=self.dist_kwargs_of(c.name),
+            name=c.name,
+            type=c.type,
             size=c.cardinality,
         )
 
     def build_concept_variables(self, names: List[str], plate_name: str) -> List[ConceptVariable]:
         """Build the concept variable(s) for a set of concepts, as a list of ``ConceptVariable``.
 
-        Uses :meth:`_plate_layout`. By default (``plate`` ``None``/``True``)
-        homogeneous concepts are grouped into the minimum number of plates — each a
-        :class:`ConceptVariable` with one member per grouped concept, and even a
-        lone concept a single-member plate. With ``plate=False`` each concept is an
-        individual variable named after itself. Returning a list lets callers wire
-        the CPDs and the Bayesian network identically however the set splits.
+        By default (``plate`` ``None``/``True``) the concepts of the same type and
+        cardinality are grouped into one plate, a :class:`ConceptVariable` with one
+        member per concept. A concept whose type and cardinality are unique is a
+        plate with one member. A single plate is named ``plate_name``. Several
+        plates are named ``{plate_name}_{type}_{cardinality}`` (e.g.
+        ``concepts_binary_1``). With ``plate=False`` each concept is an individual
+        variable named after itself.
         """
         out: List[ConceptVariable] = []
         for kind, name, members in self._plate_layout(names, plate_name):
@@ -393,22 +336,21 @@ class BaseModel(nn.Module, ABC):
         """Build the per-concept state-embedding variable(s), aligned with the concepts.
 
         Each concept contributes ``cardinality`` state embeddings of width
-        ``embedding_size``. This uses the **same** :meth:`_plate_layout` as
-        :meth:`build_concept_variables`, so — called with the same ``names`` — the
-        returned list aligns element-by-element with the concept variables: group
-        ``i``'s embeddings feed group ``i``'s concepts. Per group it returns:
+        ``embedding_size``. The concepts are grouped as in
+        :meth:`build_concept_variables`. For the same ``names``, element ``i`` of
+        this list therefore holds the embeddings of the concepts in element ``i`` of
+        that list. The list contains:
 
-        * a plate of ``k`` homogeneous concepts → one :class:`EmbeddingVariable` of
-          shape ``(k * cardinality, embedding_size)`` (the members' state embeddings
-          stacked into one matrix); a lone concept is a single-member plate of
-          shape ``(cardinality, embedding_size)``;
+        * for a plate of ``k`` concepts, one :class:`EmbeddingVariable` of shape
+          ``(k * cardinality, embedding_size)``, the state embeddings of its members
+          stacked into one matrix;
         * with ``plate=False``, one ``EmbeddingVariable`` per concept of shape
           ``(cardinality, embedding_size)``, named via ``name_fmt``.
 
-        Only *concept* embeddings belong here. Global/shared embeddings (``input``,
-        ``latent``, model-wide latents) are not per-concept and carry no grouping —
-        build those directly with :class:`EmbeddingVariable`. ``plate_name`` must
-        differ from the concepts' ``plate_name`` so the plate nodes do not collide.
+        ``plate_name`` must differ from the ``plate_name`` of the concepts, since the
+        variables of a model have unique names. Embeddings that do not belong to a
+        concept (``input``, ``latent``) are built directly with
+        :class:`EmbeddingVariable`.
         """
         out: List[EmbeddingVariable] = []
         for kind, name, members in self._plate_layout(names, plate_name):
@@ -419,7 +361,7 @@ class BaseModel(nn.Module, ABC):
                 name = name_fmt.format(name)
                 c = self.concept_annotations.concept(members[0])
                 shape = (c.cardinality, embedding_size)
-            out.append(EmbeddingVariable(name, distribution=Delta, shape=shape))
+            out.append(EmbeddingVariable(name, shape=shape))
         return out
 
     def _setup_backbone(
@@ -468,10 +410,8 @@ class BaseModel(nn.Module, ABC):
         Lightning conventions so that calling ``.train()`` / ``.eval()``
         automatically selects the correct engine.
 
-        Returns
-        -------
-        BaseInference
-            The currently active inference engine.
+        Returns:
+            BaseInference: The currently active inference engine.
         """
         if self.training and self.train_inference is not None:
             return self.train_inference
@@ -481,9 +421,7 @@ class BaseModel(nn.Module, ABC):
         """Raise if the annotations contain concept types this model does not support.
 
         Does nothing when :attr:`supported_concept_types` is empty (no restriction).
-        Uses :attr:`pyc.Annotations.type_groups` to
-        determine each concept's type (``"binary"``, ``"categorical"``,
-        ``"continuous"``).
+        The types come from :attr:`torch_concepts.Annotations.type_groups`.
         """
         if not self.supported_concept_types:
             return
@@ -510,29 +448,22 @@ class BaseModel(nn.Module, ABC):
         train_inference=None,
         train_inference_kwargs=None,
     ):
-        """Set up — or later swap — the eval/train inference engines.
+        """Set up, or later replace, the evaluation and training inference engines.
 
-        Called once at construction to wire the engines around the model's
-        ``pgm``, and callable again on an already-instantiated model to change
-        inference. Only the engines whose class is passed are (re)built; any
-        engine left as ``None`` keeps its current instance, so you can replace
-        just the eval or just the train engine. On the very first setup the
-        training engine falls back to the ``inference`` class (so passing only
-        ``inference`` wires both). Because the :attr:`inference` property reads
-        ``eval_inference``/``train_inference``, a replacement is used on the
-        next :meth:`forward`.
+        Subclasses call it at construction, once ``self.pgm`` is built. Call it
+        again to change the engines of an existing model. In that case an engine
+        whose class is ``None`` keeps its current instance, and the keyword
+        arguments given for it are ignored.
 
-        Parameters
-        ----------
-        inference : type, optional
-            Evaluation inference engine class. Engine left unchanged if None.
-        inference_kwargs : dict, optional
-            Keyword arguments forwarded to the evaluation engine.
-        train_inference : type, optional
-            Training inference engine class. On first setup defaults to
-            ``inference``; on later swaps the engine is left unchanged if None.
-        train_inference_kwargs : dict, optional
-            Keyword arguments forwarded to the training engine.
+        Args:
+            inference (type, optional): Class of the evaluation engine. Required at
+                construction.
+            inference_kwargs (dict, optional): Keyword arguments of the evaluation
+                engine.
+            train_inference (type, optional): Class of the training engine. At
+                construction it defaults to ``inference``.
+            train_inference_kwargs (dict, optional): Keyword arguments of the training
+                engine. They do not default to ``inference_kwargs``.
         """
         if inference is not None:
             self.eval_inference = inference(self.pgm, **(inference_kwargs or {}))
@@ -568,10 +499,8 @@ class BaseModel(nn.Module, ABC):
         Defaults to ``nn.Identity`` when no backbone was provided, so it is always
         callable.
 
-        Returns
-        -------
-        nn.Module
-            Backbone module (e.g., ResNet, ViT, MLP) or ``nn.Identity``.
+        Returns:
+            nn.Module: Backbone module (e.g., ResNet, ViT, MLP) or ``nn.Identity``.
         """
         return self._backbone
 
@@ -592,29 +521,30 @@ class BaseModel(nn.Module, ABC):
         input: Optional[torch.Tensor] = None,
         **inference_kwargs,
     ) -> InferenceOutput:
-        """Unified forward pass for all inference engines.
+        """Query the model through its active inference engine.
 
-        The active inference engine is selected automatically based on
-        ``self.training`` (toggled by ``.train()`` / ``.eval()``). The result is
-        keyed by *quantity*: ``out.logits`` (equivalently ``out.params['logits']``)
-        is one annotated tensor spanning every queried concept, sliceable by name
-        — ``out.logits['c1']`` — with the columns of a variable that reports a
-        different quantity living under its own key (``out.loc`` / ``out.scale``).
+        The engine is selected by ``self.training`` (toggled by ``.train()`` /
+        ``.eval()``). The result is keyed by *quantity*, the name of a distribution
+        parameter. ``out.logits`` (equivalently ``out.params['logits']``) is one
+        annotated tensor with the logits of all the queried concepts that report
+        them. It is sliced by name, as in ``out.logits['c1']``. A concept with a
+        ``Normal`` distribution is found under ``out.loc`` and ``out.scale``.
 
-        Parameters
-        ----------
-        query : List[str]
-            Concept names to query.
-        evidence : Dict[str, torch.Tensor], optional
-            Evidence dict mapping variable names to observed tensors.
-        input : torch.Tensor, optional
-            Raw input tensor; placed into ``evidence['input']`` so the backbone
-            CPD inside the PGM can consume it.
+        Args:
+            query (List[str] or Dict[str, torch.Tensor or None]): Names of the concepts
+                or variables to query. A dict maps each name to its ground truth, or to
+                ``None``. Engines with teacher forcing (``p_int > 0``) use the values as
+                ground truth. Engines that estimate a probability (e.g.
+                :class:`~torch_concepts.nn.RejectionSampling`) require them, and return
+                in ``out.probabilities`` their probability given the evidence.
+            evidence (Dict[str, torch.Tensor], optional): Evidence dict mapping variable
+                names to observed tensors.
+            input (torch.Tensor, optional): Raw input tensor, observed as
+                ``evidence['input']``.
+            **inference_kwargs: Further arguments of the ``query`` method of the engine.
 
-        Returns
-        -------
-        InferenceOutput
-            ``params``/``samples``/``probabilities`` from the engine.
+        Returns:
+            InferenceOutput: ``params``/``samples``/``probabilities`` from the engine.
         """
         if evidence is None:
             evidence = {}
@@ -638,7 +568,7 @@ class BaseModel(nn.Module, ABC):
         return [
             (var.name, [(axis.get_index(m), axis.concept(m).cardinality) for m in var.members])
             for var in self.pgm.variables.values()
-            if var.variable_type == "concept"
+            if isinstance(var, ConceptVariable)
         ]
 
     @functools.cached_property
@@ -690,8 +620,8 @@ class BaseModel(nn.Module, ABC):
         Args:
             ground_truth: Batch concept ground truth of shape ``(batch, n_concepts)``,
                 integer-coded, with columns ordered as in ``concept_annotations.labels``.
-                May be a plain :class:`torch.Tensor` or an :class:`AnnotatedTensor`
-                (unwrapped internally).
+                The columns of an :class:`AnnotatedTensor` are matched by name
+                instead, so they can come in any order.
 
         Returns:
             dict[str, torch.Tensor]: Map from concept variable name to its query
@@ -699,7 +629,7 @@ class BaseModel(nn.Module, ABC):
         """
         # By name, not position: the batch may order (or hold more) concepts.
         if isinstance(ground_truth, AnnotatedTensor):
-            ground_truth = ground_truth[list(self.concept_annotations.labels)].tensor
+            ground_truth = ground_truth[self.concept_annotations].tensor
         raw = ground_truth
         query = {}
         for name, segments in self._query_segments.items():
@@ -717,32 +647,30 @@ class BaseModel(nn.Module, ABC):
         return query
 
     def prepare_query(self, batch: Dict, step='train') -> Dict:
-        """The query a training/eval step asks for, built from a batch: every
-        concept, teacher-forced at ``'train'`` and latent otherwise, so
-        evaluation measures the model unaided.
+        """Build the query of a training or evaluation step from a batch.
 
-        The keys are the same either way, only the values differ, so this makes a
-        difference only to an engine with ``p_int > 0`` (``VariationalInference``,
-        ``IndependentInference``). Override to observe a subset, or to read other
-        batch entries::
+        The query contains every concept, with its ground truth at ``'train'`` and
+        with ``None`` otherwise. The ground truth has an effect only with a training
+        engine that applies teacher forcing (``p_int > 0``), such as
+        ``VariationalInference`` or ``IndependentInference``. Override to observe a
+        subset, or to read other batch entries::
 
             q = self.fully_observed_query(batch['concepts']['c'])
             return {n: (v if n in KEEP else None) for n, v in q.items()}
 
-        Parameters
-        ----------
-        batch : dict
-            ``{'inputs': {...}, 'concepts': {'c': AnnotatedTensor, ...}, ...}`` —
-            under the learner, with inputs and concepts already scaled.
-        step : {'train', 'val', 'test'}
+        Args:
+            batch (dict):
+                ``{'inputs': {...}, 'concepts': {'c': AnnotatedTensor, ...}, ...}`` —
+                under the learner, with inputs and concepts already scaled.
+            step (str): One of ``'train'``, ``'val'`` or ``'test'``.
         """
         query = self.fully_observed_query(batch['concepts']['c'])
         return query if step == 'train' else {name: None for name in query}
 
     def prepare_evidence(self, batch: Dict, step='train') -> Dict:
-        """The evidence a training/eval step observes, built from a batch: the
-        input only (``{"input": batch['inputs']['x']}``).
+        """Build the evidence of a training or evaluation step from a batch.
 
+        The evidence is the input only (``{"input": batch['inputs']['x']}``).
         Override to supply additional observed (non-concept) variables, per
         ``step`` if they differ between training and evaluation.
         """
@@ -751,20 +679,17 @@ class BaseModel(nn.Module, ABC):
     def prepare_target(self, batch: Dict) -> Dict:
         """The ``target`` a loss receives, built from a batch.
 
-        Default: the batch inputs (``'x'``, ...) plus the concept ground truth
-        under ``'c'``, the concept-space :class:`AnnotatedTensor` (one column per
-        concept) losses and metrics align to the predictions by name. Override to
+        By default it contains the batch inputs (``'x'``, ...) and, under ``'c'``,
+        the concept ground truth: an :class:`AnnotatedTensor` with one column per
+        concept. Losses and metrics match it to the predictions by name. Override to
         organize the target for a model (e.g. supervise only the tasks).
 
-        Parameters
-        ----------
-        batch : dict
-            ``{'inputs': {...}, 'concepts': {'c': AnnotatedTensor, ...}, ...}`` —
-            under the learner, with inputs and concepts already scaled.
+        Args:
+            batch (dict):
+                ``{'inputs': {...}, 'concepts': {'c': AnnotatedTensor, ...}, ...}`` —
+                under the learner, with inputs and concepts already scaled.
 
-        Returns
-        -------
-        dict
-            ``{**batch['inputs'], 'c': concept-space AnnotatedTensor}``.
+        Returns:
+            dict: ``{**batch['inputs'], 'c': concept-space AnnotatedTensor}``.
         """
         return {**batch['inputs'], 'c': batch['concepts']['c']}

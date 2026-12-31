@@ -24,17 +24,17 @@ from torch_concepts.nn.modules.mid.variable import ConceptVariable, EmbeddingVar
 def _chain(k=3):
     """x -> c{c0..ck-1} -> y, so the plate is both a child and a parent."""
     torch.manual_seed(0)
-    x = EmbeddingVariable("x", distribution=Delta, size=2)
+    x = EmbeddingVariable("x", size=2)
     c = ConceptVariable("c", members=[f"c{i}" for i in range(k)],
-                        distribution=dist.Bernoulli)
-    y = ConceptVariable("y", distribution=dist.Bernoulli)
+                        type="binary")
+    y = ConceptVariable("y", type="binary")
     return x, c, y, BayesianNetwork(
         variables=[x, c, y],
         factors=[
-            ParametricCPD(x, parametrization={"value": FixedPrior(torch.zeros(2))}),
-            ParametricCPD(c, parents=[x],
+            ParametricCPD(x, Delta, parametrization={"value": FixedPrior(torch.zeros(2))}),
+            ParametricCPD(c, dist.Bernoulli, parents=[x],
                           parametrization=nn.Sequential(nn.Linear(2, k), nn.Sigmoid())),
-            ParametricCPD(y, parents=[c],
+            ParametricCPD(y, dist.Bernoulli, parents=[c],
                           parametrization=nn.Sequential(nn.Linear(k, 1), nn.Sigmoid())),
         ],
     )
@@ -59,10 +59,10 @@ class TestStructure:
 
     def test_a_model_without_plates_is_returned_unchanged(self):
         torch.manual_seed(0)
-        a = ConceptVariable("a", distribution=dist.Bernoulli)
+        a = ConceptVariable("a", type="binary")
         pgm = BayesianNetwork(
             variables=[a],
-            factors=[ParametricCPD(a, parametrization={"probs": FixedPrior(torch.tensor([0.3]))})],
+            factors=[ParametricCPD(a, dist.Bernoulli, parametrization={"probs": FixedPrior(torch.tensor([0.3]))})],
         )
         assert unpack_plates(pgm) is pgm
 
@@ -109,8 +109,8 @@ class TestSeparability:
 class TestUndirectedIsRejected:
     def test_a_plate_in_a_potential_scope_raises(self):
         torch.manual_seed(0)
-        g = ConceptVariable("g", members=["g1", "g2"], distribution=dist.Bernoulli)
-        b = ConceptVariable("b", distribution=dist.Bernoulli)
+        g = ConceptVariable("g", members=["g1", "g2"], type="binary")
+        b = ConceptVariable("b", type="binary")
         mrf = MarkovNetwork(
             variables=[g, b],
             factors=[ParametricPotential(scope=[g, b], parametrization=nn.Linear(3, 1))],
@@ -126,8 +126,8 @@ class TestUndirectedIsRejected:
         not build.
         """
         torch.manual_seed(0)
-        g = ConceptVariable("g", members=["g1", "g2"], distribution=dist.Bernoulli)
-        b = ConceptVariable("b", distribution=dist.Bernoulli)
+        g = ConceptVariable("g", members=["g1", "g2"], type="binary")
+        b = ConceptVariable("b", type="binary")
         energy = nn.Linear(2, 1)
         mrf = MarkovNetwork(
             variables=[g, b],

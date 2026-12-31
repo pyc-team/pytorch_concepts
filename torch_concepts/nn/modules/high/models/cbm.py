@@ -3,21 +3,10 @@
 A bipartite model where the input is mapped to a set of concepts and the tasks
 are predicted from those concepts (Koh et al., ICML 2020): a linear encoder maps
 the latent representation to the concepts, and a linear predictor maps the
-concepts to the tasks (no concept embeddings).
+concepts to the tasks.
 
-The model is assembled by a single builder, :meth:`_build_model`. Each bipartite
-level (concepts, tasks) is built by the shared factory
-:meth:`~torch_concepts.nn.modules.high.base.model.BaseModel.build_concept_variables`,
-which groups homogeneous concepts into the minimum number of plates: a fully
-homogeneous level collapses to a single plate, a heterogeneous level splits into
-one plate per ``(type, cardinality)`` family, and even a lone concept is a
-single-member plate. Because each level is always a list of variables, the CPD
-wiring and the :class:`BayesianNetwork` assembly are written once and work for
-every layout.
-
-References
-----------
-Koh et al. "Concept Bottleneck Models", ICML 2020. https://proceedings.mlr.press/v119/koh20a.html
+References:
+    Koh et al. "Concept Bottleneck Models", ICML 2020. https://proceedings.mlr.press/v119/koh20a.html
 """
 from typing import List, Optional, Union
 
@@ -26,16 +15,12 @@ import torch
 from torch.distributions import Bernoulli, OneHotCategorical, Normal
 
 from .....annotations import Annotations
-from .....distributions import Delta
 from ...low.encoders.linear import LinearEmbeddingToConcept
 from ...low.lazy import LazyConstructor
 from ...low.predictors.linear import LinearConceptToConcept
-from ...low.priors import LearnablePrior
 from ...mid.inference.base import BaseInference
 from ...mid.inference.torch.deterministic import DeterministicInference
 from ...mid.graph.bayesian_network import BayesianNetwork
-from ...mid.factors.cpd import ParametricCPD
-from ...mid.variable import EmbeddingVariable
 from ...mid.distributions import DEFAULT_DIST_KWARGS
 from ..base.bipartite import BipartiteModel
 
@@ -47,38 +32,33 @@ class ConceptBottleneckModel(BipartiteModel):
     Works as a pure PyTorch module by default, or as a Lightning module when
     ``lightning=True``.
 
-    Parameters
-    ----------
-    input_size : int
-        Dimensionality of input features (after the backbone, if any).
-    annotations : Annotations
-        Concept annotations (labels, cardinalities, types).
-    task_names : Union[List[str], str]
-        Names of the task variables (a subset of the annotation labels).
-    inference : BaseInference, optional
-        Evaluation inference engine class. Defaults to ``DeterministicInference``.
-    inference_kwargs : dict, optional
-        Keyword arguments forwarded to the evaluation inference engine.
-    train_inference : BaseInference, optional
-        Training inference engine class (defaults to ``inference``).
-    train_inference_kwargs : dict, optional
-        Keyword arguments forwarded to the training inference engine.
-    lightning : bool, default False
-        If True, adds Lightning training capabilities.
-    plate : bool or None, default None
-        Per-level plate preference (forwarded to :class:`BaseModel` and consumed by
-        the level factories). ``None`` (default) and ``True`` group homogeneous
-        concepts into the minimum number of plates — even a lone concept becomes a
-        single-member plate. ``False`` uses one individual variable per concept.
-    **kwargs
-        Forwarded to :class:`BaseModel` (e.g. ``backbone``, ``latent_size``, and
-        the Lightning training arguments).
+    Args:
+        input_size (int or tuple): Shape of the raw input, before the backbone if any.
+        annotations (Annotations): Concept annotations (labels, cardinalities, types).
+        task_names (Union[List[str], str]): Names of the task variables (a subset of the
+            annotation labels).
+        inference (BaseInference, optional): Evaluation inference engine class. Defaults
+            to ``DeterministicInference``.
+        inference_kwargs (dict, optional): Keyword arguments forwarded to the evaluation
+            inference engine.
+        train_inference (BaseInference, optional): Training inference engine class
+            (defaults to ``inference``).
+        train_inference_kwargs (dict, optional): Keyword arguments forwarded to the
+            training inference engine. They do not default to ``inference_kwargs``.
+        lightning (bool, optional): If True, adds Lightning training capabilities.
+            Defaults to ``False``.
+        plate (bool or None, optional): ``None`` and ``True`` group the concepts of the
+            same type and cardinality into a single variable, called a plate, and the
+            tasks likewise. ``False`` uses one individual variable per concept. Defaults
+            to ``None``.
+        **kwargs: Forwarded to :class:`BaseModel` (e.g. ``backbone``, ``latent_size``,
+            and the Lightning training arguments).
     """
 
     supported_concept_types = frozenset({"binary", "categorical", "continuous"})
     param_for_discrete_var = "logits"
 
-    # Per-type distribution policy: how this model models each concept type.
+    # Default distribution family of each concept type.
     variable_distributions = {
         'binary': Bernoulli,
         'categorical': OneHotCategorical,
@@ -107,7 +87,6 @@ class ConceptBottleneckModel(BipartiteModel):
             plate=plate,
             **kwargs,
         )
-        # One builder for both layouts (plate / individual, decided per level).
         self.pgm = self._build_model()
 
         # once self.pgm is built, we can set up the inference engines (train and eval)
@@ -118,40 +97,13 @@ class ConceptBottleneckModel(BipartiteModel):
             train_inference_kwargs,
         )
 
-    def _input_latent_block(self):
-        """Raw input → latent block.
-
-        Returns ``(input_var, latent_var, input_cpd, latent_cpd)``: the raw
-        ``input`` enters the PGM as evidence and the backbone runs *inside* the
-        PGM as the ``latent | input`` CPD.
-        """
-        input_var = EmbeddingVariable("input", distribution=Delta, shape=self.input_size)
-        latent_var = EmbeddingVariable("latent", distribution=Delta, size=self.latent_size)
-        input_cpd = ParametricCPD(
-            input_var,
-            parents=[],
-            parametrization=LearnablePrior(input_var.shape),
-        )
-        latent_cpd = ParametricCPD(
-            latent_var,
-            parents=[input_var],
-            parametrization=self.backbone,
-        )
-        return input_var, latent_var, input_cpd, latent_cpd
-    
     def _build_model(self) -> BayesianNetwork:
         """Assemble the CBM Bayesian network: ``input → latent → concepts → tasks``.
 
         The backbone runs as the ``latent | input`` CPD; a linear encoder maps
         ``latent`` to the concepts and a linear predictor maps the concepts to the
-        tasks. Each concept-side level is materialised by
-        :meth:`~torch_concepts.nn.modules.high.base.model.BaseModel.build_concept_variables`
-        as a list of concept variables — homogeneous concepts share a plate, the
-        rest are individual variables. ``ParametricCPD`` broadcasts over each list
-        to build one CPD per variable, with the parametrization built per variable
-        so every distribution family gets its correct parameter (e.g. ``logits``);
-        ``LazyConstructor`` then sizes each layer from the variable's ``param_sizes``
-        and its parents' sizes.
+        tasks. :meth:`concept_cpd` builds one CPD per concept variable, with the
+        distribution family of its type.
         """
         input_var, latent_var, input_cpd, latent_cpd = self._input_latent_block()
 
@@ -159,33 +111,29 @@ class ConceptBottleneckModel(BipartiteModel):
         tasks = self.build_concept_variables(self.task_names, plate_name="tasks")
 
         # latent → concepts: one encoder per concept variable (per group).
-        encoders = ParametricCPD(
-            variable=concepts,
-            parents=[latent_var],
-            parametrization=[
-                self._flexible_parametrization(
-                    variable=c,
-                    first=LazyConstructor(LinearEmbeddingToConcept), # parameterization for the first parameter
-                    second=LazyConstructor(LinearEmbeddingToConcept), # parameterization for the second parameter
-                    # nn.Softplus() or ScaleTrilActivation will be 
-                    # attached automatically to the second head for continuous variables.
-                )
-                for c in concepts
-            ],
-        )
-        # concepts → tasks: every concept group is a parent of every task.
-        predictors = ParametricCPD(
-            variable=tasks,
-            parents=concepts,
-            parametrization=[
-                self._flexible_parametrization(
-                    variable=t,
-                    first=LazyConstructor(LinearConceptToConcept),
-                    second=LazyConstructor(LinearConceptToConcept),
-                )
-                for t in tasks
-            ],
-        )
+        encoders = [
+            self.concept_cpd(
+                c,
+                parents=[latent_var],
+                first=LazyConstructor(LinearEmbeddingToConcept), # parameterization for the first parameter
+                second=LazyConstructor(LinearEmbeddingToConcept), # parameterization for the second parameter
+                # nn.Softplus() or TrilActivation will be
+                # attached automatically to the second head for continuous variables.
+            )
+            for c in concepts
+        ]
+        # concepts → tasks: every concept group is a parent of every task. The predictors get
+        # the parents' annotations, so their weights read by concept name (named_weight).
+        parents = self.concept_annotations.subset([m for c in concepts for m in c.members])
+        predictors = [
+            self.concept_cpd(
+                t,
+                parents=concepts,
+                first=LazyConstructor(LinearConceptToConcept, in_concepts=parents),
+                second=LazyConstructor(LinearConceptToConcept, in_concepts=parents),
+            )
+            for t in tasks
+        ]
 
         return BayesianNetwork(
             variables=[input_var, latent_var, *concepts, *tasks],

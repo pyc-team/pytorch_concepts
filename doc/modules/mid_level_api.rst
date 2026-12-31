@@ -38,9 +38,9 @@ Factors
 Activations
 -----------
 
-A CPD applies no activation, so a parametrization module must already emit a
-value in its parameter's domain. ``DefaultActivation`` supplies the family's
-standard mapping for a given parameter.
+A CPD applies no activation to the output of its parametrization modules, which must
+be a valid value of the corresponding parameter. ``DefaultActivation`` provides the
+standard activation for a given variable type and parameter.
 
 .. autosummary::
    :toctree: generated
@@ -58,6 +58,8 @@ Probabilistic Models
    ProbabilisticModel
    BayesianNetwork
    MarkovNetwork
+   DynamicBayesianNetwork
+   plot_pgm
 
 Inference
 ---------
@@ -76,6 +78,7 @@ Inference
    RejectionSampling
    ImportanceSampling
    VariationalInference
+   UnrolledInference
    BaseProposal
    MutilatedNetworkProposal
 

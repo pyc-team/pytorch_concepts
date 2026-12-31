@@ -17,8 +17,9 @@ class ProbabilisticModel(nn.Module, ABC):
     """Abstract probabilistic graphical model represented as a factor graph.
 
     **Abstract**: instantiate :class:`BayesianNetwork` or :class:`MarkovNetwork`
-    instead. Subclasses inherit the shared machinery and add their own
-    structural validation by overriding :meth:`_validate_factors`.
+    instead, or define a subclass for a graph that mixes CPDs and potentials.
+    Subclasses inherit the shared machinery and add their own structural
+    validation by overriding :meth:`_validate_factors`.
 
     Parameters
     ----------
@@ -151,17 +152,16 @@ class ProbabilisticModel(nn.Module, ABC):
 
     # ----------------------------------------------------------- graph queries
     def factor_names_of(self, var: Union[str, Variable]) -> List[str]:
-        """Names of the factors whose ``scope`` includes ``var`` (or ``var``'s plate).
+        """Names of the factors whose ``scope`` includes ``var`` or one of its members.
 
-        The name-level view of :meth:`factors_of`, for callers (e.g. belief
-        propagation) that key their own tables by factor name and would
-        otherwise reach into the private adjacency map.
+        ``var`` is a variable of the model or its name. A plate member is not
+        accepted and raises ``KeyError``: pass its plate.
         """
         name = var.name if isinstance(var, Variable) else var
         return list(self._var_factors[name])
 
     def factors_of(self, var: Union[str, Variable]) -> List[ParametricFactor]:
-        """All factors whose ``scope`` includes ``var`` (or ``var``'s plate)."""
+        """The factors themselves, for the names of :meth:`factor_names_of`."""
         return [self._factors[fn] for fn in self.factor_names_of(var)]
 
     def neighbors(self, var: Union[str, Variable]) -> List[Variable]:
@@ -198,16 +198,26 @@ class ProbabilisticModel(nn.Module, ABC):
     def _index_members(self) -> None:
         """Map every queryable name to its owning variable.
 
-        A plate contributes its own name plus one entry per member 
-        (all pointing to the plate); an ordinary variable contributes just itself. 
-        Column selection lives on the variable (``Variable.select``).
+        A plate contributes its own name plus one entry per member
+        (all pointing to the plate); an ordinary variable contributes just itself.
+
+        Every name must be unique across the model: evidence, queries and
+        interventions address variables and members by name, so a repeated one
+        would silently resolve to whichever variable came last.
         """
         self._addressable: Dict[str, Variable] = {}
         for var in self.variables.values():
-            self._addressable[var.name] = var
-            if var.is_plate:
-                for member in var.members:
-                    self._addressable[member] = var
+            names = [var.name, *var.members] if var.is_plate else [var.name]
+            for name in names:
+                other = self._addressable.get(name)
+                if other is not None:
+                    raise ValueError(
+                        f"Name {name!r} is used by both {other.name!r} and "
+                        f"{var.name!r}. Variable and plate-member names must be unique "
+                        "across the model, since evidence, queries and interventions "
+                        "address them by name."
+                    )
+                self._addressable[name] = var
 
         # Cached once: validation looks this up on every query, and a plate can
         # contribute many member names, so we avoid rebuilding the set each call.
@@ -219,19 +229,14 @@ class ProbabilisticModel(nn.Module, ABC):
         return self._queryable_names
 
     def resolve(self, name: str) -> Variable:
-        """The owning variable for ``name`` (the plate itself for a member name).
-
-        Column selection lives on the variable (``Variable.select``), so this only
-        maps a name to the variable that produces it.
-        """
+        """The owning variable for ``name`` (the plate itself for a member name)."""
         return self._addressable[name]
 
     def extract(self, name: str, values: Dict[str, torch.Tensor]) -> torch.Tensor:
         """Value for any queryable ``name`` from whole-variable ``values``.
 
-        The whole tensor for a variable name, a column slice (a view) for a
-        plate-member name. Independent of how many factors reference the
-        variable, so it works for directed and undirected models alike.
+        The whole tensor, flattened to ``(*leading, size)``, for a variable
+        name; the slice of the member (a view) for a plate-member name.
         """
         var = self.resolve(name)
         value = values[var.name]
@@ -242,7 +247,10 @@ class ProbabilisticModel(nn.Module, ABC):
     def extract_params(
         self, name: str, params: Dict[str, Dict[str, torch.Tensor]]
     ) -> Dict[str, torch.Tensor]:
-        """Same as :meth:`extract` for per-parameter dicts (``select``)."""
+        """Same as :meth:`extract` for the dict of parameters of each variable.
+
+        The parameters of a whole variable keep the rank of its event.
+        """
         var = self.resolve(name)
         params = params[var.name]
         if name == var.name:

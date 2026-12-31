@@ -91,7 +91,7 @@ class Semantic:
 
 class CMRSemantic(Semantic):
     """
-    CMR (Concept Masking and Reasoning) Semantic implementation.
+    Semantic of the Concept-based Memory Reasoner (CMR).
 
     This semantic uses simple arithmetic operations for fuzzy logic:
     - Conjunction: multiplication

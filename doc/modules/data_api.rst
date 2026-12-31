@@ -19,6 +19,7 @@ supervision to a dataset.
    :nosignatures:
 
    ConceptDataset
+   DynamicConceptDataset
 
 .. autosummary::
    :toctree: generated
@@ -44,10 +45,15 @@ Datasets
    MNISTEvenOddDataset
    MNISTAdditionDataset
    ColorMNISTDataset
+   ColorFashionMNISTDataset
    MNISTArithmeticDataset
    DSpritesRegressionDataset
    AWA2Dataset
    CUBDataset
+   HAM10000Dataset
+   WearDataset
+   CBISDDSMDataset
+   PneumothoraxDataset
 
 Data Modules
 ------------
@@ -62,10 +68,31 @@ Data Modules
    CelebADataModule
    PendulumDataModule
    ColorMNISTDataModule
+   ColorFashionMNISTDataModule
    MNISTArithmeticDataModule
    DSpritesRegressionDataModule
    AWA2DataModule
    CUBDataModule
+   HAM10000DataModule
+   WearDataModule
+   CBISDDSMDataModule
+   PneumothoraxDataModule
+
+.. currentmodule:: torch_concepts.data.splitters
+
+Splitters
+---------
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   RandomSplitter
+   NativeSplitter
+   CustomSplitter
+   FixedIndicesSplitter
+   InductiveSplitter
+   TransductiveSplitter
 
 Environment
 -----------

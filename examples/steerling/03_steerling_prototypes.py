@@ -1,10 +1,11 @@
 """
-SteerlingLowLevelModel — end-to-end concept bottleneck demo
-============================================================
+SteerlingLowLevelModelPrototypes: scoring a concept with prototypes
+===================================================================
 
-Tokenize a text prompt and run it through ``SteerlingLowLevelModel``,
-which internally wires backbone → known/unknown concept heads →
-concept embedding mixers + residual correction → LM head.
+Generate text with ``SteerlingLowLevelModelPrototypes`` and print the top
+concepts of each new token. The score of one known concept is computed from the
+distance between the hidden state of the token and a few example texts
+(prototypes), ordered from the least to the most related to the concept.
 
 Requirements:
     pip install steerling huggingface_hub safetensors
@@ -28,8 +29,7 @@ device = "cuda" if torch.cuda.is_available() else "cpu"
 device = "cpu"
 
 # ── 1. Instantiate the low-level model ────────────────────────────
-# The model builds itself in its native bfloat16 (see the dtype= arg to
-# override), halving the CPU-RAM peak during weight load.
+# The modules are built in the dtype given in the Steerling config (bfloat16).
 model = SteerlingLowLevelModelPrototypes()
 
 model.to(device=device)
@@ -42,6 +42,7 @@ concept_df = ConceptCatalog.load().to_df()
 target_concept = "Gender, Sex, and Patriarchy"
 target_concept_id = concept_df.index[concept_df["concept_name"] == target_concept].item()
 
+# ── 2. Prototypes, from the least to the most related to the concept ──
 prototypes = {
     target_concept_id: [
         "The train departs platform 4 at 9:15 and makes stops in three towns before reaching the coast.",

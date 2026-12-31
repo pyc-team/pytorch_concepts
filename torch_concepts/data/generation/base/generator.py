@@ -12,10 +12,10 @@ Postprocessor = Callable[[list[Any]], list[Any]]
 
 
 class Generator(ABC):
-    """Base class for automatic concept generators.
+    """Base class for concept generators.
 
-    Dataset -> concepts
-    A generator maps dataset-level information to a concept-axis annotation.
+    A generator returns an :class:`~torch_concepts.Annotations` object, which
+    defines the concepts for a dataset.
     """
 
     @abstractmethod

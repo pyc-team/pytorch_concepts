@@ -10,14 +10,13 @@ from torch_concepts.tensor import AnnotatedTensor
 
 
 class Sequential(torch.nn.Sequential):
-    """``nn.Sequential`` whose **first** module may take multiple inputs.
+    """``nn.Sequential`` whose first module may take multiple inputs.
 
-    Standard ``nn.Sequential`` threads one tensor through the chain, so its first
-    layer cannot be a multi-input PyC layer such as
+    This class passes all of its inputs to the first module, which can therefore
+    be a multi-input PyC layer such as
     :class:`~torch_concepts.nn.MixConceptEmbeddingToConcept` (``forward(concepts,
-    embeddings)``). This subclass forwards **all** of its inputs to the first
-    module, then threads that module's single output through the rest — while a
-    single-tensor ``seq(x)`` still behaves exactly like ``nn.Sequential``.
+    embeddings)``). Each of the other modules receives the output of the previous
+    one. With a single input tensor the behaviour is that of ``nn.Sequential``.
 
     If ``out_concepts`` (an :class:`~torch_concepts.Annotations`) is set,
     :meth:`annotate` wraps an output in an

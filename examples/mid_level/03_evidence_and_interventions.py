@@ -38,6 +38,7 @@ from torch_concepts.nn import (
     ParametricCPD,
     UncertaintyInterventionPolicy,
     intervention,
+    intervention_curve,
 )
 
 seed_everything(42)
@@ -53,10 +54,10 @@ x_train, x_test = x[:800], x[800:]
 c_train, c_test = c[:800], c[800:]
 y_train, y_test = y[:800], y[800:]
 
-input_var = EmbeddingVariable("input", distribution=Delta, size=2)
-latent = EmbeddingVariable("latent", distribution=Delta, size=16)
-concepts = ConceptVariable("concepts", members=["C1", "C2"], distribution=Bernoulli)
-xor = ConceptVariable("xor", distribution=Bernoulli)
+input_var = EmbeddingVariable("input", size=2)
+latent = EmbeddingVariable("latent", size=16)
+concepts = ConceptVariable("concepts", members=["C1", "C2"], type="binary")
+xor = ConceptVariable("xor", type="binary")
 
 encoder = torch.nn.Sequential(torch.nn.Linear(2, 16), torch.nn.LeakyReLU())
 concept_encoder = LinearEmbeddingToConcept(in_embeddings=16, out_concepts=2)
@@ -65,15 +66,17 @@ task_predictor = MLPConceptToConcept(in_concepts=2, out_concepts=1, hidden_size=
 model = BayesianNetwork(
     variables=[input_var, latent, concepts, xor],
     factors=[
-        ParametricCPD(input_var, parents=[], parametrization=LearnablePrior(2)),
-        ParametricCPD(latent, parents=[input_var], parametrization=encoder),
+        ParametricCPD(input_var, Delta, parents=[], parametrization=LearnablePrior(2)),
+        ParametricCPD(latent, Delta, parents=[input_var], parametrization=encoder),
         ParametricCPD(
             concepts,
+            Bernoulli,
             parents=[latent],
             parametrization={"logits": concept_encoder},
         ),
         ParametricCPD(
             xor,
+            Bernoulli,
             parents=[concepts],
             parametrization={"logits": task_predictor},
         ),
@@ -104,8 +107,9 @@ print(f"no knowledge:               task accuracy {task_accuracy(no_knowledge):.
 # %%
 # Evidence
 # --------
-# Observe one member of the plate, or the whole plate, by name. Evidence takes
-# plain tensors: ``.tensor`` unwraps the annotated labels.
+# Observe one member of the plate, or the whole plate, by name. The values are
+# plain tensors here (``.tensor`` drops the labels); an ``AnnotatedTensor`` is
+# also accepted and is read by label.
 on_c1 = {"input": x_test, "C1": c_test[["C1"]].tensor}
 on_both = {"input": x_test, "concepts": c_test.tensor}
 with torch.no_grad():
@@ -124,9 +128,23 @@ c_true = torch.logit(c_test, eps=1e-6)
 with torch.no_grad(), intervention(
     model,
     GroundTruthIntervention(c_true),
-    UncertaintyInterventionPolicy(),
     ["C1", "C2"],
+    UncertaintyInterventionPolicy(),
     quantile=0.5,
 ):
     least_sure = engine.query(["xor"], evidence={"input": x_test})
 print(f"least confident concept:    task accuracy {task_accuracy(least_sure):.3f}")
+
+# ``intervention_curve`` sweeps the budget: the task accuracy after overriding
+# 0, 1 and 2 concepts of each sample, the least confident first. The engine is
+# queried with the input, and the names locate the layer.
+curve = intervention_curve(
+    model=engine,
+    layer_name=None,
+    intervention_strategy=GroundTruthIntervention(c_true),
+    concepts_to_intervene_on=["C1", "C2"],
+    intervention_policy=UncertaintyInterventionPolicy(),
+    dataloader=[{"inputs": {"x": x_test}, "concepts": {"c": dataset.concepts[800:]}}],
+    task="xor",
+)
+print("intervention curve:         task accuracy", " -> ".join(f"{accuracy:.3f}" for accuracy in curve))

@@ -4,7 +4,7 @@ Installation
 Requirements
 ^^^^^^^^^^^^
 
-PyC needs Python 3.10 or newer and PyTorch 2.6 or newer. pip installs a recent PyTorch
+PyC needs Python 3.10 or newer and PyTorch 2.6 or newer. pip installs a compatible PyTorch
 automatically; for a specific build (CPU-only, or a given CUDA version), install PyTorch
 first by following the `PyTorch instructions <https://pytorch.org/get-started/locally/>`_.
 

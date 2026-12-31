@@ -1,18 +1,17 @@
-"""Raw layers and activations for a continuous variable's ``scale`` parameter.
+"""Layers and activations for the ``scale`` parameter of a continuous variable.
 
 A :class:`~torch_concepts.nn.modules.mid.factors.cpd.ParametricCPD` applies no
-activation: every module must already emit a value in its parameter's natural
-domain. A scale head is therefore a raw layer followed by the activation that
-makes its output valid — a plain
-:class:`~torch_concepts.nn.Sequential` of the two.
+activation, so each of its modules must output a value in the domain of its
+parameter. A module for the scale is therefore a layer followed by an activation,
+composed with :class:`~torch_concepts.nn.Sequential`. The activation depends on the
+distribution:
 
-For a ``Normal``'s per-element ``scale`` that activation is stock
-``torch.nn.Softplus``. ``MultivariateNormal``'s ``scale_tril`` has no stock
-equivalent — it is a *matrix* with a positive diagonal — so :class:`TrilActivation`
-supplies it.
+* ``Normal`` has a positive ``scale`` per element, given by ``torch.nn.Softplus``;
+* ``MultivariateNormal`` has a triangular matrix ``scale_tril`` with a positive
+  diagonal, given by :class:`TrilActivation`.
 
-:class:`GlobalScale` is the raw *layer* side of the same contract: one learnable
-value shared by every sample and element, for a homoscedastic Gaussian likelihood.
+:class:`GlobalScale` can be used as the layer. It returns a single value shared by
+every sample and element, as in a homoscedastic Gaussian likelihood.
 """
 
 from __future__ import annotations
@@ -27,30 +26,23 @@ import torch.nn.functional as F
 # TODO: could these be implemented as PyC layers?
 
 class TrilActivation(nn.Module):
-    """Map a flat raw tensor to a Cholesky factor ``scale_tril``.
+    """Map a flat tensor to a Cholesky factor ``scale_tril``.
 
     ``MultivariateNormal`` is parametrized by the lower-triangular Cholesky
-    factor :math:`L` of its covariance, which the network emits flat: the
-    ``size * (size + 1) // 2`` free entries (see
-    :func:`~torch_concepts.nn.modules.mid.distributions._lower_triangular`).
-    This scatters them into a ``(*leading, size, size)`` lower-triangular matrix
-    and forces the diagonal positive, which is what makes :math:`L L^\\top` a
-    valid positive-definite covariance.
-
-    Entries are read in the row-major order of :func:`torch.tril_indices`; the
-    mapping is an arbitrary but fixed bijection, so the layer before it simply
-    learns it.
+    factor :math:`L` of its covariance. The input holds the
+    ``size * (size + 1) // 2`` free entries of :math:`L` in its last dimension,
+    in the row-major order of :func:`torch.tril_indices`. The output is the
+    ``(*leading, size, size)`` lower-triangular matrix. Its diagonal is made
+    positive, so that :math:`L L^\\top` is a valid positive-definite covariance.
 
     Parameters
     ----------
     size : int
         Event width of the variable, i.e. the side length of :math:`L`.
     transform : callable, default ``F.softplus``
-        Applied to the diagonal entries only; the strictly-lower entries stay
-        unconstrained, as they must.
+        Applied to the diagonal entries only. It must return non-negative values.
     floor : float, default 1e-6
-        Added to the diagonal so :math:`L` is never singular — a zero there
-        makes the covariance non-invertible and ``log_prob`` infinite.
+        Added to the diagonal so that :math:`L` is never singular.
 
     Examples
     --------
@@ -105,31 +97,26 @@ class TrilActivation(nn.Module):
 class GlobalScale(nn.Module):
     """One scalar scale, shared by every element and every sample.
 
-    A **raw** head for a continuous variable's ``scale``: it ignores its input
-    and broadcasts a single value to ``(batch, size)``, the flat layout every
-    distribution parameter uses. ``nn.Softplus`` is composed on top like any
-    other raw ``scale`` head, so ``softplus(raw)`` is the standard deviation.
-    Costs one parameter where a per-input head (e.g. a second copy of a decoder)
-    costs a whole network. Reads a single leading dimension (``x.shape[0]``).
+    The input is used only for its batch size ``x.shape[0]``. The output is a single
+    value broadcast to ``(batch, size)``. It must be followed by ``nn.Softplus``:
+    the standard deviation is ``softplus(output)``.
 
-    With ``learnable=False`` the value is a **fixed** hyper-parameter rather than
-    a parameter. That matters for a Gaussian likelihood: a learned scale settles
-    at the residual RMS, and since the NLL's gradient carries a ``1 / scale**2``
-    factor, shrinking it silently inflates the reconstruction term relative to
-    everything else it is summed with (a VAE's KL, say). Pinning the scale keeps
-    that trade-off fixed and explicit.
+    With ``learnable=False`` the scale is a fixed hyperparameter. This matters when
+    a Gaussian likelihood is summed with other loss terms, e.g. the KL divergence of
+    a VAE. The gradient of the likelihood with respect to the mean is proportional to
+    ``1 / scale**2``, so a learned scale changes the relative weight of the terms
+    during training, whereas a fixed scale keeps it constant.
 
     Parameters
     ----------
     size : int
         Event width of the variable (``variable.size``).
     init : float, default 1.0
-        The standard deviation — at initialisation when ``learnable``, for good
-        when not. Stored as ``log(expm1(init))`` so ``softplus`` returns it exactly.
+        The standard deviation, i.e. the value after ``softplus``. It is the initial
+        value if ``learnable``, and the fixed value otherwise.
     learnable : bool, default True
-        Whether the value is trained. When ``False`` it is a non-persistent
-        buffer: it follows ``.to(device)`` but stays out of ``state_dict``, since
-        it is set by config rather than learned.
+        Whether the value is trained. If ``False`` it is a non-persistent
+        buffer: it follows ``.to(device)`` but is not saved in the ``state_dict``.
 
     Examples
     --------

@@ -37,7 +37,6 @@ from torch_concepts.nn import (
     FixedPrior,
     ParametricCPD,
     RejectionSampling,
-    UniformPolicy,
     intervention,
 )
 
@@ -47,10 +46,10 @@ seed_everything(42)
 # Model
 # -----
 # Each CPD gives the probability of its variable from its parents' values.
-genotype = ConceptVariable("genotype", distribution=Bernoulli)
-smoking = ConceptVariable("smoking", distribution=Bernoulli)
-tar = ConceptVariable("tar", distribution=Bernoulli)
-cancer = ConceptVariable("cancer", distribution=Bernoulli)
+genotype = ConceptVariable("genotype", type="binary")
+smoking = ConceptVariable("smoking", type="binary")
+tar = ConceptVariable("tar", type="binary")
+cancer = ConceptVariable("cancer", type="binary")
 
 
 def probability(fn):
@@ -62,22 +61,26 @@ scm = BayesianNetwork(
     factors=[
         ParametricCPD(
             genotype,
+            Bernoulli,
             parents=[],
             parametrization={"probs": FixedPrior(torch.tensor([0.3]))},
         ),
         ParametricCPD(
             smoking,
+            Bernoulli,
             parents=[genotype],
             parametrization=probability(lambda g: 0.2 + 0.6 * g),
         ),
         ParametricCPD(
             tar,
+            Bernoulli,
             parents=[smoking],
             parametrization=probability(lambda s: 0.1 + 0.8 * s),
         ),
         # parents are concatenated on the last axis: [genotype, tar]
         ParametricCPD(
             cancer,
+            Bernoulli,
             parents=[genotype, tar],
             parametrization=probability(
                 lambda gt: 0.1 + 0.5 * gt[..., :1] + 0.3 * gt[..., 1:]
@@ -107,7 +110,7 @@ report("P(cancer | smoking = 1 vs 0)", seen)
 # -----
 done = []
 for value in (1.0, 0.0):
-    with intervention(scm, DoIntervention(value), UniformPolicy(), ["smoking"]):
+    with intervention(scm, DoIntervention(value), ["smoking"]):
         out = rejection.query({"cancer": one}, evidence={})
     done.append(out.probabilities.item())
 report("P(cancer | do(smoking = 1 vs 0))", done)

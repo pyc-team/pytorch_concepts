@@ -782,5 +782,59 @@ class TestAutoencoderIntegration(unittest.TestCase):
         self.assertLess(embeddings.shape[1], n_features)
 
 
+# =============================================================================
+# Early stopping and the best weights, on a run that diverges after one epoch
+# =============================================================================
+
+DATA = torch.randn(64, 8, generator=torch.Generator().manual_seed(1))
+
+
+class _RecordingMSE(nn.MSELoss):
+    """The MSE loss, recording each value: with one batch, one per epoch."""
+
+    def __init__(self):
+        super().__init__()
+        self.losses = []
+
+    def forward(self, output, target):
+        loss = super().forward(output, target)
+        self.losses.append(loss.item())
+        return loss
+
+
+def _diverging_trainer(epochs, patience=100):
+    """A step of lr=1 overshoots: the first epoch has the lowest loss."""
+    torch.manual_seed(0)
+    trainer = AutoencoderTrainer(input_shape=8, latent_dim=8, lr=1.0, epochs=epochs, batch_size=64,
+                                 patience=patience, device='cpu')
+    trainer.criterion = _RecordingMSE()
+    trainer.train(DATA)
+    return trainer
+
+
+def test_training_stops_after_patience_epochs_without_improvement():
+    losses = _diverging_trainer(epochs=100, patience=2).criterion.losses
+    assert min(losses[1:]) > losses[0]   # the first epoch stays the best
+    assert len(losses) == 3
+
+
+def test_latents_come_from_the_best_epoch_not_the_last():
+    longer = _diverging_trainer(epochs=8)
+    assert min(range(8), key=longer.criterion.losses.__getitem__) == 0
+    assert torch.allclose(longer.extract_latent(), _diverging_trainer(epochs=1).extract_latent())
+
+
+def test_latents_follow_the_order_of_the_rows():
+    trainer = AutoencoderTrainer(input_shape=8, latent_dim=3, epochs=2, batch_size=5, device='cpu')
+    trainer.train(DATA)
+    latent = trainer.extract_latent()
+    with torch.no_grad():
+        assert torch.allclose(latent, trainer.model.encoder(DATA))
+
+
+def test_zero_epochs_do_not_crash():
+    AutoencoderTrainer(input_shape=8, latent_dim=3, epochs=0, device='cpu').train(DATA)
+
+
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])

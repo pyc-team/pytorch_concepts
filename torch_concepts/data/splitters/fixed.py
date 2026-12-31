@@ -28,6 +28,8 @@ class FixedIndicesSplitter(Splitter):
         test_idxs (sequence of int, optional): Test indices. Defaults to None.
 
     Example:
+        >>> from torch_concepts.data import ToyDataset
+        >>> dataset = ToyDataset(dataset='xor', n_gen=100)
         >>> splitter = FixedIndicesSplitter(
         ...     train_idxs=range(0, 70),
         ...     val_idxs=range(70, 90),

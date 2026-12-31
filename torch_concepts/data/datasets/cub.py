@@ -23,7 +23,8 @@ import shutil
 
 from torch_concepts import Annotations
 from torch_concepts.data.base import ConceptDataset
-from torch_concepts.data.io import download_url
+from torch_concepts.data.io import TAR_FILTER, download_url
+from torch_concepts.env import DATA_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ def _import_torchvision():
 N_CLASSES = 200
 
 URLS = [
-    # NOTE: we retrieve the .pkl split files from the CEM repository since I cannot find the m in the CBM repo.
+    # The .pkl split files of Koh et al., as provided in the CEM repository.
     "https://raw.githubusercontent.com/mateoespinosa/cem/main/cem/data/CUB200/class_attr_data_10",
     "https://data.caltech.edu/records/65de6-vp158/files/CUB_200_2011.tgz?download=1",
 ]
@@ -708,9 +709,10 @@ class CUBDataset(ConceptDataset):
     annotated with 112 binary semantic attributes selected by Koh et al.
     [CBM Paper] from the full set of 312 CUB attributes.
 
-    Official train / val / test splits from the pre-processed pickle files
-    are preserved; use :class:`~torch_concepts.data.splitters.NativeSplitter`
-    in the corresponding datamodule.
+    The files are downloaded on first use. The train / val / test splits are those
+    of the pre-processed pickle files of Koh et al. Use
+    :class:`~torch_concepts.data.splitters.NativeSplitter` to obtain them in a
+    datamodule.
 
     The concept vector per sample contains:
 
@@ -720,8 +722,10 @@ class CUBDataset(ConceptDataset):
     Parameters
     ----------
     root : str, optional
-        Root directory that contains ``class_attr_data_10/`` and
-        ``CUB_200_2011/``.  Defaults to ``./data/CUB200``.
+        Root directory. It contains the content of the ``CUB_200_2011`` archive
+        (``images/``, ``attributes/``, ...) and the pickle files in
+        ``class_attr_data_10/``. Missing files are downloaded. Defaults to
+        ``~/.cache/pyc/cub`` (or ``$PYC_CACHE/cub``).
     image_size : int, optional
         Side length (px) images are resized to.  Defaults to 224.
     concept_subset : list of str, optional
@@ -729,9 +733,11 @@ class CUBDataset(ConceptDataset):
     label_descriptions : dict, optional
         Mapping from concept name to human-readable description.
     split : {'train', 'val', 'test'}, optional
-        Native CUB partition to keep. ``None`` keeps all partitions and
-        preserves datamodule/native-splitter behavior.
+        Split to keep. ``None`` (default) keeps all samples, as required by
+        ``NativeSplitter``.
     """
+
+    cache_keys = ("image_size", "split")
 
     def __init__(
         self,
@@ -742,7 +748,7 @@ class CUBDataset(ConceptDataset):
         split: Optional[str] = None,
     ):
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', 'CUB200')
+            root = os.path.join(DATA_ROOT, 'cub')
         self.root = root
         self.image_size = image_size
         self.label_descriptions = label_descriptions
@@ -803,16 +809,15 @@ class CUBDataset(ConceptDataset):
             
         # store the Koh et al. pre-processed pickle files in a subfolder "class_attr_data_10"
         class_attr_dir = os.path.join(self.root, "class_attr_data_10")
-        if not os.path.exists(class_attr_dir):
-            os.makedirs(class_attr_dir)
-            for split_name in ('train', 'val', 'test'):
-                url = f"{URLS[0]}/{split_name}.pkl"
-                download_url(url, class_attr_dir)
+        os.makedirs(class_attr_dir, exist_ok=True)
+        for split_name in ('train', 'val', 'test'):
+            if not os.path.exists(os.path.join(class_attr_dir, f"{split_name}.pkl")):
+                download_url(f"{URLS[0]}/{split_name}.pkl", class_attr_dir)
 
         tgz_path = download_url(URLS[1], self.root)
         
         with tarfile.open(tgz_path, "r:gz") as tar:
-            tar.extractall(path=self.root)
+            tar.extractall(path=self.root, **TAR_FILTER)
         os.unlink(tgz_path)
 
         # Move all the files outside of the nested "CUB_200_2011" folder to the root
@@ -944,7 +949,7 @@ class CUBDataset(ConceptDataset):
         return split_series[split_lower.str.startswith(split_name)].index.tolist()
 
     def _make_data(self) -> List[dict]:
-        """Build lightweight metadata records kept for LF-CBM-style examples."""
+        """Return the image path and the class label of each sample."""
         return [
             {
                 "img_path": img_path,

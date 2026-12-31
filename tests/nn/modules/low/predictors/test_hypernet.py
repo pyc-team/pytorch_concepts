@@ -3,6 +3,7 @@ Comprehensive tests for HyperlinearConceptEmbeddingToConcept.
 """
 import unittest
 import torch
+from torch_concepts import Annotations
 from torch_concepts.nn import HyperlinearConceptEmbeddingToConcept
 
 
@@ -101,6 +102,22 @@ class TestHyperlinearConceptEmbeddingToConcept(unittest.TestCase):
         embeddings = torch.randn(3, 1, 32)
         output = predictor(concepts=concepts, embeddings=embeddings)
         self.assertEqual(output.shape, (3, 1))
+
+    def test_in_concepts_as_annotations(self):
+        predictor = HyperlinearConceptEmbeddingToConcept(
+            in_concepts=Annotations(labels=['a', 'b'], cardinalities=[1, 3]), in_embeddings=8)
+        output = predictor(concepts=torch.randn(4, 4), embeddings=torch.randn(4, 2, 8))
+        self.assertEqual(output.shape, (4, 2))
+
+    def test_prune(self):
+        """Dropping a concept is the same as setting it to zero."""
+        predictor = HyperlinearConceptEmbeddingToConcept(in_concepts=3, in_embeddings=8, use_bias=False)
+        concepts, embeddings = torch.randn(4, 3), torch.randn(4, 2, 8)
+        keep = torch.tensor([True, False, True])
+        expected = predictor(concepts=concepts * keep, embeddings=embeddings)
+        predictor.prune(keep)
+        actual = predictor(concepts=concepts[:, keep], embeddings=embeddings)
+        self.assertTrue(torch.allclose(actual, expected, atol=1e-6))
 
 
 if __name__ == '__main__':

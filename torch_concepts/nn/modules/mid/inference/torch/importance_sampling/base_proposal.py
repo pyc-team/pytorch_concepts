@@ -1,22 +1,19 @@
 """BaseProposal — modular proposal distribution for importance sampling.
 
-An importance-sampling proposal is a *full joint* distribution
-:math:`q_\\phi(z \\mid e)` over **all** variables of a
-:class:`BayesianNetwork`, conditioned on the per-query evidence ``e``. It is
+An importance-sampling proposal is a *joint* distribution
+:math:`q_\\phi(z \\mid e)` over all the **non-evidence** variables ``z`` of a
+:class:`BayesianNetwork`, conditioned on the evidence ``e`` of the query. It is
 factorised autoregressively along the network's topological order::
 
     q_phi(z | e) = prod_i  q_phi( x_i | PA_i, e )         (i ranges over non-evidence vars)
 
-The two properties that make this useful for the "evidence-on-the-leaves,
-query-near-the-roots" regime are:
+It has two properties:
 
-* **Evidence-awareness.** Every factor receives the *entire* evidence dict
-  ``e`` (not only its topological ancestors), so a root-level node may condition
-  on a leaf-level observation. This is the backward information flow that prior
-  / ancestral sampling cannot provide.
+* **Evidence-awareness.** Every factor receives the evidence on all the observed
+  variables, so a root may condition on the observation of a leaf. Ancestral
+  sampling only uses the evidence on the ancestors of a variable.
 * **Clamping.** Evidence variables are clamped to their observed value and are
-  *not* sampled, so they contribute no proposal density — exactly mirroring the
-  importance weight assembled by :class:`ImportanceSampling`.
+  *not* sampled, so they contribute no proposal density.
 
 Subclassing
 -----------
@@ -26,9 +23,9 @@ The common case only requires implementing :meth:`propose`, which returns the
 :meth:`sample` then handles the topological traversal, evidence clamping,
 reparameterised sampling, and ``log q`` accumulation — building the relaxed
 distribution from those parameters so the proposal stays in the *same family*
-as the model (which keeps the ``p / q`` density ratio well defined). For full
-control over the joint (e.g. a non-model proposal family or a non-BN
-factorisation), override :meth:`sample` directly.
+as the variable's model CPD (which keeps the ``p / q`` density ratio well
+defined). For full control over the joint (e.g. a non-model proposal family or
+a non-BN factorisation), override :meth:`sample` directly.
 """
 from __future__ import annotations
 
@@ -49,27 +46,23 @@ _BERNOULLI = (dist.Bernoulli, dist.RelaxedBernoulli)
 _ONEHOT = (dist.OneHotCategorical, dist.RelaxedOneHotCategorical)
 
 
-def _stabilize_relaxed(variable: Variable, sample: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
+def _stabilize_relaxed(family: type, sample: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
     """Nudge a relaxed discrete draw off the support boundary.
 
     At low temperature a Gumbel-Softmax / Concrete sample underflows to exact
     0 / 1, where ``log_prob`` evaluates ``log(0) = -inf``. Clamping (and, for the
     one-hot family, renormalising back onto the simplex) keeps ``log q`` and the
-    model ``log p`` finite. Because the *same* stabilised sample is scored by
-    both, the importance ratio is unaffected. Continuous families are returned
-    untouched (their support is unbounded).
+    model ``log p`` finite. Both score the *same* stabilised sample, so
+    the importance ratio is unaffected if the proposal has the parameters of the
+    model, and biased at low temperature otherwise. Continuous families are
+    returned untouched (their support is unbounded).
     """
-    D = variable.distribution
-    if issubclass(D, _BERNOULLI):
+    if issubclass(family, _BERNOULLI):
         return sample.clamp(eps, 1.0 - eps)
-    if issubclass(D, _ONEHOT):
-        # NOTE: ``sample`` arrives in **member layout**
-        # ``(*leading, n_members, *member_shape)`` — see
-        # ``build_relaxed_distribution``, which builds a plate as k independent
-        # RelaxedOneHotCategoricals — so the last axis is *one* member's
-        # simplex and this renormalises each member back onto its own. Applied
-        # to a flat ``(*leading, k * width)`` event it would instead drive every
-        # member's mass to ``1/k`` and throw ``log q`` off by tens of nats.
+    if issubclass(family, _ONEHOT):
+        # NOTE: ``sample`` must be in the **member layout**
+        # ``(*leading, n_members, *member_shape)``, where the last axis is the
+        # simplex of *one* member, so that each member is renormalised on its own.
         s = sample.clamp_min(eps)
         return s / s.sum(dim=-1, keepdim=True)
     return sample
@@ -121,7 +114,7 @@ class BaseProposal(nn.Module, ABC):
         """Return the proposal-distribution parameters for one variable.
 
         Implementations return a ``{param_name: tensor}`` dict using the same
-        schema as the variable's distribution family (e.g. ``{'probs': ...}``
+        schema as the family of the variable's model CPD (e.g. ``{'probs': ...}``
         for Bernoulli / OneHotCategorical, ``{'loc': ..., 'scale': ...}`` for
         Normal), with a leading batch dimension of ``batch_size``.
 
@@ -136,9 +129,10 @@ class BaseProposal(nn.Module, ABC):
             member-handle parents out of their plate's value). Empty for the first
             (root) variable.
         evidence : dict[str, Tensor]
-            The full evidence dict for this query, each shaped
+            The observed value of every fully observed variable, each shaped
             ``(batch_size, *var.shape)``. Available to *every* factor so a root
-            proposal may condition on a leaf observation.
+            proposal may condition on a leaf observation. Evidence on a single
+            plate member is not included.
         batch_size : int
             Leading batch dimension the returned parameters must carry; needed
             e.g. to broadcast an unbatched root parameter to all rows.
@@ -217,11 +211,11 @@ class BaseProposal(nn.Module, ABC):
             # validate_args=False: at low temperature a relaxed draw lands on
             # the simplex / unit-interval boundary, which torch rejects in
             # log_prob even though it is expected here.
-            d = build_relaxed_distribution(var, params, temperature, validate_args=False)
+            d = build_relaxed_distribution(cpd, params, temperature, validate_args=False)
             # Force observed plate members onto the draw before stabilising and
             # scoring, so the proposal and the model score the same value.
             s = cpd.clamp_members(d.rsample(), member_evidence.get(name, {}))
-            s = _stabilize_relaxed(var, s)
+            s = _stabilize_relaxed(cpd.distribution, s)
             log_q = log_q + d.log_prob(s)
             samples[name] = var.as_event(s)
 

@@ -9,26 +9,23 @@ class CelebADataModule(ConceptDataModule):
     """DataModule for CelebA dataset with concept-based learning support.
 
     Handles data loading, splitting, and batching for the CelebA (Large-scale 
-    CelebFaces Attributes) dataset. Supports flexible train/val/test splitting
-    strategies.
+    CelebFaces Attributes) dataset.
 
     Parameters
     ----------
-    seed : int
-        Random seed for reproducibility in data splitting and sampling.
-    name : str
-        Dataset identifier used for caching and logging purposes.
-    root : str
+    root : str, optional
         Root directory where the CelebA dataset is stored or will be downloaded.
+        Default: None (``~/.cache/pyc/celeba``, or ``$PYC_CACHE/celeba``).
     splitter : Splitter, optional
-        Splitting strategy for train/val/test partitioning. Default: NativeSplitter()
-        which uses CelebA's native split.
+        Splitting strategy for train/val/test partitioning. Default: NativeSplitter(),
+        which uses CelebA's native split. Pass None for a RandomSplitter built from
+        ``val_size``, ``test_size`` and ``seed`` (required with ``max_samples``).
     val_size : int or float, optional
-        Validation set size. If float, interpreted as fraction of training data.
-        If int, interpreted as absolute number of samples. Default: 0.1
+        Validation set size, as a fraction of the dataset (float) or a number of
+        samples (int). Used only with ``splitter=None``. Default: 0.1
     test_size : int or float, optional
-        Test set size. If float, interpreted as fraction of data.
-        If int, interpreted as absolute number of samples. Default: 0.2
+        Test set size, given in the same way. Used only with ``splitter=None``.
+        Default: 0.2
     batch_size : int, optional
         Number of samples per batch. Default: 512
     concept_subset : list of str, optional
@@ -37,21 +34,25 @@ class CelebADataModule(ConceptDataModule):
     label_descriptions : dict, optional
         Dictionary mapping attribute names to human-readable descriptions.
         Default: None
+    image_size : int, optional
+        Side length of the images after a centre crop. Default: None (keep the
+        native 218x178)
     workers : int, optional
         Number of worker processes for data loading. Default: 0 (main process only)
     **kwargs
-        Additional arguments passed to parent ConceptDataModule.
+        Additional arguments of ConceptDataModule, e.g. ``seed``, the random seed
+        of the split and of ``max_samples``.
 
     Attributes
     ----------
     dataset : CelebADataset
         The underlying CelebA dataset instance.
-    train_dataset : Dataset
-        Training split of the dataset.
-    val_dataset : Dataset
-        Validation split of the dataset.
-    test_dataset : Dataset
-        Test split of the dataset.
+    trainset : Subset or None
+        Training split, available after ``setup()``.
+    valset : Subset or None
+        Validation split, available after ``setup()``.
+    testset : Subset or None
+        Test split, available after ``setup()``.
 
     Examples
     --------
@@ -60,14 +61,14 @@ class CelebADataModule(ConceptDataModule):
     >>> from torch_concepts import ImageBackbone
     >>> from torch_concepts.data import CelebADataModule
     >>>
-    >>> dm = CelebADataModule(
+    >>> dm = CelebADataModule(                               # doctest: +SKIP
     ...     seed=42,
     ...     root='./data/celeba',
     ...     batch_size=64
     ... )
-    >>> dm.precompute_embeddings(ImageBackbone("resnet50"))  # optional
-    >>> dm.setup()
-    >>> train_loader = dm.train_dataloader()
+    >>> dm.precompute_embeddings(ImageBackbone("resnet50"))  # optional  # doctest: +SKIP
+    >>> dm.setup()                                           # doctest: +SKIP
+    >>> train_loader = dm.train_dataloader()                 # doctest: +SKIP
 
 
     See Also
@@ -95,7 +96,7 @@ class CelebADataModule(ConceptDataModule):
             label_descriptions=label_descriptions,
             image_size=image_size,
         )
-        
+
         super().__init__(
             dataset=dataset,
             val_size=val_size,

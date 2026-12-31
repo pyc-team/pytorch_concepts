@@ -5,10 +5,20 @@ caller-supplied validation and test splitting functions, optionally excluding
 the test indices from the validation split.
 """
 
+from functools import partial
 from typing import Callable, Mapping, Optional
 
 from ..base.dataset import ConceptDataset
 from ..base.splitter import Splitter
+
+
+def _callable_name(split_fn: Optional[Callable]) -> Optional[str]:
+    """Return a function name or callable class name, unwrapping partials."""
+    if not callable(split_fn):
+        return None
+    while isinstance(split_fn, partial):
+        split_fn = split_fn.func
+    return getattr(split_fn, "__name__", type(split_fn).__name__)
 
 
 class CustomSplitter(Splitter):
@@ -29,6 +39,9 @@ class CustomSplitter(Splitter):
     indices are passed to ``val_split_fn`` as a ``mask`` keyword argument so the
     function can exclude them.
 
+    The properties ``val_policy`` and ``test_policy`` return the names of the two
+    functions, or None for a function that was not given.
+
     Args:
         val_split_fn (Callable, optional): Function returning
             ``(train_idxs, val_idxs)``. If None, the validation set is empty and
@@ -45,6 +58,8 @@ class CustomSplitter(Splitter):
             the validation split. Defaults to True.
 
     Example:
+        >>> from torch_concepts.data import ToyDataset
+        >>> dataset = ToyDataset(dataset='xor', n_gen=100)
         >>> def by_threshold(dataset, frac=0.2, mask=None):
         ...     n = len(dataset)
         ...     pool = [i for i in range(n) if mask is None or i not in set(mask)]
@@ -57,6 +72,7 @@ class CustomSplitter(Splitter):
         ... )
         >>> splitter.fit(dataset)
         >>> print(splitter.train_len, splitter.val_len, splitter.test_len)
+        72 8 20
     """
 
     def __init__(
@@ -76,13 +92,13 @@ class CustomSplitter(Splitter):
 
     @property
     def val_policy(self) -> Optional[str]:
-        """Name of the validation split function, if callable."""
-        return self.val_split_fn.__name__ if callable(self.val_split_fn) else None
+        """Name of the validation callable, or None when unset."""
+        return _callable_name(self.val_split_fn)
 
     @property
     def test_policy(self) -> Optional[str]:
-        """Name of the test split function, if callable."""
-        return self.test_split_fn.__name__ if callable(self.test_split_fn) else None
+        """Name of the test callable, or None when unset."""
+        return _callable_name(self.test_split_fn)
 
     def fit(self, dataset: ConceptDataset) -> None:
         """Split the dataset using the custom split functions.

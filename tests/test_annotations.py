@@ -215,15 +215,13 @@ class TestAnnotationsEdgeCases(unittest.TestCase):
         with self.assertRaises((IndexError, ValueError)):
             axis.get_label(-1)
 
-    def test_duplicate_labels_warning(self):
-        """Test warning or error with duplicate labels."""
-        # Depending on implementation, this might raise or warn
-        try:
-            axis = Annotations(labels=['a', 'b', 'a'])
-            # If no error, check behavior
-            self.assertEqual(len(axis.labels), 3)
-        except ValueError:
-            pass  # Expected if duplicates not allowed
+    def test_repeated_labels_cannot_be_selected_by_name(self):
+        axis = Annotations(labels=['a', 'b', 'a'], cardinalities=[1, 1, 1])
+        self.assertEqual(len(axis.labels), 3)
+        with self.assertRaisesRegex(ValueError, "repeated"):
+            axis.get_slice('a')
+        with self.assertRaisesRegex(ValueError, "repeated"):
+            AnnotatedTensor(torch.zeros(4, 3), axis)['a']
 
     def test_special_characters_in_labels(self):
         """Test labels with special characters."""
@@ -427,6 +425,38 @@ class TestAnnotationsSerialization:
         assert axis.cardinalities == [2, 3]
         assert axis.is_nested
         assert axis.states == [['a', 'b'], ['p', 'q', 'r']]
+        assert axis.concept_space is False
+
+    def test_to_dict_and_from_dict_concept_space(self):
+        """Test round-trip serialization preserves concept_space (including categorical concepts)."""
+        logit_ann = Annotations(
+            labels=['color', 'is_red', 'temp'],
+            cardinalities=[3, 1, 1],
+            types=['categorical', 'binary', 'continuous'],
+        )
+        cs_ann = logit_ann.to_concept_space()
+
+        data = cs_ann.to_dict()
+        assert data['concept_space'] is True
+
+        restored = Annotations.from_dict(data)
+        assert restored.concept_space is True
+        assert restored.labels == cs_ann.labels
+        assert restored.cardinalities == [1, 1, 1]
+        assert restored.types == ['categorical', 'binary', 'continuous']
+        assert restored.size == 3
+
+    def test_to_dict_and_from_dict_binary_concept_space(self):
+        """Test round-trip serialization preserves concept_space=True for binary concepts."""
+        cs_ann = Annotations(
+            labels=['a', 'b'],
+            cardinalities=[1, 1],
+            types=['binary', 'binary'],
+        ).to_concept_space()
+
+        restored = Annotations.from_dict(cs_ann.to_dict())
+        assert restored.concept_space is True
+        assert restored.labels == ['a', 'b']
 
 
 class TestAnnotationsShape:
@@ -592,13 +622,36 @@ class TestAnnotationsExtended:
         assert union.labels == ['a', 'b', 'c', 'd']
 
     def test_union_with_overlap(self):
-        """Test union_with with overlapping labels."""
+        """Overlapping labels raise by default; strict=False merges them, the left's winning."""
         axis1 = Annotations(labels=['a', 'b', 'c'])
         axis2 = Annotations(labels=['b', 'c', 'd'])
 
-        union = axis1.union_with(axis2)
+        with pytest.raises(ValueError, match=r"already present: \['b', 'c'\]"):
+            axis1.union_with(axis2)
+
+        union = axis1.union_with(axis2, strict=False)
 
         assert union.labels == ['a', 'b', 'c', 'd']
+
+    def test_union_with_strict_is_not_bypassed_by_a_cached_merge(self):
+        """A merge cached by a non-strict call must not be handed to a strict one."""
+        axis1 = Annotations(labels=['a', 'b'])
+        axis2 = Annotations(labels=['b', 'c'])
+
+        axis1.union_with(axis2, strict=False)  # caches the merge of this pair
+        with pytest.raises(ValueError, match="already present"):
+            axis1.union_with(axis2)
+        # and a strict merge that succeeded is served, unchanged, to a non-strict call
+        axis3 = Annotations(labels=['d'])
+        merged = axis1.union_with(axis3)
+        assert axis1.union_with(axis3, strict=False) is merged
+
+    def test_union_with_left_wins_on_a_repeated_label(self):
+        left = Annotations(labels=['x', 'y'], cardinalities=[1, 3], types=['binary', 'categorical'])
+        right = Annotations(labels=['y', 'z'], cardinalities=[1, 1], types=['binary', 'binary'])
+        merged = left.union_with(right, strict=False)
+        assert merged.labels == ['x', 'y', 'z']
+        assert merged.cardinalities == [1, 3, 1] and merged.types == ['binary', 'categorical', 'binary']
 
     def test_write_once_labels_attribute(self):
         """Test that labels attribute is write-once."""
@@ -1140,7 +1193,7 @@ class TestAnnotationsExtraCoverage(unittest.TestCase):
     def test_union_with_deduplicates(self):
         a = Annotations(labels=['x', 'y'], cardinalities=[1, 1], types=['binary', 'binary'])
         b = Annotations(labels=['y', 'z'], cardinalities=[1, 1], types=['binary', 'binary'])
-        merged = a.union_with(b)
+        merged = a.union_with(b, strict=False)
         self.assertEqual(merged.labels.count('y'), 1)
 
     # ------------------------------------------------------------------
@@ -1258,10 +1311,60 @@ class TestAnnotatedTensorCoverage(unittest.TestCase):
         from torch_concepts.tensor import AnnotatedTensor as AT
         t1 = AT(torch.rand(4, 3), ann1)
         t2 = AT(torch.rand(4, 3), ann2)
-        merged = t1.union_with(t2)
+        merged = t1.union_with(t2, strict=False)
         # 'd' added; 'b','c' not duplicated
         self.assertIn('d', merged.annotations.labels)
         self.assertEqual(merged.annotations.labels.count('b'), 1)
+
+    def test_union_with_raises_on_a_repeated_label_by_default(self):
+        other = self.AnnotatedTensor(self.torch.rand(4, 2), Annotations(labels=['c', 'd']))
+        with self.assertRaisesRegex(ValueError, r"already present: \['c'\]"):
+            self.t.union_with(other)
+        with self.assertRaises(ValueError):
+            self.t.union_with(other, strict=True)
+
+    def test_union_with_not_strict_skips_a_repeated_label_and_keeps_the_left_values(self):
+        other = self.AnnotatedTensor(self.torch.rand(4, 2), Annotations(labels=['c', 'd']))
+        merged = self.t.union_with(other, strict=False)
+        self.assertEqual(merged.annotations.labels, ['a', 'b', 'c', 'd'])
+        self.assertTrue(self.torch.equal(merged['c'].tensor, self.t['c'].tensor))  # the left's c
+        self.assertTrue(self.torch.equal(merged['d'].tensor, other['d'].tensor))
+
+    def test_union_with_raises_on_a_label_repeated_between_operands(self):
+        first = self.AnnotatedTensor(self.torch.rand(4, 1), Annotations(labels=['d']))
+        second = self.AnnotatedTensor(self.torch.rand(4, 2), Annotations(labels=['e', 'd']))
+        with self.assertRaisesRegex(ValueError, r"already present: \['d'\]"):
+            self.t.union_with(first, second)
+
+    def test_union_with_accepts_new_labels(self):
+        first = self.AnnotatedTensor(self.torch.rand(4, 1), Annotations(labels=['d']))
+        second = self.AnnotatedTensor(self.torch.rand(4, 1), Annotations(labels=['e']))
+        merged = self.t.union_with(first, second)
+        self.assertEqual(merged.annotations.labels, ['a', 'b', 'c', 'd', 'e'])
+        self.assertEqual(tuple(merged.tensor.shape), (4, 5))
+        for name, source in (('a', self.t), ('d', first), ('e', second)):
+            self.assertTrue(self.torch.equal(merged[name].tensor, source[name].tensor))
+
+    def test_union_with_no_operand_copies(self):
+        merged = self.t.union_with()
+        self.assertEqual(merged.annotations.labels, ['a', 'b', 'c'])
+        self.assertTrue(self.torch.equal(merged.tensor, self.t.tensor))
+
+    def test_getitem_empty_list_raises(self):
+        # An empty list used to fall through to tensor indexing: zero rows, all three labels kept.
+        with self.assertRaisesRegex(ValueError, "empty list"):
+            self.t[[]]
+
+    def test_setitem_empty_list_raises(self):
+        before = self.t.tensor.clone()
+        with self.assertRaisesRegex(ValueError, "empty list"):
+            self.t[[]] = 1.0
+        self.assertTrue(self.torch.equal(self.t.tensor, before))
+
+    def test_empty_row_selection_and_positional_lists_still_work(self):
+        self.assertEqual(tuple(self.t[:0].tensor.shape), (0, 3))
+        self.assertEqual(tuple(self.t[[0, 2]].tensor.shape), (2, 3))  # rows, as before
+        self.assertEqual(self.t[['a', 'c']].annotations.labels, ['a', 'c'])
 
     def test_type_accessor_returns_subtensor(self):
         torch = self.torch
@@ -1373,6 +1476,20 @@ class TestAnnotatedTensorLastAxis(unittest.TestCase):
         self.assertEqual(tuple(merged.tensor.shape), (2, 3, 3))
         self.assertEqual(merged.annotations.labels, ['a', 'b'])
 
+    def test_union_with_treats_axis_1_and_minus_1_as_one_axis_on_2d(self):
+        left = AnnotatedTensor(torch.zeros(4, 1), Annotations(labels=['a']), axis=1)
+        right = AnnotatedTensor(torch.ones(4, 1), Annotations(labels=['b']), axis=-1)
+        merged = left.union_with(right)
+        self.assertEqual(tuple(merged.tensor.shape), (4, 2))
+        self.assertEqual(merged.annotations.labels, ['a', 'b'])
+
+    def test_union_with_rejects_different_axes_on_3d(self):
+        # (batch, concept, embedding) on axis 1 and (..., concept) on -1 differ.
+        left = AnnotatedTensor(torch.zeros(2, 3, 3), Annotations(labels=['a', 'b', 'c']), axis=1)
+        right = AnnotatedTensor(torch.zeros(2, 3, 3), Annotations(labels=['d', 'e', 'f']), axis=-1)
+        with self.assertRaises(ValueError):
+            left.union_with(right)
+
     def test_requires_explicit_axis_for_more_than_2d(self):
         # The default is only well-defined where axis 1 and -1 coincide (<=2-D).
         # A 3-D+ tensor must name the axis, so concepts can never silently land
@@ -1450,6 +1567,31 @@ class TestAnnotatedTensorLastAxis(unittest.TestCase):
         self.assertEqual(moved.annotations.labels, ['a', 'b', 'c'])
         self.assertEqual(tuple(moved.tensor.shape), (5, 2, 3))
         self.assertTrue(torch.equal(moved.tensor, t.tensor.transpose(0, 1)))
+
+    def test_labels_are_dropped_if_the_columns_may_have_moved(self):
+        # Also with as many samples as concepts, where the sizes do not tell the
+        # two axes apart.
+        ann = Annotations(labels=['a', 'b', 'c'], cardinalities=[1, 1, 1])
+        perm = torch.tensor([2, 0, 1])
+        for n in (3, 5):
+            t = AnnotatedTensor(torch.randn(n, 3), ann)
+            kept = {
+                't[:2]': t[:2], 't[0]': t[0], 't[rows]': t[perm], 't[mask]': t[torch.arange(n) > 0],
+                'select': t.select(0, 1), 't[:2, :]': t[:2, :],
+            }
+            dropped = {
+                't[:, 0]': t[:, 0], 't[:, perm]': t[:, perm], 't[..., list]': t[..., [1, 0, 2]],
+                'select': t.select(1, 0), 'flip': t.flip(-1), 'roll': t.roll(1, 1),
+                'index_select': t.index_select(1, perm), 't()': t.t(),
+                't[0][perm]': t[0][perm], 't[2-D mask]': t[torch.eye(3).bool().repeat(2, 1)[:n]],
+            }
+            for name, result in kept.items():
+                with self.subTest(name, n=n):
+                    self.assertIsInstance(result, AnnotatedTensor)
+                    self.assertEqual(result.annotations.labels, ['a', 'b', 'c'])
+            for name, result in dropped.items():
+                with self.subTest(name, n=n):
+                    self.assertNotIsInstance(result, AnnotatedTensor)
 
 
 class TestDerivedCaches(unittest.TestCase):

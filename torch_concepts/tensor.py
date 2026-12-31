@@ -12,22 +12,29 @@ import torch
 
 from torch_concepts.annotations import Annotations, _as_contiguous_slice
 
+_EMPTY_SELECTION = (
+    "An empty list selects no concepts, and is not a valid label selection: indexed as a tensor "
+    "it would select no rows and leave the labels as they were. Pass at least one label "
+    "(use t[:0] to take no rows)."
+)
+
+
 
 class AnnotatedTensor:
     """
     A tensor annotated along one axis (the last axis by default).
 
     Wraps a :class:`torch.Tensor` together with an :class:`Annotations`
-    that describes the semantics of the annotated axis.  Supports:
+    that names the concepts along the annotated axis.  Supports:
 
     * **Label-based slicing** — select columns by concept name::
 
         sliced = t["cat", "dog"]   # keeps only 'cat' and 'dog' columns
         sliced = t[["cat", "dog"]] # same via list syntax
 
-    * **Annotation-preserving operations** — any tensor operation that leaves
-      the annotated axis at the same size (and position) automatically returns
-      a new ``AnnotatedTensor`` carrying the same (or a subset) annotation::
+    * **Annotation-preserving operations** — any tensor method, operator or
+      index that leaves the annotated axis at the same size and position returns
+      a new ``AnnotatedTensor`` with the same annotation::
 
         t * 2                # elementwise → still annotated
         t[:2]                # batch subset → still annotated
@@ -37,11 +44,18 @@ class AnnotatedTensor:
       move the annotated axis out of its slot (``transpose``/``permute``) drop
       the annotation and return a plain tensor.
 
-    * **Transparent tensor proxy** — all tensor attributes and methods not
-      defined on this class (``shape``, ``dtype``, ``.detach()``, ``.to()``,
-      …) are forwarded to the underlying tensor via ``__getattr__``.
+      Reordering the columns by position (``t[:, [1, 0]]``, ``t.flip(-1)``)
+      also drops the annotation. Reorder by name instead:
+      ``t["dog", "cat"]``. Otherwise only the sizes are compared: the labels are
+      kept if the columns are combined and their number does not change, e.g.
+      ``t @ weight`` with a square ``weight``, or ``t.sum(-1)`` if the batch size
+      equals the number of columns.
 
-    * **``torch.*`` function protocol** — module-level functions such as
+    * **Transparent tensor proxy** — all tensor attributes and methods not
+      defined on this class (``shape``, ``dtype``, ``.detach()``, ``.clone()``,
+      …) are forwarded to the underlying tensor.
+
+    * **Functions of the torch module** — module-level functions such as
       ``torch.sum(t, dim=0)`` always drop the annotation and return a plain
       :class:`torch.Tensor`.
 
@@ -51,14 +65,11 @@ class AnnotatedTensor:
         annotations: Annotations for the annotated axis. ``annotations.size``
             must equal ``data.shape[axis]``.
         axis: Which axis the annotation describes. ``-1`` annotates the **last**
-            axis, so a tensor may carry any number of leading (batch) dimensions
-            ``(*leading, concepts)``. ``1`` is the classic concept axis of a
-            ``(batch, concepts)`` tensor and must be passed explicitly when
-            annotating axis 1 of a 3-D+ tensor, such as the concept axis of a
-            ``(batch, concepts, embedding)`` tensor. When omitted it defaults to
-            ``-1``, but **only** for a 1-D/2-D tensor, where axis 1 and -1 are
-            the same axis; for a 3-D+ tensor ``axis`` is required, so the
-            annotation can never silently land on the wrong axis.
+            axis of a tensor with any number of leading (batch) dimensions,
+            ``(*leading, concepts)``. ``1`` annotates axis 1, such as the concept
+            axis of a ``(batch, concepts, embedding)`` tensor. Defaults to ``-1``
+            for a 1-D or 2-D tensor. It is required for a tensor with 3 or more
+            dimensions.
 
     Raises:
         ValueError: If ``data`` has too few dimensions, ``axis`` is omitted for a
@@ -134,7 +145,7 @@ class AnnotatedTensor:
 
     @property
     def annotation(self) -> Annotations:
-        """Deprecated: alias for the former name of :attr:`annotations`."""
+        """Deprecated alias of :attr:`annotations`."""
         return self._annotations
 
     @property
@@ -150,21 +161,16 @@ class AnnotatedTensor:
 
     @property
     def device(self) -> torch.device:
-        """Device of the underlying tensor.
-
-        Defined on the class (not just proxied via ``__getattr__``) so that
-        frameworks which detect movable batch elements by looking for ``to`` /
-        ``device`` on the type (e.g. PyTorch Lightning's ``TransferableDataType``)
-        recognise an :class:`AnnotatedTensor` and move it with the rest of the batch.
-        """
+        """Device of the underlying tensor."""
+        # Defined on the class, like ``to``: PyTorch Lightning looks for it on the
+        # type to decide whether to move an object with the rest of the batch.
         return self._data.device
 
     def to(self, *args, **kwargs) -> 'AnnotatedTensor':
         """Move/cast the underlying tensor, preserving the annotation.
 
-        Mirrors :meth:`torch.Tensor.to` and returns a new ``AnnotatedTensor``
-        wrapping the moved/cast data. Defined on the class so batch-transfer
-        machinery (e.g. Lightning) treats this as a transferable element.
+        Takes the arguments of :meth:`torch.Tensor.to` and returns a new
+        ``AnnotatedTensor``.
         """
         return AnnotatedTensor(self._data.to(*args, **kwargs), self._annotations, self._axis)
 
@@ -177,21 +183,37 @@ class AnnotatedTensor:
         Select columns by label name or fall back to regular tensor indexing.
 
         Label-based access (all-string key):
-            ``t["cat"]``            – single column  → ``AnnotatedTensor``
-            ``t["cat", "dog"]``     – multiple cols  → ``AnnotatedTensor``
-            ``t[["cat", "dog"]]``   – list syntax    → ``AnnotatedTensor``
+            ``t["cat"]``            – one concept (all its columns)
+            ``t["cat", "dog"]``     – several concepts, in the order given
+            ``t[["cat", "dog"]]``   – same, list syntax
+            ``t[annotations]``      – another annotation's labels, in its order
 
-        Any other key is forwarded to the underlying tensor; the annotation is
-        preserved when the result's annotated-axis size equals the original.
+        A group name (see :meth:`register_plate_label`) selects all its members.
+        Label-based access always returns an ``AnnotatedTensor``.
+
+        Any other key is forwarded to the underlying tensor. The annotation is
+        then kept or dropped as for any other operation (see the class
+        description).
+
+        Raises:
+            ValueError: If a label is unknown, or if the key is an empty list.
         """
+        if isinstance(key, Annotations):
+            # Keyed by its label tuple: no per-call Python scan of the names, so
+            # aligning a target to N predicted concepts every step costs one hash.
+            return self._wrap_resolved(self._annotations.resolve(key.label_key))
+
         # Normalise to tuple-of-strings when possible, in a single all-string scan.
         is_name_key = False
         if isinstance(key, str):
             key = (key,)
             is_name_key = True
-        elif isinstance(key, list) and key and all(isinstance(k, str) for k in key):
-            key = tuple(key)
-            is_name_key = True
+        elif isinstance(key, list):
+            if not key:
+                raise ValueError(_EMPTY_SELECTION)
+            if all(isinstance(k, str) for k in key):
+                key = tuple(key)
+                is_name_key = True
         elif isinstance(key, tuple) and key and all(isinstance(k, str) for k in key):
             is_name_key = True
 
@@ -203,7 +225,10 @@ class AnnotatedTensor:
             return self._wrap_resolved(self._annotations.resolve(key))
 
         # Regular tensor indexing; re-wrap if the annotated axis is unchanged
-        return self._wrap(self._data[key])
+        result = self._data[key]
+        if not isinstance(key, tuple) and result.dim() == self._data.dim() > 1:
+            return self._wrap(result)  # only rows were selected
+        return self._wrap_moved(result)
 
     def _wrap_resolved(self, resolved) -> 'AnnotatedTensor':
         """Build the sub-tensor for a ``(selector, sub_annotations)`` from ``resolve``."""
@@ -215,12 +240,10 @@ class AnnotatedTensor:
         Assign into columns by label name, or fall back to regular tensor
         assignment.
 
-        Mirrors :meth:`__getitem__`'s key handling: a label name (or list/tuple
-        of names) resolves to the annotated axis's positions — the same
-        memoised lookup, so assigning right after reading the same labels is a
-        cache hit. Any other key (a slice, a boolean mask, positional indices,
-        ...) is forwarded to the underlying tensor as-is. ``value`` is unwrapped
-        first if it is itself an ``AnnotatedTensor``.
+        A label name, or a list or tuple of names, selects the columns as in
+        :meth:`__getitem__`. Any other key (a slice, a boolean mask, positional
+        indices, ...) is forwarded to the underlying tensor. ``value`` may be a
+        tensor, an ``AnnotatedTensor`` (its labels are ignored) or a scalar.
 
         Example::
 
@@ -234,9 +257,12 @@ class AnnotatedTensor:
         if isinstance(key, str):
             key = (key,)
             is_name_key = True
-        elif isinstance(key, list) and key and all(isinstance(k, str) for k in key):
-            key = tuple(key)
-            is_name_key = True
+        elif isinstance(key, list):
+            if not key:
+                raise ValueError(_EMPTY_SELECTION)
+            if all(isinstance(k, str) for k in key):
+                key = tuple(key)
+                is_name_key = True
         elif isinstance(key, tuple) and key and all(isinstance(k, str) for k in key):
             is_name_key = True
 
@@ -250,20 +276,17 @@ class AnnotatedTensor:
     def register_plate_label(self, owner: str, members) -> 'AnnotatedTensor':
         """Make ``owner`` select ``members``' columns as one block.
 
-        ``owner`` adds no column of its own — it is an alias expanded at slice
-        time, so ``t[owner]`` returns those members (in the order registered)
-        while each member stays individually addressable::
+        ``owner`` is an alias, for instance the name of a plate (a variable that
+        holds several concepts). It adds no column. ``t[owner]`` returns the
+        members in the order registered, and each member stays addressable on
+        its own::
 
             t.register_plate_label('concepts', ['A', 'B', 'C'])
             t['concepts']   # -> A|B|C
             t['B']          # -> just B
 
-        The registration is stored on the **annotation**, not on this tensor:
-        every derived tensor (``t * 2``, ``t[:2]``, ``t.to(...)``, and each new
-        inference output built from the same annotation) is a fresh
-        ``AnnotatedTensor`` carrying that same annotation, so keeping it here
-        would lose it on the first operation. Registering through any one tensor
-        therefore registers it for all of them.
+        The registration is stored on the annotation, so it applies to every
+        tensor that shares it, such as ``t * 2`` or ``t[:2]``.
 
         Returns ``self`` so registrations can be chained.
         """
@@ -274,19 +297,19 @@ class AnnotatedTensor:
     # Merging                                                              #
     # ------------------------------------------------------------------ #
 
-    def union_with(self, *others: 'AnnotatedTensor') -> 'AnnotatedTensor':
+    def union_with(self, *others: 'AnnotatedTensor', strict: bool = True) -> 'AnnotatedTensor':
         """
         Concatenate this tensor with one or more ``AnnotatedTensor`` instances
         along the annotated axis, merging their annotations.
 
-        All tensors must share the same shape on every **other** axis, and must
-        annotate the same axis. The merged annotation is built by chaining
-        :meth:`~torch_concepts.Annotations.union_with`: labels that already
-        appear on the left are not duplicated; groups are merged with
-        left-wins semantics.
+        All tensors must annotate the same axis and have the same shape on every
+        **other** axis.
 
         Args:
             *others: One or more :class:`AnnotatedTensor` instances to merge in.
+            strict: If ``True`` (the default), a label present in more than one
+                tensor raises an error. If ``False``, only its first occurrence
+                is kept, with its columns, type and states.
 
         Returns:
             A new :class:`AnnotatedTensor` whose underlying tensor is the
@@ -297,7 +320,8 @@ class AnnotatedTensor:
             TypeError:  If any element of *others* is not an
                         :class:`AnnotatedTensor`.
             ValueError: If any tensor annotates a different axis, or its shape
-                        off the annotated axis differs from this tensor's.
+                        off the annotated axis differs from this tensor's, or,
+                        with ``strict=True``, a label is already present.
 
         Example:
             >>> ann_a = Annotations(labels=["cat", "dog"])
@@ -324,7 +348,7 @@ class AnnotatedTensor:
                     f"union_with expects AnnotatedTensor arguments, "
                     f"got {type(other).__name__} at position {i + 1}."
                 )
-            if other._axis != ax:
+            if other._axis % other._data.dim() != ax % self._data.dim():
                 raise ValueError(
                     f"union_with: annotated axis mismatch at position {i + 1}: "
                     f"this tensor annotates axis {ax}, the other annotates {other._axis}."
@@ -337,9 +361,30 @@ class AnnotatedTensor:
                     f"non-axis-{ax} shape {expected}, got {list(other._data.shape)}."
                 )
 
-        seen = set(self._annotations.labels)
         pieces = [self._data]
         merged_ann = self._annotations
+        if strict:
+            # Every label must be new, so each operand contributes all its columns (no slicing),
+            # and the overlap test is one C-level isdisjoint over the cached label dict's keys: no
+            # set of the left labels is built per call, and nothing is looped over in Python. The
+            # earlier operands are only tracked when there are several.
+            left, taken, several = self._annotations.label_to_index.keys(), set(), len(others) > 1
+            for other in others:
+                labels = other._annotations.labels
+                if not left.isdisjoint(labels) or (taken and not taken.isdisjoint(labels)):
+                    repeated = [l for l in labels if l in left or l in taken]
+                    raise ValueError(
+                        f"union_with: labels already present: {repeated}. A concept name must "
+                        "not appear twice; pass strict=False to merge sources that share "
+                        "concepts (the left's columns win)."
+                    )
+                if several:
+                    taken.update(labels)
+                pieces.append(other._data)
+                merged_ann = merged_ann.union_with(other._annotations, strict=False)  # checked above
+            return AnnotatedTensor(torch.cat(pieces, dim=ax), merged_ann, ax)
+
+        seen = set(self._annotations.labels)
         for other in others:
             new_labels = [l for l in other._annotations.labels if l not in seen]
             seen.update(new_labels)
@@ -348,7 +393,7 @@ class AnnotatedTensor:
                     other._annotations.get_slice(new_labels)
                 )
                 pieces.append(other._data[other._index(indices)])
-            merged_ann = merged_ann.union_with(other._annotations)
+            merged_ann = merged_ann.union_with(other._annotations, strict=False)  # repeats are skipped
 
         return AnnotatedTensor(torch.cat(pieces, dim=ax), merged_ann, ax)
 
@@ -358,9 +403,6 @@ class AnnotatedTensor:
 
     def _by_type(self, concept_type: str) -> Optional['AnnotatedTensor']:
         """Sub-tensor of the concepts of ``concept_type``, or ``None`` if there are none.
-
-        Resolution is memoised on the annotation under the (short) type string, so
-        repeated calls each forward are O(1) and never hash the full label tuple.
 
         Example:
             >>> ann = Annotations(labels=['a', 'b', 'c'], cardinalities=[1, 3, 1])
@@ -398,14 +440,13 @@ class AnnotatedTensor:
         """
         Intercept ``torch.*`` calls and strip annotations.
 
-        When an ``AnnotatedTensor`` is passed to any ``torch.*`` function or
-        ``nn.Module``, the annotation is silently dropped and the result is a
-        plain :class:`torch.Tensor`.  This prevents surprising behaviour inside
-        module ``forward`` methods and avoids conflicts with operations that
-        change the meaning of the annotated axis.
+        When an ``AnnotatedTensor`` is passed to a ``torch.*`` function, the
+        annotation is dropped and the result is a plain :class:`torch.Tensor`.
+        The same holds for modules that call such functions, e.g.
+        :class:`torch.nn.Linear`.
 
-        Annotation-preserving behaviour is still available through direct
-        method calls on the instance (e.g. ``t.sum(dim=0, keepdim=True)``).
+        Method calls on the instance can keep the annotation
+        (e.g. ``t.sum(dim=0, keepdim=True)``).
         """
         if kwargs is None:
             kwargs = {}
@@ -427,11 +468,12 @@ class AnnotatedTensor:
     # Transparent tensor proxy                                             #
     # ------------------------------------------------------------------ #
 
-    #: Methods that reorder axes without changing rank. They keep the annotation
+    #: Methods that reorder axes or columns. They keep the annotation
     #: only when the annotated axis stays put; ``_wrap`` sees only shapes and
     #: cannot make that call, so these route through :meth:`_wrap_moved`.
     _AXIS_MOVERS = frozenset(
-        {"transpose", "swapaxes", "swapdims", "permute", "movedim", "moveaxis"}
+        {"transpose", "swapaxes", "swapdims", "permute", "movedim", "moveaxis", "t",
+         "select", "flip", "fliplr", "roll", "rot90", "index_select", "gather", "take_along_dim"}
     )
 
     def __getattr__(self, name: str):
@@ -442,6 +484,8 @@ class AnnotatedTensor:
         (:attr:`_AXIS_MOVERS`) keeps the annotation only if the annotated axis
         did not move (see :meth:`_wrap_moved`).
         """
+        if name == '_data':  # not set yet, e.g. while unpickling
+            raise AttributeError(name)
         attr = getattr(self._data, name)
         if callable(attr):
             if name in self._AXIS_MOVERS:
@@ -456,31 +500,33 @@ class AnnotatedTensor:
     # ------------------------------------------------------------------ #
 
     def _wrap_moved(self, result) -> Union['AnnotatedTensor', torch.Tensor]:
-        """Re-wrap the result of an axis-permuting method iff the annotated axis
-        stayed in place.
+        """Re-wrap the result of a method that reorders axes or columns iff the
+        annotated axis stayed in place.
 
-        These methods return views, so a permutation only reorders the axes'
+        A copy may have its columns in any order, so its annotation is dropped.
+        In a view, a permutation only reorders the axes'
         ``(size, stride)`` pairs. The annotated axis kept its slot iff the pair
         there is unchanged; otherwise a different axis now sits in it and the
         annotation is dropped (e.g. ``transpose(0, 1)`` on ``(R, N, K)`` keeps
         the last-axis labels, but ``transpose(1, 2)`` on ``(B, 3, 3)`` does not).
         """
+        wrapped = self._wrap(result)
         if (
-            result.shape[self._axis] == self._data.shape[self._axis]
+            isinstance(wrapped, AnnotatedTensor)
+            and result.untyped_storage().data_ptr() == self._data.untyped_storage().data_ptr()
             and result.stride(self._axis) == self._data.stride(self._axis)
         ):
-            return AnnotatedTensor(result, self._annotations, self._axis)
+            return wrapped
         return result
 
     def _wrap(self, result) -> Union['AnnotatedTensor', torch.Tensor]:
-        """Re-wrap *result* iff its annotated axis is provably still the same axis.
+        """Re-wrap *result* if its annotated axis has the same size as before.
 
-        Keeps the annotation when the result has the annotated axis at the same
-        size, but drops it on a rank *drop* from a ≥3-D source: there a reduction
-        can slide a different, equal-sized axis into the annotated slot and
-        silently mislabel it (e.g. ``(B, 3, 3)`` on axis 1, ``.sum(dim=1)`` →
-        ``(B, 3)``). Rank-preserving axis moves (``transpose``/``permute``) are
-        handled in :meth:`_wrap_moved`.
+        Only shapes are compared. The annotation is also dropped when the rank
+        decreases from a tensor with 3 or more dimensions, because another axis
+        of equal size may have moved into the annotated position (e.g.
+        ``.sum(dim=1)`` on a ``(B, 3, 3)`` tensor annotated on axis 1). Axis
+        permutations are handled in :meth:`_wrap_moved`.
         """
         min_dim = 2 if self._axis == 1 else 1
         if (
@@ -508,9 +554,7 @@ class AnnotatedTensor:
     def __eq__(self, other): return self._wrap(self._data.__eq__(other))
     def __ne__(self, other): return self._wrap(self._data.__ne__(other))
 
-    #: ``__eq__`` is elementwise (it returns a mask, not a bool), so Python's
-    #: default ``__hash__ = None`` would only make the type unusable as a dict
-    #: key or set member. Hash by identity, like ``torch.Tensor`` does.
+    #: Hash by identity, like ``torch.Tensor``: ``__eq__`` is elementwise.
     __hash__ = object.__hash__
 
     # --- Arithmetic (binary) ---
@@ -573,12 +617,7 @@ class AnnotatedTensor:
         return self._data.shape[0]
 
     def __contains__(self, key) -> bool:
-        """``'cat' in t`` tests for a *label*; anything else tests tensor values.
-
-        Label membership is the question callers actually ask of an annotated
-        tensor, and it mirrors ``__getitem__``, which also treats a string key as
-        a label.
-        """
+        """A string tests for a label or group name, anything else for a tensor value."""
         if isinstance(key, str):
             return (
                 key in self._annotations.label_to_index

@@ -1,6 +1,6 @@
 # =============================================================
 # Concept Bottleneck Generative Model (VAE variant).
-# Mirrors examples/utilization/2_model/15.2_concept_bottleneck_vae_lightning.py.
+# See also examples/high_level/09_concept_bottleneck_vae.py.
 # =============================================================
 defaults:
   - _commons
@@ -25,8 +25,8 @@ model_cls:
   use_unknown: true
   concepts_to_decoder: true
 
-  # Variational for BOTH train and eval; the engine is spelled out once, and
-  # `*_kwargs` is applied on top of the partial, so only the difference is set.
+  # Variational inference for training and evaluation. `train_inference_kwargs`
+  # overrides the arguments of `inference` during training.
   inference:
     _target_: "torch_concepts.nn.VariationalInference"
     _partial_: true
@@ -41,10 +41,10 @@ model_cls:
 
   optim_kwargs:
     lr: 0.001
-  scheduler_class: null   # the example trains on a flat LR
+  scheduler_class: null   # constant learning rate
 
-  # DCGAN-style conv stacks for 3x28x28. This is pinned to 28x28 inputs.
-  # redefine it in the sweep config if you want to change it.
+  # DCGAN-style conv stacks for 3x28x28 inputs. Redefine them in the sweep
+  # config for another input size.
   encoder:
     _target_: torch.nn.Sequential
     _args_:
@@ -94,6 +94,6 @@ model_cls:
         stride: 2
         padding: 1
 
-# ConceptBottleneckVAE takes no `backbone`, which is what run_experiment.py
-# passes the latent encoder as. Needs `dataset.backbone=null` too.
+# ConceptBottleneckVAE accepts no `backbone`, so both the latent encoder and
+# the dataset's backbone must be disabled (`dataset.backbone=null`).
 latent_encoder: null

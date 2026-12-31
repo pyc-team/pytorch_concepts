@@ -13,9 +13,9 @@ duration of a ``with`` block:
 
 - a *strategy* gives the new values (``GroundTruthIntervention``,
   ``DoIntervention``, ...);
-- a *policy* ranks the outputs, so that only the first ``quantile`` of them is
-  replaced (``UniformPolicy``: no preference; ``UncertaintyInterventionPolicy``:
-  least confident first).
+- an optional *policy* ranks the outputs, so that only the first ``quantile``
+  of them is replaced (``UncertaintyInterventionPolicy``: least confident
+  first). Without one, every output named is replaced.
 
 The model is the CBM of ``02_concept_bottleneck_model.py`` with a non-linear
 task head (``MLPConceptToConcept``), so that it can solve XOR.
@@ -33,8 +33,8 @@ from torch_concepts.nn import (
     LinearEmbeddingToConcept,
     MLPConceptToConcept,
     UncertaintyInterventionPolicy,
-    UniformPolicy,
     intervention,
+    intervention_curve,
 )
 
 seed_everything(42)
@@ -108,36 +108,47 @@ c_true = torch.logit(c_test, eps=1e-6)
 with torch.no_grad(), intervention(
     model.concept_encoder,
     GroundTruthIntervention(c_true),
-    UniformPolicy(),
     ["C1", "C2"],
 ):
     c_logits, y_logits = model(x_test)
 report("correct both concepts:", c_logits, y_logits)
 
-# An expert's time is limited: correct only the least confident of the two
-# concepts of each sample (``quantile=0.5``).
+# With ``quantile=0.5``, only the least confident of the two concepts of each
+# sample is corrected.
 with torch.no_grad(), intervention(
     model.concept_encoder,
     GroundTruthIntervention(c_true),
-    UncertaintyInterventionPolicy(),
     ["C1", "C2"],
+    UncertaintyInterventionPolicy(),
     quantile=0.5,
 ):
     c_logits, y_logits = model(x_test)
 report("correct the least sure:", c_logits, y_logits)
 
+# ``intervention_curve`` sweeps the budget: the task accuracy after correcting
+# 0, 1 and 2 concepts of each sample, the least confident first.
+curve = intervention_curve(
+    model=model,
+    layer_name="concept_encoder",
+    intervention_strategy=GroundTruthIntervention(c_true),
+    concepts_to_intervene_on=["C1", "C2"],
+    intervention_policy=UncertaintyInterventionPolicy(),
+    dataloader=[{"inputs": {"x": x_test}, "concepts": {"c": dataset.concepts[800:]}}],
+    task="xor",
+)
+print("intervention curve:     task accuracy", " -> ".join(f"{accuracy:.3f}" for accuracy in curve))
+
 # %%
 # Do-interventions
 # ----------------
-# What would the model predict if ``C1`` were true? Forcing its logit to a
-# large positive value flips the XOR prediction where ``C1`` was predicted
-# false, and leaves it alone where ``C1`` was already true.
+# ``C1`` is set to true for every sample, by replacing its logit with a large
+# positive value. The XOR prediction flips for most samples where ``C1`` was
+# predicted false, and is unchanged for most samples where it was already true.
 with torch.no_grad():
     c_logits, y_logits = model(x_test)
     with intervention(
         model.concept_encoder,
         DoIntervention(torch.logit(torch.Tensor([1]), eps=1e-6)),
-        UniformPolicy(),
         ["C1"],
     ):
         _, y_logits_do = model(x_test)

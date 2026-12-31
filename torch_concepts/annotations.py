@@ -2,8 +2,9 @@
 Concept annotations for tensors.
 
 This module provides annotation structures for concept-based tensors, allowing
-semantic labeling of a tensor's concept axis and its components. It supports both
-simple (flat) and nested (hierarchical) concept structures.
+semantic labeling of a tensor's concept axis and its components. It supports
+concepts that take one column (binary or continuous) and concepts that take one
+column per state (categorical).
 """
 
 import warnings
@@ -13,6 +14,8 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Dict, List, Tuple, Union, Optional, Any, Sequence
 
+from .utils import _preview
+
 
 #: The canonical concept-type vocabulary. A concept is exactly one of these.
 _CONCEPT_TYPES = ('binary', 'categorical', 'continuous')
@@ -21,11 +24,7 @@ _CONCEPT_TYPES = ('binary', 'categorical', 'continuous')
 def _as_contiguous_slice(indices):
     """Turn an ascending run of consecutive indices into an equivalent ``slice``.
 
-    Advanced (list) indexing always copies, while a ``slice`` returns a view. The
-    labels a caller selects are usually one concept, or several adjacent ones, so
-    this makes the common label lookup free — which matters when the annotated
-    tensor is the single storage for a whole inference result and per-variable
-    access is expected to be a view into it.
+    Indexing with a list copies the data, while a ``slice`` returns a view.
     """
     if not isinstance(indices, list) or not indices:
         return indices
@@ -35,13 +34,10 @@ def _as_contiguous_slice(indices):
 
 @dataclass(frozen=True)
 class Concept:
-    """Read-only, per-concept view over a single column of an :class:`Annotations`.
+    """Read-only properties of one concept of an :class:`Annotations`.
 
-    Groups one concept's properties into a single named object so callers can write
-    ``annotations.concept('color').cardinality`` instead of the index-dance
-    ``int(annotations.cardinalities[annotations.get_index('color')])``. It is a *view*:
-    the values are read from the owning ``Annotations``' parallel lists at construction
-    time (no duplicated storage), so the lists remain the canonical representation.
+    Returned by :meth:`Annotations.concept`, e.g.
+    ``annotations.concept('color').cardinality``.
 
     Attributes:
         name (str): Concept label.
@@ -49,7 +45,7 @@ class Concept:
         cardinality (int): Number of states (1 for binary/continuous scalars).
         type (str): Concept type, one of ``'binary'`` / ``'categorical'`` / ``'continuous'``.
         states (Optional[List[str]]): State labels for this concept.
-        slice (slice): Column span of this concept in the flattened (logit) tensor.
+        slice (slice): Columns of this concept in the annotated tensor.
     """
     name: str
     index: int
@@ -79,24 +75,34 @@ class Annotations:
     """
     Annotations for the concept axis of a tensor.
 
-    This class provides semantic labeling for the concept dimension (axis 1) of a
-    tensor, supporting both simple binary concepts and nested multi-state concepts.
-    Axis 0 is the (unannotated) batch dimension.
+    Gives a name, a type and a number of columns (the cardinality) to each concept
+    along one axis of a tensor. A binary or continuous concept has cardinality 1. A
+    categorical concept has one column per state.
 
     Attributes:
         labels (list[str]): Ordered, unique concept labels.
-        states (Optional[list[list[str]]]): State labels for each concept (if nested).
-        cardinalities (Optional[list[int]]): Cardinality of each concept.
-        types (Optional[list[str]]): ``'binary'`` / ``'categorical'`` / ``'continuous'`` per concept.
+        states (list[list[str]]): State labels of each concept.
+        cardinalities (list[int]): Cardinality of each concept.
+        types (list[str]): ``'binary'`` / ``'categorical'`` / ``'continuous'`` per concept.
+        concept_space (bool): Whether each concept takes a single column; see
+            :meth:`to_concept_space`.
         groups (Optional[Dict[str, list[str]]]): ``owner -> labels`` aliases; see :meth:`register_group`.
-        is_nested (bool): Whether the axis has nested/hierarchical structure.
+        is_nested (bool): Whether any concept has cardinality greater than 1.
 
     Args:
         labels: List of concept names.
-        states: Optional list of state lists for nested concepts.
-        cardinalities: Optional list of cardinalities per concept.
-        types: Optional concept types per concept.
-        groups: Optional ``owner -> member labels`` aliases (plate names).
+        states: Optional list of state labels per concept. Defaults to
+            ``'0', '1', ...`` for each concept.
+        cardinalities: Optional list of cardinalities per concept. Defaults to the
+            number of ``states``. If both are omitted, every cardinality is 1 and
+            a warning is raised.
+        types: Optional list of concept types. Defaults to ``'binary'`` for
+            cardinality 1 and ``'categorical'`` otherwise, so continuous concepts
+            must be declared.
+        concept_space: Whether each concept takes a single column whatever its
+            type, as in a tensor of ground-truth values. Default ``False``.
+        groups: Optional ``owner -> member labels`` aliases, for a name that
+            addresses several labels at once.
 
     Example:
         >>> from torch_concepts import Annotations
@@ -152,18 +158,14 @@ class Annotations:
     states: Optional[List[List[str]]] = field(default=None)
     cardinalities: Optional[List[int]] = field(default=None)
     types: Optional[List[str]] = field(default=None)  # 'binary' | 'categorical' | 'continuous'
-    # Concept-space annotation: each concept occupies a single integer-coded
-    # column regardless of its type (so all cardinalities are 1). This describes
-    # a ground-truth concept tensor, not the model's logit space. When True the
-    # ``categorical requires cardinality > 1`` invariant is relaxed (a categorical
-    # concept's column holds an integer class index). Build one from a normal
-    # (logit-space) annotation via :meth:`to_concept_space`.
+    # Concept space: each concept occupies a single column regardless of its type,
+    # as in a ground-truth tensor (a categorical concept holds a class index).
+    # When True, a categorical concept may have cardinality 1.
     concept_space: bool = field(default=False)
     #: ``owner name -> the labels it owns``, for a name that addresses several
     #: labels at once without being a label itself (a plate and its members).
-    #: Explicit and first-class: the owner needs no per-label bookkeeping, and
-    #: the labels carry nothing about it. Register one with
-    #: :meth:`register_group` (or ``AnnotatedTensor.register_plate_label``).
+    #: Register one with :meth:`register_group` (or
+    #: ``AnnotatedTensor.register_plate_label``).
     groups: Optional[Dict[str, List[str]]] = field(default=None)
 
     #: Caches that carry ``groups`` into derived annotations, dropped whenever
@@ -187,7 +189,7 @@ class Annotations:
         super().__setattr__(key, value)
 
     def __post_init__(self):
-        """Validate consistency, infer is_nested and eventually states, and cardinalities."""
+        """Fill in the omitted fields, set ``is_nested`` and validate consistency."""
         # Initialize states and cardinalities based on what's provided
         if self.states is not None and self.cardinalities is None:
             # Infer cardinalities from states
@@ -274,14 +276,9 @@ class Annotations:
 
     @cached_property
     def size(self) -> int:
-        """Flattened concept dimension: ``sum(cardinalities)``.
+        """Size of the annotated axis: ``sum(cardinalities)``.
 
-        Equals ``len(labels)`` when non-nested (all cardinalities are 1). This is the
-        size of axis 1 of the annotated (logit-space) tensor.
-
-        Cached: ``cardinalities`` is write-once, and every ``AnnotatedTensor``
-        construction reads this for its shape check, so an uncached sum would be
-        O(labels) per wrapped tensor.
+        Equals ``len(labels)`` when all cardinalities are 1.
         """
         return sum(self.cardinalities)
 
@@ -297,17 +294,16 @@ class Annotations:
     def register_group(self, owner: str, members: Sequence[str]) -> None:
         """Make ``owner`` address ``members`` as one block.
 
-        ``owner`` is *not* a label — it adds no column. It becomes an alias that
-        label-based slicing expands to ``members``, in the order given, so a
-        plate name selects its members' columns while each member stays
+        ``owner`` is an alias, for instance the name of a plate (a variable
+        that holds several concepts). It adds no column. Label-based slicing
+        expands it to ``members``, in the order given, and each member stays
         addressable on its own.
 
         Raises
         ------
         ValueError
-            If ``members`` is empty, names something that is not a label, or if
-            ``owner`` is itself a label (a label always wins the lookup, so the
-            registration could never take effect).
+            If ``members`` is empty or contains an unknown label, or if
+            ``owner`` is itself a label.
         """
         members = list(members)
         if not members:
@@ -320,8 +316,8 @@ class Annotations:
         unknown = [m for m in members if m not in self.label_to_index]
         if unknown:
             raise ValueError(
-                f"register_group({owner!r}): unknown labels {unknown}; "
-                f"labels are {self.labels}."
+                f"register_group({owner!r}): unknown labels {_preview(unknown)}; "
+                f"labels are {_preview(self.labels)}."
             )
         groups = dict(self.groups) if self.groups else {}
         groups[owner] = members
@@ -330,12 +326,8 @@ class Annotations:
     def _carry_groups(self, source: Optional[Dict[str, List[str]]]) -> None:
         """Re-register ``source``'s groups on ``self``, keeping what still applies.
 
-        Used by every operation that derives a new annotation
-        (:meth:`subset`, :meth:`union_with`, :meth:`to_concept_space`,
-        :meth:`from_dict`). A group is carried with its surviving members, in
-        registration order; one whose members are all gone is dropped, as is one
-        whose owner is a label here (a label wins the lookup, so the alias could
-        never fire).
+        A group keeps its surviving members, in registration order. It is dropped
+        if no member survives, or if its owner is a label here.
         """
         if not source:
             return
@@ -351,8 +343,8 @@ class Annotations:
     def label_groups(self) -> Dict[str, List[str]]:
         """Every name that expands to several labels, ``owner -> labels``.
 
-        The single place group resolution reads: the explicit :attr:`groups`
-        registered via :meth:`register_group` (empty when none were).
+        The :attr:`groups` registered via :meth:`register_group`, or an empty
+        dict when there are none.
         """
         return self.groups or {}
 
@@ -386,12 +378,27 @@ class Annotations:
         """
         return {name: i for i, name in enumerate(self.labels)}
 
+    @cached_property
+    def label_key(self) -> Tuple[str, ...]:
+        """The labels as a tuple, used as a cache key."""
+        return tuple(self.labels)
+
+    def labels_in(self, other: "Annotations") -> Tuple[str, ...]:
+        """This annotation's labels that ``other`` also has, in this order."""
+        # each call hashes other's label tuple (O(N), in C); 
+        # fingerprint it if that ever shows up.
+        cache = self.__dict__.setdefault('_labels_in_cache', {})
+        if other.label_key not in cache:
+            known = other.label_to_index
+            cache[other.label_key] = tuple(l for l in self.labels if l in known)
+        return cache[other.label_key]
+
     def get_index(self, label: str) -> int:
         """Get index of a label."""
         try:
             return self.label_to_index[label]
         except KeyError:
-            raise ValueError(f"Label {label!r} not found in labels {self.labels}")
+            raise ValueError(f"Label {label!r} not found in labels {_preview(self.labels)}")
 
     def get_label(self, idx: int) -> str:
         """Get label at given index."""
@@ -459,7 +466,12 @@ class Annotations:
             >>> ann = Annotations(labels=['color', 'shape', 'size'], cardinalities=[3, 2, 1])
             >>> ann.concept_slices['color']
             slice(0, 3, None)
+
+        Raises:
+            ValueError: If some labels are repeated.
         """
+        if len(set(self.labels)) != len(self.labels):
+            raise ValueError("Columns cannot be selected by name: some labels are repeated.")
         cum = self.cumulative_cardinalities
         return {name: slice(cum[i], cum[i+1])
                 for i, name in enumerate(self.labels)}
@@ -468,8 +480,7 @@ class Annotations:
     def labels_by_type(self) -> Dict[str, List[str]]:
         """Mapping from concept type to the ordered list of labels of that type.
 
-        Only non-empty types are included. Derived from :attr:`type_groups` so the
-        grouping logic lives in one place.
+        Only non-empty types are included.
 
         Example:
             >>> ann = Annotations(
@@ -518,9 +529,8 @@ class Annotations:
     def concept(self, name: str) -> "Concept":
         """Return a read-only :class:`Concept` view for ``name``.
 
-        Groups the concept's per-column properties (cardinality, type, states, logit slice)
-        into one object, so callers can write ``annotations.concept('color').cardinality``
-        instead of the index-dance over the parallel lists.
+        It holds the concept's index, cardinality, type, states and column slice, e.g.
+        ``annotations.concept('color').cardinality``.
         """
         i = self.get_index(name)
         return Concept(
@@ -534,11 +544,7 @@ class Annotations:
 
     @property
     def concepts(self) -> List["Concept"]:
-        """All concepts as :class:`Concept` views, in axis order.
-
-        Views are read from the canonical parallel lists (no duplicated storage);
-        useful for one-pass iteration.
-        """
+        """All concepts as :class:`Concept` views, in axis order."""
         return [self.concept(name) for name in self.labels]
 
     def slice_tensor(self, tensor: torch.Tensor, concepts: List[str]) -> torch.Tensor:
@@ -569,8 +575,6 @@ class Annotations:
         - Single concept name → returns slice object for tensor indexing
         - List of concept names → returns flattened list of indices
 
-        Uses precomputed concept_slices for O(1) per-concept lookup.
-
         Args:
             labels: Single concept name (str) or list of concept names.
 
@@ -598,14 +602,14 @@ class Annotations:
         # Single concept → return slice directly
         if isinstance(labels, str):
             if labels not in slices:
-                raise ValueError(f"Label '{labels}' not found in axis labels {self.labels}")
+                raise ValueError(f"Label '{labels}' not found in axis labels {_preview(self.labels)}")
             return slices[labels]
 
         # Multiple concepts → return flattened indices
         logits_indices = []
         for label in labels:
             if label not in slices:
-                raise ValueError(f"Label '{label}' not found in axis labels {self.labels}")
+                raise ValueError(f"Label '{label}' not found in axis labels {_preview(self.labels)}")
             s = slices[label]
             logits_indices.extend(range(s.start, s.stop))
 
@@ -636,15 +640,12 @@ class Annotations:
         return labels
 
     def resolve(self, keys, cache_key=None) -> Tuple[Union[slice, List[int]], "Annotations"]:
-        """Resolve concept/plate names to ``(selector, sub_annotations)``, memoised.
+        """Resolve concept or group names to ``(selector, sub_annotations)``.
 
-        ``selector`` is a ``slice`` for a contiguous column run (indexing it returns
-        a tensor view) or a ``List[int]`` otherwise; ``sub_annotations`` is the
-        matching :meth:`subset`. This is the hot entry point for label-based tensor
-        slicing — results are cached on the annotation, so repeating a lookup is
-        O(1). Pass ``cache_key`` (e.g. a concept-type string) to key the cache by a
-        short constant instead of hashing the full ``keys`` tuple. Errors raise
-        before anything is cached.
+        ``selector`` is a ``slice`` if the columns are contiguous (indexing with it
+        returns a view) and a ``List[int]`` otherwise. ``sub_annotations`` is the
+        matching :meth:`subset`. Results are cached under ``keys``, or under
+        ``cache_key`` when given (a short constant is faster to hash).
         """
         cache = self.__dict__.setdefault('_slice_cache', {})
         ck = cache_key if cache_key is not None else tuple(keys)
@@ -662,13 +663,17 @@ class Annotations:
             cardinalities: Optional[Union[int, List[int]]] = None,
             types: Optional[Union[str, List[str]]] = None
     ) -> "Annotations":
-        """Create an Annotations with *n* anonymous binary labels ``c_0 … c_{n-1}``.
+        """Create an Annotations with *n* placeholder labels ``c_0 … c_{n-1}``.
 
         Args:
             n: Number of labels.
+            cardinalities: Cardinality of each concept, or a single int for all of
+                them. If omitted, every cardinality is 1.
+            types: Type of each concept, or a single string for all of them. If
+                omitted, inferred from the cardinalities as in :class:`Annotations`.
 
         Returns:
-            A new :class:`Annotations` with labels ``['c_0', 'c_1', 'c_2', 'c_3']``.
+            A new :class:`Annotations` with labels ``['c_0', ..., 'c_{n-1}']``.
 
         Example:
             >>> ann = Annotations.empty(4)
@@ -690,7 +695,7 @@ class Annotations:
         Returns
         -------
         dict
-            Dictionary with all attributes, converting DataFrame to dict format.
+            Dictionary with all attributes. :meth:`from_dict` reverses it.
         """
         result = {
             'labels': list(self.labels),
@@ -698,6 +703,7 @@ class Annotations:
             'states': [list(s) for s in self.states] if self.states else None,
             'cardinalities': list(self.cardinalities) if self.cardinalities else None,
             'types': list(self.types) if self.types else None,
+            'concept_space': self.concept_space,
             'groups': {k: list(v) for k, v in self.groups.items()} if self.groups else None,
         }
         return result
@@ -727,6 +733,7 @@ class Annotations:
             states=states,
             cardinalities=cardinalities,
             types=data.get('types'),
+            concept_space=data.get('concept_space', False),
         )
         result._carry_groups(data.get('groups'))
         return result
@@ -736,18 +743,12 @@ class Annotations:
         Return a new Annotations restricted to `keep_labels`
         (order follows the order in `keep_labels`).
 
-        Memoised by the requested label sequence: every label-based slice of an
-        :class:`~torch_concepts.tensor.AnnotatedTensor` builds one of these, so
-        a training loop slicing the same names each step would otherwise pay a
-        full ``Annotations`` construction (with its validation passes) per
-        access. The cache is dropped when ``groups`` is reassigned; the
-        structural fields it also reads are write-once.
-
-        The result is shared, not copied — callers must not mutate it.
+        The result is cached and shared between calls, so it must not be modified.
 
         Raises
         ------
-        ValueError if any requested label is missing.
+        ValueError
+            If any requested label is missing.
         """
         cache = self.__dict__.setdefault('_subset_cache', {})
         cache_key = tuple(keep_labels)
@@ -759,7 +760,7 @@ class Annotations:
         label_set = set(self.labels)
         missing = [lab for lab in keep_labels if lab not in label_set]
         if missing:
-            raise ValueError(f"Unknown labels for subset: {missing}")
+            raise ValueError(f"Unknown labels for subset: {_preview(missing)}")
 
         idxs = [self.get_index(lab) for lab in keep_labels]
 
@@ -788,10 +789,11 @@ class Annotations:
         return result
 
     def rename(self, mapping) -> "Annotations":
-        """New annotations with labels renamed; `mapping` is a dict or a callable.
+        """New annotations with labels and group names changed by ``mapping``.
 
-        Memoised for a dict: renaming the same way again returns the same object,
-        so caches keyed on it (e.g. :meth:`union_with`'s) stay warm and bounded.
+        ``mapping`` is a dict or a callable from old to new name. Names missing
+        from the dict are kept. With a dict, the result is cached and shared
+        between calls.
         """
         key = tuple(mapping.items()) if isinstance(mapping, dict) else None
         cache = self.__dict__.setdefault('_rename_cache', {})
@@ -812,21 +814,15 @@ class Annotations:
 
 
     def to_concept_space(self) -> "Annotations":
-        """Return a concept-space view: one integer-coded column per concept.
+        """Return the concept-space annotation, with one column per concept.
 
-        Cardinalities collapse to 1 (each concept becomes a single column) while
-        labels and types are preserved, so a ground-truth concept tensor of shape
-        ``(batch, n_concepts)`` (integer class indices for categorical concepts,
-        0/1 for binary) can be wrapped as an :class:`~torch_concepts.tensor.AnnotatedTensor`.
-        The result's :attr:`size` equals the number of concepts, and
-        label-based slicing / :meth:`labels_by_type` operate per concept.
+        Use it to annotate a ground-truth tensor of shape ``(batch, n_concepts)``,
+        which holds a class index for a categorical concept, 0 or 1 for a binary
+        one and the value for a continuous one. Labels, types and groups are
+        preserved. All cardinalities become 1, and state labels are not kept.
 
         Returns ``self`` unchanged if this annotation is already concept-space.
-
-        Memoised: the target of a loss/metric is re-derived from the (stable)
-        concept annotations every forward, so returning the same instance keeps
-        that target's own slice/subset caches warm across steps. Dropped when
-        ``groups`` is reassigned.
+        The result is cached and shared between calls.
         """
         if self.concept_space:
             return self
@@ -844,7 +840,26 @@ class Annotations:
         self.__dict__['_concept_space_view'] = result
         return result
 
-    def union_with(self, other: "Annotations") -> "Annotations":
+    def union_with(self, other: "Annotations", strict: bool = True) -> "Annotations":
+        """This annotation's labels followed by ``other``'s.
+
+        By default a label present in both raises an error. With ``strict=False``
+        it is kept once, with this annotation's states and type. If both define
+        the same group, this annotation's group is kept.
+
+        Raises:
+            ValueError: With ``strict=True``, if a label of ``other`` is already present.
+        """
+        # The overlap test is one C-level isdisjoint over the cached label dict's keys, and
+        # runs before the memo below: a cached merge of overlapping labels (made with
+        # strict=False) must not be handed to a strict caller.
+        if strict and not self.label_to_index.keys().isdisjoint(other.labels):
+            repeated = [l for l in other.labels if l in self.label_to_index]
+            raise ValueError(
+                f"union_with: labels already present: {repeated}. A concept name must not "
+                "appear twice; pass strict=False to merge sources that share concepts "
+                "(this annotation's win)."
+            )
         # Memoised per `other`: an engine reuses one annotation per query, so the
         # merge of successive queries is rebuilt once, not every forward, and the
         # caches downstream (slicing, per-type views) stay warm on the result.
@@ -854,14 +869,13 @@ class Annotations:
         if hit is not None and hit[0] is other:
             return hit[1]
         left = list(self.labels)
-        right_only = [l for l in other.labels if l not in set(left)]
+        right_only = [l for l in other.labels if l not in self.label_to_index]
         labels = left + right_only
+        right_index = other.label_to_index  # label -> position, built once: not a scan per label
 
         def _merge(left_values, right_values):
             """Left values + right-only values (left wins for overlapping labels)."""
-            return list(left_values) + [
-                right_values[other.labels.index(l)] for l in right_only
-            ]
+            return list(left_values) + [right_values[right_index[l]] for l in right_only]
 
         # ``states`` / ``types`` are always populated after construction, so we
         # carry them through directly (cardinalities re-infer from states). This

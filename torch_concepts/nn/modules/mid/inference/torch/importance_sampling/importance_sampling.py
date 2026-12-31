@@ -2,12 +2,10 @@
 
 Estimates ``P(Q=q | E=e)`` for a :class:`BayesianNetwork` using a modular,
 user-defined proposal :math:`q_\\phi(z \\mid e)` (see :class:`BaseProposal`).
-Unlike :class:`RejectionSampling`, which draws from the prior and rejects on the
-evidence, this engine draws the non-evidence variables from a proposal that is
-*conditioned on the evidence* and corrects the mismatch with importance weights.
-This is the right tool when the evidence sits on the leaves while the query
-variables sit near the roots: there is no forward path to propagate the
-observation, but a proposal can be built to approximate the posterior directly.
+The non-evidence variables are drawn from the proposal, which can depend on the
+evidence, and importance weights correct for its difference from the model. It is
+suited to evidence on the leaves with query variables near the roots, where
+:class:`RejectionSampling` may reject most samples.
 
 Algorithm
 ---------
@@ -18,7 +16,7 @@ Let ``z`` denote the non-evidence variables (query ``Q`` and hidden ``H``).
    obtaining values for every variable and the joint log-density ``log q``.
 2. Score the model joint with the evidence clamped::
 
-       log p(z, e) = sum_{i in E} log p(e_i | PA_i)        # exact distribution
+       log p(z, e) = sum_{i in E} log p(e_i | PA_i)        # distribution of the CPD
                    + sum_{i in z} log p(x_i | PA_i)        # relaxed distribution
 
 3. Importance log-weight ``log w = log p(z, e) - log q``.
@@ -32,9 +30,8 @@ Inputs / Outputs
 ``query`` maps each query variable to its **target** tensor ``q`` (shape
 ``(*leading, *event)``, with at least one leading batch-like dimension);
 ``evidence`` maps each observed variable to ``e``. Query variables must be
-discrete (Bernoulli / Categorical / OneHotCategorical families). Evidence may be
-continuous. ``out.probabilities`` is a ``(*leading,)`` tensor of
-``P(Q=q | E=e)``.
+binary or categorical. Evidence may be continuous. ``out.probabilities`` is a
+``(*leading,)`` tensor of ``P(Q=q | E=e)``.
 """
 
 from __future__ import annotations
@@ -44,19 +41,13 @@ import warnings
 from typing import Callable, Dict, List, Set, Union
 
 import torch
-import torch.distributions as dist
 
 from ....graph.bayesian_network import BayesianNetwork
-from ....distributions import spec_for
-from ...utils import build_distribution
+from ...utils import EXACT_FAMILY, build_distribution
 from .....outputs import InferenceOutput
 from ..base import TorchBaseInference
 from ..utils import build_relaxed_distribution
 from .base_proposal import BaseProposal
-
-
-_BERNOULLI = (dist.Bernoulli, dist.RelaxedBernoulli)
-_ONEHOT = (dist.OneHotCategorical, dist.RelaxedOneHotCategorical)
 
 
 def _soft_match(
@@ -68,17 +59,16 @@ def _soft_match(
     ``(N, B)`` in ``[0, 1]`` and converges to the hard indicator
     ``1[sample == target]`` as the relaxation temperature goes to zero.
 
-    * Bernoulli family: ``prod_d  s_d if t_d == 1 else (1 - s_d)``.
-    * OneHotCategorical family: ``<s, t>`` over one member's class axis, then
+    * Binary variable: ``prod_d  s_d if t_d == 1 else (1 - s_d)``.
+    * Categorical variable: ``<s, t>`` over one member's class axis, then
       the product over members.
     """
-    D = variable.distribution
     s = sample
     t = target.to(s.dtype)
-    if issubclass(D, _BERNOULLI):
+    if variable.type == "binary":
         m = t * s + (1.0 - t) * (1.0 - s)
         return m.flatten(2).prod(dim=-1)
-    if issubclass(D, _ONEHOT):
+    if variable.type == "categorical":
         # Read into member layout first. The event of a k-member plate is flat
         # (k * width), so contracting it whole would *sum* the per-member inner
         # products where the joint match is their *product* — which on a plate
@@ -89,14 +79,20 @@ def _soft_match(
             m = m.prod(dim=-1)
         return m
     raise ValueError(
-        f"ImportanceSampling: query variable {variable.name!r} has distribution "
-        f"{D.__name__!r}, which has no soft match. Query variables must be "
-        "Bernoulli, Categorical or OneHotCategorical."
+        f"ImportanceSampling: query variable {variable.name!r} is "
+        f"{variable.type}, which has no soft match. Query variables must be "
+        "binary or categorical."
     )
 
 
 class ImportanceSampling(TorchBaseInference):
     """Importance-sampling estimator of ``P(Q=q | E=e)``.
+
+    The samples are drawn from a proposal and weighted by the model. They are
+    relaxed, so the estimate, returned in ``out.probabilities``, is differentiable.
+    With :class:`MutilatedNetworkProposal` it approaches the exact value as the
+    temperature goes to zero and ``n_samples`` grows. With a proposal that differs
+    from the model, a very low temperature biases the estimate.
 
     Parameters
     ----------
@@ -108,7 +104,7 @@ class ImportanceSampling(TorchBaseInference):
         while the PGM is shared by reference.
     n_samples : int
         Number of importance samples drawn per observation (default ``1000``).
-    initial_temperature, annealing, annealing_rate
+    initial_temperature, annealing, annealing_rate, final_temperature
         Relaxation-temperature schedule for the differentiable discrete
         distributions; see
         :func:`~torch_concepts.nn.modules.mid.inference.utils.make_temperature_schedule`.
@@ -171,11 +167,9 @@ class ImportanceSampling(TorchBaseInference):
     ) -> torch.Tensor:
         """``log p(z, e)`` over all variables, evidence clamped.
 
-        Evidence variables are scored with their **exact** distribution (a
-        fixed observed value is in-support and the exact likelihood is what the
-        weight requires). Non-evidence variables are scored with the **relaxed**
-        distribution, matching the proposal's family so the ``p / q`` ratio is
-        consistent. Returns a ``(batch_size,)`` tensor.
+        Evidence variables are scored with the **exact** distribution, even if
+        their CPD is relaxed. The other variables are scored with the **relaxed**
+        distribution, as in the proposal. Returns a ``(batch_size,)`` tensor.
         """
         pgm = self.pgm
         log_p = torch.zeros(batch_size, device=temperature.device)
@@ -198,11 +192,11 @@ class ImportanceSampling(TorchBaseInference):
             # axis too — a flat (batch, size) row would not broadcast.
             value = var.to_member(samples[name])
             if name in evidence_names:
-                d = build_distribution(var, params)
+                d = build_distribution(cpd, params, family=EXACT_FAMILY.get(cpd.distribution))
             else:
                 # validate_args=False: relaxed samples may sit on the support
                 # boundary at low temperature (see build_relaxed_distribution).
-                d = build_relaxed_distribution(var, params, temperature, validate_args=False)
+                d = build_relaxed_distribution(cpd, params, temperature, validate_args=False)
             log_p = log_p + d.log_prob(value)
         return log_p
 
@@ -215,10 +209,14 @@ class ImportanceSampling(TorchBaseInference):
     ) -> InferenceOutput:
         """Estimate ``P(Q=q | E=e)`` for a batch via importance sampling.
 
-        Query and evidence accept plate-member names. Whole-variable evidence is
-        conditioning; member evidence is **value forcing** — the member's column
-        is forced on the sampled plate value, scored identically by proposal and
-        model, contributing no likelihood of its own.
+        Query and evidence accept plate-member names. The estimate conditions on
+        the evidence on whole variables only. Evidence on a plate member is
+        **value forcing**: it overwrites the value of the member in every sample.
+        With :class:`MutilatedNetworkProposal` it has no effect on the weights, so
+        it acts as an intervention. With another proposal it also changes the
+        weights, and the estimate is neither an intervention nor a conditional. To
+        condition on a member, use :class:`RejectionSampling`,
+        :class:`BeliefPropagation` or :class:`PgmpyVariableElimination`.
 
         Tensors may carry any number of leading (batch-like) dimensions. The
         estimator packs samples and observations into a single axis, so those
@@ -345,12 +343,9 @@ class ImportanceSampling(TorchBaseInference):
 
     def _require_discrete(self, names: List[str]) -> None:
         for name in names:
-            v = self.pgm.resolve(name)  # a member's family is its plate's family
-            spec = spec_for(v.distribution, f"{self.name}: {name!r}")
-            if not spec.is_discrete:
+            if self.pgm.resolve(name).type == "continuous":
                 raise ValueError(
-                    f"{self.name}: query variable {name!r} has distribution "
-                    f"{v.distribution.__name__!r}, which is not discrete. Only "
-                    "discrete query variables are supported (the soft indicator "
-                    "needs a discrete target)."
+                    f"{self.name}: query variable {name!r} is continuous, not discrete. Only "
+                    "binary or categorical query variables are supported (the "
+                    "soft indicator needs a discrete target)."
                 )

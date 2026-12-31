@@ -6,22 +6,23 @@ from ..base.datamodule import ConceptDataModule
 
 
 class BnLearnDataModule(ConceptDataModule):
-    """DataModule for all Bayesian Network datasets.
+    """DataModule for the Bayesian network datasets of
+    :class:`~torch_concepts.data.BnLearnDataset`.
 
-    Handles data loading, splitting, and batching for all Bayesian Network datasets
-    with support for concept-based learning.
-    
     Args:
         seed: Random seed for the train/val/test split.
+        name: Name of the Bayesian network, e.g. ``'asia'``.
+        root: Root directory to store/load the dataset.
         generation_seed: Random seed for data generation.
         val_size: Validation set size (fraction or absolute count).
         test_size: Test set size (fraction or absolute count).
         batch_size: Batch size for dataloaders.
-        n_samples: Total number of samples to generate.
+        n_gen: Total number of samples to generate.
         autoencoder_kwargs: Configuration for autoencoder-based feature extraction.
         concept_subset: Subset of concepts to use. If None, uses all concepts.
         label_descriptions: Dictionary mapping concept names to descriptions.
         workers: Number of workers for dataloaders.
+        **kwargs: Additional arguments of ConceptDataModule.
     """
     
     def __init__(

@@ -5,7 +5,7 @@ Comparing Models
 High-level models share one interface, so swapping one for another is a
 one-line change. Three models are trained the same way here:
 
-- ``BlackBoxTaskOnly``, which predicts the task directly from the input;
+- ``BlackBoxModel``, which predicts the task directly from the input;
 - ``ConceptBottleneckModel``, which predicts the task from the concepts only;
 - ``ConceptEmbeddingModel``, which predicts it from embeddings of the concepts.
 
@@ -24,12 +24,11 @@ from torch_concepts.data import ColorMNISTDataModule
 from torch_concepts.env import DATA_ROOT
 from torch_concepts.nn import (
     MLP,
-    BlackBoxTaskOnly,
+    BlackBoxModel,
     ConceptBottleneckModel,
     ConceptEmbeddingModel,
     ConceptLoss,
     GroundTruthIntervention,
-    UniformPolicy,
     intervention,
 )
 
@@ -64,7 +63,7 @@ def digit_accuracy(out):
 # ------
 # The same arguments for every model; the CEM also takes the embedding size.
 models = {
-    "black box": (BlackBoxTaskOnly, {}),
+    "black box": (BlackBoxModel, {}),
     "CBM": (ConceptBottleneckModel, {}),
     "CEM": (ConceptEmbeddingModel, {"embedding_size": 16}),
 }
@@ -102,7 +101,7 @@ for name, (model_class, extra) in models.items():
         line = f"{name:<10} parity accuracy {parity:.3f}"
         if name != "black box":
             digit = digit_accuracy(model(query=["digit"], input=x_test))
-            with intervention(model, true_digit, UniformPolicy(), ["digit"]):
+            with intervention(model, true_digit, ["digit"]):
                 fixed = parity_accuracy(model(query=["parity"], input=x_test))
             line += f" | digit accuracy {digit:.3f}"
             line += f" | parity with the true digit {fixed:.3f}"

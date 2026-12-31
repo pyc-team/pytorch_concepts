@@ -12,8 +12,13 @@ import torch
 import torch.distributions as dist
 import torch.nn as nn
 
+from torch_concepts.annotations import Annotations
 from torch_concepts.distributions.delta import Delta
-from torch_concepts.nn import ImportanceSampling, LearnablePrior, RejectionSampling
+from torch_concepts.nn import (
+    ConceptBottleneckModel, ImportanceSampling, LearnablePrior, MAPForwardInference,
+    PgmpyVariableElimination, RejectionSampling,
+)
+from torch_concepts.nn.modules.low.priors import FixedPrior
 from torch_concepts.nn.modules.mid.factors.cpd import ParametricCPD
 from torch_concepts.nn.modules.mid.factors.potential import ParametricPotential
 from torch_concepts.nn.modules.mid.graph.bayesian_network import BayesianNetwork
@@ -34,32 +39,31 @@ from torch_concepts.nn.modules.mid.variable import ConceptVariable, EmbeddingVar
 
 
 # One, two and three leading dimensions, all holding the same 6 observations, so
-# every case can be compared against the flattened (6,) run.
-# A size-1 leading axis sits in the middle, never last: a tensor ending in
-# ``(..., 1, *event)`` is read with that 1 as the member axis (see
-# ``Variable._fit``), so a trailing singleton leading dim is ambiguous by
-# design and cannot round-trip.
-LEADINGS = [(6,), (2, 3), (3, 1, 2)]
+# every case can be compared against the flattened (6,) run. A size-1 leading
+# axis appears in the middle and last: ``(6, 1, *event)`` is evidence with
+# leading (6, 1), never a member axis (see ``Variable.from_event``).
+LEADINGS = [(6,), (2, 3), (3, 1, 2), (6, 1)]
 
 
 @pytest.fixture
 def net():
     """``x -> g`` (a plate of two binary members) ``-> y`` (binary) and ``n`` (Normal)."""
     torch.manual_seed(0)
-    x = EmbeddingVariable("x", distribution=Delta, size=4)
-    g = ConceptVariable("g", members=["m1", "m2"], distribution=dist.Bernoulli)
-    y = ConceptVariable("y", distribution=dist.Bernoulli, size=1)
-    n = ConceptVariable("n", distribution=dist.Normal, size=3)
+    x = EmbeddingVariable("x", size=4)
+    g = ConceptVariable("g", members=["m1", "m2"], type="binary")
+    y = ConceptVariable("y", type="binary", size=1)
+    n = ConceptVariable("n", type="continuous", size=3)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return BayesianNetwork(
             variables=[x, g, y, n],
             factors=[
-                ParametricCPD(variable=x, parametrization={"value": nn.Identity()}),
-                ParametricCPD(variable=g, parametrization={"logits": nn.Linear(4, 2)}, parents=[x]),
-                ParametricCPD(variable=y, parametrization={"logits": nn.Linear(2, 1)}, parents=[g]),
+                ParametricCPD(variable=x, distribution=Delta, parametrization={"value": nn.Identity()}),
+                ParametricCPD(variable=g, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(4, 2)}, parents=[x]),
+                ParametricCPD(variable=y, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(2, 1)}, parents=[g]),
                 ParametricCPD(
                     variable=n,
+                    distribution=dist.Normal,
                     parametrization={
                         "loc": nn.Linear(2, 3),
                         "scale": nn.Sequential(nn.Linear(2, 3), nn.Softplus()),
@@ -73,8 +77,8 @@ def net():
 @pytest.fixture
 def mrf():
     torch.manual_seed(0)
-    a = ConceptVariable("a", distribution=dist.Bernoulli, size=1)
-    b = ConceptVariable("b", distribution=dist.Bernoulli, size=1)
+    a = ConceptVariable("a", type="binary", size=1)
+    b = ConceptVariable("b", type="binary", size=1)
     return MarkovNetwork(
         variables=[a, b],
         factors=[
@@ -91,13 +95,13 @@ def mrf():
 def chain():
     """Two binary variables, small enough to enumerate and to sample from."""
     torch.manual_seed(1)
-    c1 = ConceptVariable("c1", distribution=dist.Bernoulli, size=1)
-    c2 = ConceptVariable("c2", distribution=dist.Bernoulli, size=1)
+    c1 = ConceptVariable("c1", type="binary", size=1)
+    c2 = ConceptVariable("c2", type="binary", size=1)
     return BayesianNetwork(
         variables=[c1, c2],
         factors=[
-            ParametricCPD(variable=c1, parametrization={"logits": LearnablePrior(1)}),
-            ParametricCPD(variable=c2, parametrization={"logits": nn.Linear(1, 1)}, parents=[c1]),
+            ParametricCPD(variable=c1, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(1)}),
+            ParametricCPD(variable=c2, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(1, 1)}, parents=[c1]),
         ],
     )
 
@@ -164,6 +168,14 @@ class TestForwardLeadingDims:
             for p in net.parameters()
         )
 
+    def test_a_missing_batch_dimension_is_named(self):
+        annotations = Annotations(labels=["c", "y"], cardinalities=[1, 1], types=["binary"] * 2)
+        model = ConceptBottleneckModel(input_size=4, annotations=annotations, task_names=["y"])
+        x = torch.randn(4)
+        assert model(query=["y"], input=x[None]).logits.shape == (1, 1)
+        with pytest.raises(ValueError, match="no batch dimension"):
+            model(query=["y"], input=x)
+
     def test_mismatched_leading_shapes_raise(self, net):
         eng = _engine(DeterministicInference, net, p_int=0.0)
         with pytest.raises(ValueError, match="mismatched leading"):
@@ -229,6 +241,55 @@ class TestEstimatorLeadingDims:
         assert out.probabilities.shape == leading
 
 
+class TestTrailingSingletonLeading:
+    """Evidence ``(5, 1, 3)`` on a single-member variable has leading ``(5, 1)``.
+
+    Regression: it used to be read as the member layout of 5 observations, so
+    every engine dropped the trailing 1 from its output.
+    """
+
+    @staticmethod
+    def _model():
+        torch.manual_seed(0)
+        x = EmbeddingVariable("x", size=3)
+        c = ConceptVariable("c", type="binary", size=1)
+        return BayesianNetwork(variables=[x, c], factors=[
+            ParametricCPD(x, Delta, {"value": FixedPrior(torch.zeros(3))}),
+            ParametricCPD(c, dist.Bernoulli, {"logits": nn.Linear(3, 1)}, parents=[x]),
+        ])
+
+    @pytest.mark.parametrize("cls", [
+        DeterministicInference, AncestralSamplingInference, MAPForwardInference,
+        BeliefPropagation, PgmpyVariableElimination,
+    ])
+    def test_params_keep_the_singleton(self, cls):
+        model = self._model()
+        x = torch.randn(5, 3)
+        eng = _engine(cls, model)
+        out = eng.query(query=["c"], evidence={"x": x.unsqueeze(1)})
+        param = next(iter(out.params.values())).tensor
+        assert param.shape == (5, 1, 1)
+        if cls in (DeterministicInference, BeliefPropagation, PgmpyVariableElimination):
+            flat = next(iter(eng.query(query=["c"], evidence={"x": x}).params.values()))
+            assert torch.allclose(param.squeeze(1), flat.tensor, atol=1e-6)
+
+    @pytest.mark.parametrize("cls,kwargs", [
+        (RejectionSampling, {"n_samples": 50}),
+        (ImportanceSampling, {"n_samples": 50}),
+    ])
+    def test_probabilities_keep_the_singleton(self, cls, kwargs):
+        model = self._model()
+        if cls is ImportanceSampling:
+            kwargs = {**kwargs, "proposal": MutilatedNetworkProposal(model)}
+        eng = _engine(cls, model, **kwargs)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out = eng.query(
+                query={"c": torch.ones(5, 1, 1)}, evidence={"x": torch.randn(5, 1, 3)}
+            )
+        assert out.probabilities.shape == (5, 1)
+
+
 class TestAnnotatedOutput:
     """The quantity-keyed output: labels, types, and views rather than copies."""
 
@@ -288,9 +349,9 @@ class TestPyroVariationalLeadingDims:
     @staticmethod
     def _engine_and_pgm():
         torch.manual_seed(0)
-        x = EmbeddingVariable("x", distribution=Delta, size=3)
-        z = ConceptVariable("z", distribution=dist.Bernoulli, size=1)
-        y = ConceptVariable("y", distribution=dist.Bernoulli, size=1)
+        x = EmbeddingVariable("x", size=3)
+        z = ConceptVariable("z", type="binary", size=1)
+        y = ConceptVariable("y", type="binary", size=1)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             pgm = BayesianNetwork(
@@ -299,12 +360,12 @@ class TestPyroVariationalLeadingDims:
                     # Pyro traces the root (it does not clamp-and-skip observed
                     # roots the way the forward engines do), so the root CPD is
                     # actually called with no args — it needs a real prior.
-                    ParametricCPD(variable=x, parametrization=LearnablePrior(3)),
-                    ParametricCPD(variable=z, parametrization={"logits": nn.Linear(3, 1)}, parents=[x]),
-                    ParametricCPD(variable=y, parametrization={"logits": nn.Linear(1, 1)}, parents=[z]),
+                    ParametricCPD(variable=x, distribution=Delta, parametrization=LearnablePrior(3)),
+                    ParametricCPD(variable=z, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(3, 1)}, parents=[x]),
+                    ParametricCPD(variable=y, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(1, 1)}, parents=[z]),
                 ],
             )
-            guide = ParametricCPD(variable=z, parametrization={"logits": nn.Linear(3, 1)}, parents=[x])
+            guide = ParametricCPD(variable=z, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(3, 1)}, parents=[x])
             from torch_concepts.nn import VariationalInference
             eng = VariationalInference(pgm, latents={"z": guide})
         return eng, pgm

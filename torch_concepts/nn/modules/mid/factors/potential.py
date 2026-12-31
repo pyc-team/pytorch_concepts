@@ -8,7 +8,7 @@ import torch
 import torch.nn as nn
 
 from .factor import ParametricFactor
-from ..variable import Variable
+from ..variable import ConceptVariable, EmbeddingVariable, Variable
 
 
 class ParametricPotential(ParametricFactor):
@@ -87,8 +87,8 @@ class ParametricPotential(ParametricFactor):
         A :class:`LazyConstructor` defers module creation until the input/output
         sizes are known; those sizes come from this potential's ``scope``:
 
-        * ``in_concepts``   — summed size of the ``"concept"`` scope variables;
-        * ``in_embeddings`` — summed size of the ``"embedding"`` scope variables;
+        * ``in_concepts``   — summed size of the :class:`ConceptVariable` scope entries;
+        * ``in_embeddings`` — summed size of the :class:`EmbeddingVariable` scope entries;
         * ``out_concepts``  — always ``1``: unlike a CPD's per-parameter output,
           the energy module produces a single scalar per leading element, not a
           value sized to any particular variable.
@@ -102,8 +102,8 @@ class ParametricPotential(ParametricFactor):
         ):
             return parametrization
 
-        in_concepts = sum(v.size for v in scope if v.variable_type == "concept")
-        in_embeddings = sum(v.size for v in scope if v.variable_type == "embedding")
+        in_concepts = sum(v.size for v in scope if isinstance(v, ConceptVariable))
+        in_embeddings = sum(v.size for v in scope if isinstance(v, EmbeddingVariable))
 
         resolved: Dict[str, nn.Module] = {}
         for pname, module in parametrization.items():

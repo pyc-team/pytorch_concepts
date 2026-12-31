@@ -15,9 +15,9 @@ from torch_concepts.data.generation.base.generator import Generator
 from torch_concepts.data.generation.base.filter_generator import FilterGenerator
 from torch_concepts.data.generation.filters import DeduplicateConcepts
 
-# merged: merge all generated concepts, then send them to all annotators.
-# cartesian: send each generated concept axis to all annotators.
-# zip: send each generated concept axis to the corresponding annotator.
+# merged: merge the concepts of all generators, then send them to all annotators.
+# cartesian: send the concepts of each generator to all annotators.
+# zip: send the concepts of each generator to the corresponding annotator.
 RoutingMode = Literal["merged", "cartesian", "zip"]
 
 
@@ -27,50 +27,51 @@ DEFAULT_GENERATOR_FILTER = DeduplicateConcepts()
 class ConceptGenerationPipeline:
     """Compose concept generation, annotation, calibration, and filtering.
 
-    Concept discovery and sample annotation are deliberately independent. A
-    generator uses dataset-level evidence to define a concept vocabulary, while
-    an annotator assigns values for that vocabulary to individual samples. This
-    separation lets the same pipeline work whether splits are represented by
-    one concatenated dataset plus indices or by distinct dataset objects.
+    A generator defines a set of concepts for a dataset and returns them as an
+    :class:`~torch_concepts.Annotations` object. An annotator assigns a value of
+    each of these concepts to each sample.
 
-    Calling the pipeline with only ``dataset`` discovers concepts and annotates
-    every row in that dataset. ``generation_indices`` restricts the evidence
-    seen by generators, but generators still receive the original dataset
-    object; this is useful when prompts depend on dataset metadata. Annotation
-    targets can then be selected independently with either
-    ``annotation_indices`` (logical subsets of ``dataset``) or
-    ``annotation_datasets`` (already-separated dataset objects). The pipeline
-    does not define what a "train" or "validation" split means: those names
-    and their rows belong to the caller.
+    Calling the pipeline with only ``dataset`` generates concepts and annotates
+    every sample of that dataset. ``generation_indices`` gives the generators the
+    indices of the samples they should use, together with the complete dataset.
+    The samples to annotate can be selected with either ``annotation_indices``
+    (named subsets of ``dataset``) or ``annotation_datasets`` (named datasets).
 
-    Routing controls which generated concept axes are sent to each annotator:
+    Routing controls which generated concepts are sent to each annotator:
 
-    - ``"merged"`` concatenates all generator outputs, applies the generator
-      filter once to the merged axis, and sends that shared axis to every
-      annotator. One result is produced per annotator.
-    - ``"cartesian"`` applies the generator filter independently to every
-      generator output and sends every filtered axis to every annotator. One
-      result is produced for each generator-annotator pair.
-    - ``"zip"`` applies the generator filter independently to every generator
-      output and pairs generators and annotators by their configuration order.
-      It requires equal numbers of generators and annotators.
+    - ``"merged"`` concatenates the concepts of all generators, applies the
+      generator filter once, and sends the result to every annotator. One
+      output is produced per annotator.
+    - ``"cartesian"`` applies the generator filter to the concepts of each
+      generator separately and sends each filtered set to every annotator. One
+      output is produced for each generator-annotator pair.
+    - ``"zip"`` applies the generator filter to the concepts of each generator
+      separately and pairs generators and annotators in the given order. It
+      requires equal numbers of generators and annotators.
 
-    Every routed annotation tensor then passes through the same optional
-    processing stages in this order: ``raw_annotation_filter``, ``calibrator``,
-    and ``calibrated_annotation_filter``. Aggregation, when configured, runs
-    after those stages.
+    Every output then passes through the same optional processing stages in this
+    order: ``raw_annotation_filter``, ``calibrator``, and
+    ``calibrated_annotation_filter``. The ``aggregator``, if given, runs after
+    these stages.
+
+    The outputs are returned as a dictionary. Generators and annotators are named
+    by their non-empty ``name`` attribute, or by their class name otherwise, and
+    repeated names receive the suffixes ``_1``, ``_2``, and so on. With merged
+    routing, the keys are the annotator names. With cartesian or zip routing, they
+    are ``"<generator>_<annotator>"``. The output of the aggregator is stored under
+    ``"aggregated"`` (with a numeric suffix if that name is already used). When
+    named subsets or datasets are annotated, their name is prefixed to every key,
+    as in ``"train_aggregated"``.
 
     Parameters
     ----------
     generators : Generator or sequence of Generator
-        Concept generators to produce concept annotations from the dataset.
+        Generators that define the concepts.
     annotators : Annotator or sequence of Annotator
         Annotators that produce raw concept scores.
     generator_filter : FilterGenerator, optional
-        Filter applied to generated Annotations axes before annotation. Defaults
-        to :class:`DeduplicateConcepts`. For merged routing it is applied after
-        merging; for cartesian and zip routing it is applied independently to
-        each generator output. Pass ``None`` to disable generator filtering.
+        Filter applied to the generated concepts before annotation. Defaults
+        to :class:`DeduplicateConcepts`. Pass ``None`` to disable it.
     raw_annotation_filter : FilterAnnotator, optional
         Sample-level filter applied to each raw annotation tensor.
     calibrator : Calibrator, optional
@@ -79,8 +80,9 @@ class ConceptGenerationPipeline:
         Sample-level filter applied after optional calibration. If no
         calibrator is configured, it receives the raw-filtered scores.
     aggregator : callable, optional
-        Function that aggregates the final generated concept tensors.
-        Aggregation is supported only with merged routing.
+        Function that receives the dictionary of processed annotator outputs and
+        returns one AnnotatedTensor with the same annotations. Supported only with
+        merged routing.
     routing : {'merged', 'cartesian', 'zip'}, default='merged'
         Routing mode used to combine generators and annotators, as described
         above.
@@ -91,16 +93,6 @@ class ConceptGenerationPipeline:
     --------
     Generate visual concepts for an existing image ``dataset``, score them
     with two CLIP models, and average the filtered, calibrated scores.
-    
-    Pipeline results are returned as a dictionary. Component names come from
-    a component's non-empty ``name`` attribute, or its class name otherwise;
-    repeated names receive ``_1``, ``_2``, and so on. With merged routing,
-    annotator names are used as result keys. With cartesian or zip routing,
-    keys combine the generator and annotator names as
-    ``"<generator>_<annotator>"``. If an aggregator is configured, its result
-    is stored under ``"aggregated"`` (with a numeric suffix if that name is
-    already used). Named annotation datasets prefix every key, such as
-    ``"train_aggregated"``.
 
     .. code-block:: python
 
@@ -125,7 +117,7 @@ class ConceptGenerationPipeline:
             return AnnotatedTensor(
                 torch.stack([value.tensor for value in values]).mean(dim=0),
                 values[0].annotations,
-                axis=1,
+                axis=-1,
             )
 
         pipeline = ConceptGenerationPipeline(
@@ -227,63 +219,57 @@ class ConceptGenerationPipeline:
         annotation_indices: Mapping[str, Sequence[int]] | None = None,
         **kwargs: Any,
     ) -> dict[str, AnnotatedTensor]:
-        """Generate a concept vocabulary and annotate selected dataset rows.
+        """Generate concepts and annotate the selected samples.
 
-        The generation and annotation selections answer different questions:
-        ``generation_indices`` says which samples may influence the vocabulary;
-        annotation targets say which samples receive values for that vocabulary.
-        For example, use training indices for generation and leave annotation
-        targets unspecified to discover concepts from training data while
-        obtaining one annotation tensor aligned with the complete dataset.
+        ``generation_indices`` selects the samples used to generate the concepts.
+        ``annotation_indices`` or ``annotation_datasets`` select the samples to
+        annotate. For example, with the training indices as ``generation_indices``
+        and no annotation selection, the concepts are generated from the training
+        data and the outputs cover the complete dataset.
 
-        Use ``annotation_indices`` when one complete dataset is split by row
-        indices and split-specific outputs are desired. Use
-        ``annotation_datasets`` when those splits are already represented by
-        dataset objects. These forms are alternatives because mixing them would
-        make the source of each named annotation target ambiguous.
+        Use ``annotation_indices`` to obtain separate outputs for splits given as
+        indices of ``dataset``, and ``annotation_datasets`` for splits given as
+        separate datasets. The two cannot be combined.
+
+        The output tensors are two-dimensional. Concepts that vary over time or
+        over other axes are not supported.
 
         Parameters
         ----------
         dataset : Dataset
-            Dataset used by concept generators. If no annotation targets are
-            supplied, this dataset is also annotated.
+            Dataset passed to the concept generators. It is also the dataset to
+            annotate, unless ``annotation_datasets`` is given.
         class_names : list[str], optional
-            Labels of the task classes, such as ``["cat", "dog"]``. These
-            are forwarded to concept generators so they can include the task
-            classes in their prompts. They are not generated concept names,
-            and the pipeline does not otherwise interpret them.
+            Names of the task classes, such as ``["cat", "dog"]``, passed to
+            the concept generators, which can include them in their prompts.
         generation_indices : sequence of int, optional
-            Rows exposed to concept generation through the ``indices`` keyword.
-            If only this parameter is set, the annotator still annotates the
-            full ``dataset`` object.
+            Indices of the samples to generate concepts from, passed to the
+            generators as the ``indices`` keyword argument.
         annotation_datasets : mapping of str to Dataset, optional
             Named datasets to annotate with the concepts generated from
-            ``dataset``. Output keys are prefixed with each mapping key, e.g.
+            ``dataset``. Output keys are prefixed with each name, e.g.
             ``"train_CLIPAnnotator"`` and ``"val_CLIPAnnotator"``.
         annotation_indices : mapping of str to sequence of int, optional
-            Named logical subsets of ``dataset`` to annotate. Each sequence is
-            wrapped in a temporary :class:`torch.utils.data.Subset`, and output
-            keys are prefixed as for ``annotation_datasets``. Mutually
-            exclusive with ``annotation_datasets``.
+            Named subsets of ``dataset`` to annotate, given by their indices.
+            Output keys are prefixed as for ``annotation_datasets``.
         **kwargs
-            Additional keyword arguments forwarded to generators and annotators.
+            Additional keyword arguments passed to generators and annotators.
 
         Returns
         -------
         dict[str, AnnotatedTensor]
-            Sample-level concept values carrying their concept-axis metadata.
-            With named annotation datasets, keys are split-prefixed.
+            Concept values, with one row per annotated sample. The keys are
+            described in the class docstring.
 
         Examples
         --------
-        Using the pipeline configured in the class example, annotate existing
-        training and validation row indices with the same generated concepts.
-        Output keys automatically include the split name.
+        With the pipeline of the class example, annotate the training and
+        validation samples with the same generated concepts.
 
         .. code-block:: python
 
-            # ``pipeline`` and ``dataset`` are the objects configured above;
-            # ``train_indices`` and ``val_indices`` are row selections.
+            # ``pipeline`` and ``dataset`` are those of the class example;
+            # ``train_indices`` and ``val_indices`` are lists of row indices.
             outputs = pipeline(
                 dataset,
                 class_names=["sparrow", "robin", "crow"],
@@ -570,8 +556,8 @@ class ConceptGenerationPipeline:
         TypeError
             If the raw values or a stage result is not an AnnotatedTensor.
         ValueError
-            If the raw values are incompatible with the dataset or concepts,
-            or a processing stage changes the tensor shape.
+            If the raw values do not match the dataset or the concepts, or a
+            processing stage changes the tensor shape or the annotations.
         """
         self._validate_value(route_name, values, concepts, dataset)
         stages = (
@@ -760,12 +746,13 @@ class ConceptGenerationPipeline:
             Unique names in the same order as ``components``.
         """
         names: list[str] = []
-        used: dict[str, int] = {}
         for component in components:
             base = getattr(component, "name", None) or component.__class__.__name__
-            count = used.get(base, 0)
-            used[base] = count + 1
-            names.append(base if count == 0 else f"{base}_{count}")
+            name, count = base, 0
+            while name in names:  # also clear of explicit names such as "Base_1"
+                count += 1
+                name = f"{base}_{count}"
+            names.append(name)
         return names
 
     @staticmethod
@@ -885,19 +872,15 @@ class ConceptGenerationPipeline:
         TypeError
             If ``values`` is not an AnnotatedTensor.
         ValueError
-            If ``values`` is not two-dimensional or either dimension has the
-            wrong size.
+            If ``values`` is not two-dimensional, either dimension has the
+            wrong size, or its annotations differ from ``annotations``.
         """
         if not isinstance(values, AnnotatedTensor):
             raise TypeError(
                 f"Generated concept values {name!r} must be an "
                 "AnnotatedTensor."
             )
-        if values.axis != 1:
-            raise ValueError(
-                f"Generated concept values {name!r} must annotate axis 1; "
-                f"got axis {values.axis}."
-            )
+        # Two dimensions: axis 1 and -1 both name the concept axis.
         if values.ndim != 2:
             raise ValueError(
                 f"Generated concept values {name!r} must be two-dimensional; "

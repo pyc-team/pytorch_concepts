@@ -16,20 +16,20 @@ from torch_concepts.distributions import Delta
 # ---------------------------------------------------------------------------
 
 def _bernoulli_var(name="c", size=1):
-    return ConceptVariable(name, distribution=dist.Bernoulli, size=size)
+    return ConceptVariable(name, type="binary", size=size)
 
 def _delta_var(name="x", size=4):
-    return ConceptVariable(name, distribution=Delta, size=size)
+    return ConceptVariable(name, type="continuous", size=size)
 
 def _normal_var(name="n", size=2):
-    return ConceptVariable(name, distribution=dist.Normal, size=size)
+    return ConceptVariable(name, type="continuous", size=size)
 
 def _cat_var(name="k", size=3):
-    return ConceptVariable(name, distribution=dist.OneHotCategorical, size=size)
+    return ConceptVariable(name, type="categorical", size=size)
 
 def _plate_var(name="concepts", members=None, size=1):
     members = members or ["c1", "c2", "c3"]
-    return ConceptVariable(name, members=members, distribution=dist.Bernoulli, size=size)
+    return ConceptVariable(name, members=members, type="binary", size=size)
 
 
 # ===========================================================================
@@ -39,98 +39,130 @@ def _plate_var(name="concepts", members=None, size=1):
 class TestParametricCPDConstruction:
     def test_module_shorthand_bernoulli(self):
         v = _bernoulli_var()
-        cpd = ParametricCPD(variable=v, parametrization=nn.Sigmoid())
+        cpd = ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization=nn.Sigmoid())
         assert isinstance(cpd, ParametricCPD)
         assert "probs" in cpd.parametrization
 
     def test_module_shorthand_delta(self):
         v = _delta_var()
-        cpd = ParametricCPD(variable=v, parametrization=nn.Identity())
+        cpd = ParametricCPD(variable=v, distribution=Delta, parametrization=nn.Identity())
         assert "value" in cpd.parametrization
 
     def test_dict_parametrization(self):
         v = _normal_var()
         cpd = ParametricCPD(
             variable=v,
+            distribution=dist.Normal,
             parametrization={"loc": nn.Linear(4, 2), "scale": nn.Softplus()},
         )
         assert set(cpd.parametrization.keys()) == {"loc", "scale"}
 
     def test_dict_logits_for_bernoulli(self):
         v = _bernoulli_var()
-        cpd = ParametricCPD(variable=v, parametrization={"logits": nn.Linear(4, 1)})
+        cpd = ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(4, 1)})
         assert "logits" in cpd.parametrization
 
     def test_variable_stored(self):
         v = _bernoulli_var("x")
-        cpd = ParametricCPD(variable=v, parametrization={"probs": nn.Sigmoid()})
+        cpd = ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={"probs": nn.Sigmoid()})
         assert cpd.variable is v
 
     def test_parents_stored(self):
         p = _delta_var()
         c = _bernoulli_var()
-        cpd = ParametricCPD(variable=c, parametrization=nn.Linear(4, 1), parents=[p])
+        cpd = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization=nn.Linear(4, 1), parents=[p])
         assert cpd.parents == [p]
 
     def test_parents_default_empty(self):
         v = _bernoulli_var()
-        cpd = ParametricCPD(variable=v, parametrization={"logits": LearnablePrior(1)})
+        cpd = ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(1)})
         assert cpd.parents == []
 
     def test_is_root_true_when_no_parents(self):
         v = _bernoulli_var()
-        cpd = ParametricCPD(variable=v, parametrization={"logits": LearnablePrior(1)})
+        cpd = ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(1)})
         assert cpd.is_root is True
 
     def test_is_root_false_when_parents(self):
         p = _delta_var()
         c = _bernoulli_var()
-        cpd = ParametricCPD(variable=c, parametrization=nn.Linear(4, 1), parents=[p])
+        cpd = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization=nn.Linear(4, 1), parents=[p])
         assert cpd.is_root is False
 
     def test_parametrization_is_nn_moduledict(self):
         v = _bernoulli_var()
-        cpd = ParametricCPD(variable=v, parametrization={"probs": nn.Sigmoid()})
+        cpd = ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={"probs": nn.Sigmoid()})
         # parametrization stored as an nn.ModuleDict (from ParametricFactor)
         assert hasattr(cpd, "parametrization")
 
     def test_parametrization_none_raises(self):
         v = _bernoulli_var()
         with pytest.raises(ValueError, match="parametrization.*required"):
-            ParametricCPD(variable=v)
+            ParametricCPD(variable=v, distribution=dist.Bernoulli)
 
     def test_invalid_param_keys_raise(self):
         v = _bernoulli_var()
         with pytest.raises(ValueError, match="invalid parametrization keys"):
-            ParametricCPD(variable=v, parametrization={"invalid_key": nn.Linear(4, 1)})
+            ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={"invalid_key": nn.Linear(4, 1)})
 
     def test_empty_param_dict_raises(self):
         v = _bernoulli_var()
         with pytest.raises(ValueError, match="must not be empty"):
-            ParametricCPD(variable=v, parametrization={})
+            ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={})
 
     def test_parametrization_value_must_be_module(self):
         v = _bernoulli_var()
         with pytest.raises(TypeError):
-            ParametricCPD(variable=v, parametrization={"probs": "not_a_module"})
+            ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={"probs": "not_a_module"})
 
     def test_parent_must_be_variable(self):
         v = _bernoulli_var()
         with pytest.raises(TypeError):
-            ParametricCPD(variable=v, parametrization=nn.Linear(4, 1), parents=["not_a_var"])
+            ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization=nn.Linear(4, 1), parents=["not_a_var"])
 
     def test_multi_param_module_shorthand_raises_for_normal(self):
         v = _normal_var()
         with pytest.raises(ValueError, match="multiple parameters"):
-            ParametricCPD(variable=v, parametrization=nn.Linear(4, 2))
+            ParametricCPD(variable=v, distribution=dist.Normal, parametrization=nn.Linear(4, 2))
 
     def test_plate_variable_accepted(self):
         plate = _plate_var()
         cpd = ParametricCPD(
             variable=plate,
+            distribution=dist.Bernoulli,
             parametrization={"probs": LearnablePrior(plate.size)},
         )
         assert cpd.variable is plate
+
+    def test_distribution_and_dist_kwargs_stored(self):
+        cpd = ParametricCPD(
+            _bernoulli_var(),
+            dist.RelaxedBernoulli,
+            nn.Identity(),
+            dist_kwargs={"temperature": 0.5},
+        )
+        assert cpd.distribution is dist.RelaxedBernoulli
+        assert cpd.dist_kwargs == {"temperature": 0.5}
+
+    def test_distribution_must_be_a_class(self):
+        with pytest.raises(TypeError, match="must be a distribution class"):
+            ParametricCPD(_bernoulli_var(), dist.Bernoulli(probs=0.5), nn.Identity())
+
+    def test_unsupported_family_raises(self):
+        with pytest.raises(ValueError, match="not a supported family"):
+            ParametricCPD(_bernoulli_var(), object, nn.Identity())
+
+    def test_plain_categorical_raises(self):
+        with pytest.raises(ValueError, match="'Categorical' is not a supported family.*OneHotCategorical"):
+            ParametricCPD(_cat_var(), dist.Categorical, nn.Identity())
+
+    @pytest.mark.parametrize(
+        "make_var, family",
+        [(_bernoulli_var, Delta), (_cat_var, dist.Bernoulli), (_normal_var, dist.Bernoulli)],
+    )
+    def test_family_must_describe_the_variable_type(self, make_var, family):
+        with pytest.raises(ValueError, match="cannot describe"):
+            ParametricCPD(make_var(), family, nn.Identity())
 
 
 # ===========================================================================
@@ -139,39 +171,55 @@ class TestParametricCPDConstruction:
 
 class TestParametricCPDListPath:
     def test_list_returns_list(self):
-        vs = ConceptVariable(["c1", "c2", "c3"], distribution=dist.Bernoulli, size=1)
-        result = ParametricCPD(variable=vs, parametrization=nn.Linear(4, 1))
+        vs = ConceptVariable(["c1", "c2", "c3"], type="binary", size=1)
+        result = ParametricCPD(variable=vs, distribution=dist.Bernoulli, parametrization=nn.Linear(4, 1))
         assert isinstance(result, list)
         assert len(result) == 3
 
     def test_list_each_is_cpd(self):
-        vs = ConceptVariable(["c1", "c2"], distribution=dist.Bernoulli, size=1)
-        result = ParametricCPD(variable=vs, parametrization=nn.Linear(4, 1))
+        vs = ConceptVariable(["c1", "c2"], type="binary", size=1)
+        result = ParametricCPD(variable=vs, distribution=dist.Bernoulli, parametrization=nn.Linear(4, 1))
         assert all(isinstance(c, ParametricCPD) for c in result)
 
     def test_list_modules_deep_copied(self):
-        vs = ConceptVariable(["c1", "c2", "c3"], distribution=dist.Bernoulli, size=1)
+        vs = ConceptVariable(["c1", "c2", "c3"], type="binary", size=1)
         module = nn.Linear(4, 1)
-        result = ParametricCPD(variable=vs, parametrization=module)
+        result = ParametricCPD(variable=vs, distribution=dist.Bernoulli, parametrization=module)
         ids = {id(list(c.parametrization.values())[0]) for c in result}
         assert len(ids) == 3  # all distinct copies
 
     def test_list_per_variable_module_dicts(self):
-        vs = ConceptVariable(["c1", "c2"], distribution=dist.Bernoulli, size=1)
+        vs = ConceptVariable(["c1", "c2"], type="binary", size=1)
         mods = [{"probs": nn.Linear(4, 1)}, {"logits": nn.Linear(4, 1)}]
-        result = ParametricCPD(variable=vs, parametrization=mods)
+        result = ParametricCPD(variable=vs, distribution=dist.Bernoulli, parametrization=mods)
         assert "probs" in result[0].parametrization
         assert "logits" in result[1].parametrization
 
+    def test_list_per_variable_families(self):
+        a, k = _bernoulli_var("a"), _cat_var("k")
+        result = ParametricCPD([a, k], [dist.Bernoulli, dist.OneHotCategorical], nn.Identity())
+        assert [c.distribution for c in result] == [dist.Bernoulli, dist.OneHotCategorical]
+
+    def test_list_dist_kwargs_deep_copied(self):
+        vs = ConceptVariable(["c1", "c2"], type="binary", size=1)
+        result = ParametricCPD(
+            vs,
+            dist.RelaxedBernoulli,
+            nn.Identity(),
+            dist_kwargs={"temperature": torch.tensor(0.5)},
+        )
+        result[0].dist_kwargs["temperature"] += 1
+        assert result[1].dist_kwargs["temperature"] == 0.5
+
     def test_list_module_list_length_mismatch_raises(self):
-        vs = ConceptVariable(["c1", "c2", "c3"], distribution=dist.Bernoulli, size=1)
+        vs = ConceptVariable(["c1", "c2", "c3"], type="binary", size=1)
         with pytest.raises(ValueError, match="length"):
-            ParametricCPD(variable=vs, parametrization=[nn.Linear(4, 1), nn.Linear(4, 1)])
+            ParametricCPD(variable=vs, distribution=dist.Bernoulli, parametrization=[nn.Linear(4, 1), nn.Linear(4, 1)])
 
     def test_list_dict_elements_required_when_list(self):
-        vs = ConceptVariable(["c1", "c2"], distribution=dist.Bernoulli, size=1)
+        vs = ConceptVariable(["c1", "c2"], type="binary", size=1)
         with pytest.raises(TypeError, match="every element must be a dict"):
-            ParametricCPD(variable=vs, parametrization=[nn.Linear(4, 1), nn.Linear(4, 1)])
+            ParametricCPD(variable=vs, distribution=dist.Bernoulli, parametrization=[nn.Linear(4, 1), nn.Linear(4, 1)])
 
 
 # ===========================================================================
@@ -182,7 +230,7 @@ class TestParametricCPDForwardRoot:
     def test_root_bernoulli_logits(self):
         v = _bernoulli_var(size=3)
         prior = LearnablePrior(3)
-        cpd = ParametricCPD(variable=v, parametrization={"logits": prior})
+        cpd = ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={"logits": prior})
         out = cpd(parent_values={})
         assert "logits" in out
         # Member layout (n_members, *member_shape): a root has no leading dims.
@@ -190,7 +238,7 @@ class TestParametricCPDForwardRoot:
 
     def test_root_fixed_probs(self):
         v = _bernoulli_var(size=2)
-        cpd = ParametricCPD(variable=v, parametrization={"probs": FixedPrior(torch.tensor([0.3, 0.7]))})
+        cpd = ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={"probs": FixedPrior(torch.tensor([0.3, 0.7]))})
         out = cpd(parent_values={})
         assert "probs" in out
         assert torch.allclose(out["probs"], torch.tensor([0.3, 0.7]))
@@ -198,7 +246,7 @@ class TestParametricCPDForwardRoot:
     def test_root_delta(self):
         v = _delta_var(size=4)
         prior = LearnablePrior(4)
-        cpd = ParametricCPD(variable=v, parametrization={"value": prior})
+        cpd = ParametricCPD(variable=v, distribution=Delta, parametrization={"value": prior})
         out = cpd(parent_values={})
         assert "value" in out
         assert out["value"].shape == (1, 4)
@@ -212,7 +260,7 @@ class TestParametricCPDForwardNonRoot:
     def test_nonroot_bernoulli(self):
         x = _delta_var(size=4)
         c = _bernoulli_var(size=1)
-        cpd = ParametricCPD(variable=c, parametrization={"probs": nn.Sequential(nn.Linear(4, 1), nn.Sigmoid())}, parents=[x])
+        cpd = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization={"probs": nn.Sequential(nn.Linear(4, 1), nn.Sigmoid())}, parents=[x])
         B = 5
         out = cpd(parent_values={"x": torch.randn(B, 4)})
         assert "probs" in out
@@ -223,6 +271,7 @@ class TestParametricCPDForwardNonRoot:
         n = _normal_var(size=2)
         cpd = ParametricCPD(
             variable=n,
+            distribution=dist.Normal,
             parametrization={"loc": nn.Linear(6, 2), "scale": nn.Sequential(nn.Linear(6, 2), nn.Softplus())},
             parents=[x],
         )
@@ -235,17 +284,17 @@ class TestParametricCPDForwardNonRoot:
     def test_nonroot_categorical(self):
         x = _delta_var(size=8)
         k = _cat_var(size=4)
-        cpd = ParametricCPD(variable=k, parametrization={"probs": nn.Sequential(nn.Linear(8, 4), nn.Softmax(dim=-1))}, parents=[x])
+        cpd = ParametricCPD(variable=k, distribution=dist.OneHotCategorical, parametrization={"probs": nn.Sequential(nn.Linear(8, 4), nn.Softmax(dim=-1))}, parents=[x])
         B = 2
         out = cpd(parent_values={"x": torch.randn(B, 8)})
         assert out["probs"].shape == (B, 1, 4)
 
     def test_nonroot_multi_parents_concatenated(self):
-        p1 = ConceptVariable("p1", distribution=dist.Bernoulli, size=2)
-        p2 = ConceptVariable("p2", distribution=dist.Bernoulli, size=3)
+        p1 = ConceptVariable("p1", type="binary", size=2)
+        p2 = ConceptVariable("p2", type="binary", size=3)
         c = _bernoulli_var(size=1)
         # parents concatenated: 2 + 3 = 5 input features
-        cpd = ParametricCPD(variable=c, parametrization=nn.Linear(5, 1), parents=[p1, p2])
+        cpd = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization=nn.Linear(5, 1), parents=[p1, p2])
         B = 4
         out = cpd(parent_values={"p1": torch.randn(B, 2), "p2": torch.randn(B, 3)})
         assert out["probs"].shape == (B, 1, 1)
@@ -259,14 +308,14 @@ class TestRootParams:
     def test_root_params_expands_batch(self):
         v = _bernoulli_var(size=3)
         prior = FixedPrior(torch.tensor([0.1, 0.5, 0.9]))
-        cpd = ParametricCPD(variable=v, parametrization={"probs": prior})
+        cpd = ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={"probs": prior})
         params = cpd.root_params(7)
         assert "probs" in params
         assert params["probs"].shape == (7, 1, 3)
 
     def test_root_params_values_correct(self):
         v = _bernoulli_var(size=2)
-        cpd = ParametricCPD(variable=v, parametrization={"probs": FixedPrior(torch.tensor([0.3, 0.7]))})
+        cpd = ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={"probs": FixedPrior(torch.tensor([0.3, 0.7]))})
         params = cpd.root_params(leading=4)
         expected = torch.tensor([0.3, 0.7]).expand(4, 2)
         assert torch.allclose(params["probs"], expected)
@@ -274,7 +323,7 @@ class TestRootParams:
     def test_root_params_accepts_multiple_leading_dims(self):
         v = _bernoulli_var(size=2)
         prior = FixedPrior(torch.tensor([0.2, 0.8]))
-        cpd = ParametricCPD(variable=v, parametrization={"probs": prior})
+        cpd = ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={"probs": prior})
         params = cpd.root_params(leading=(2, 3))
         assert params["probs"].shape == (2, 3, 1, 2)
         assert torch.allclose(params["probs"][0, 0, 0], torch.tensor([0.2, 0.8]))
@@ -282,7 +331,7 @@ class TestRootParams:
     def test_root_params_expansion_is_a_view_not_a_copy(self):
         v = _bernoulli_var(size=3)
         prior = FixedPrior(torch.tensor([0.1, 0.5, 0.9]))
-        cpd = ParametricCPD(variable=v, parametrization={"probs": prior})
+        cpd = ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization={"probs": prior})
         params = cpd.root_params(leading=7)
         # a broadcast expansion has stride 0 on the expanded dim and shares the
         # prior's storage — no per-leading-element copy is made.
@@ -297,9 +346,10 @@ class TestRootParams:
         # out of expansion via `broadcast=False`: `root_params` must return it
         # unchanged rather than adding leading dimensions.
         source = torch.randn(4, 5)
-        v = EmbeddingVariable("embs", distribution=Delta, shape=(4, 5))
+        v = EmbeddingVariable("embs", shape=(4, 5))
         cpd = ParametricCPD(
             variable=v,
+            distribution=Delta,
             parametrization={"value": TiedPrior(lambda: source, broadcast=False)},
         )
         params = cpd.root_params(leading=(2, 3))
@@ -314,6 +364,7 @@ class TestRootParams:
         scale_source = torch.tensor([1.0, 2.0])
         cpd = ParametricCPD(
             variable=n,
+            distribution=dist.Normal,
             parametrization={
                 "loc": FixedPrior(torch.tensor([0.0, 1.0])),        # broadcasts (default)
                 "scale": TiedPrior(lambda: scale_source, broadcast=False),  # opts out
@@ -337,7 +388,7 @@ class TestMemberOf:
     def _plate(members=("c1", "c2", "c3"), member_size=1):
         return ConceptVariable(
             "concepts", members=list(members),
-            distribution=dist.Bernoulli, size=member_size,
+            type="binary", size=member_size,
         )
 
     def test_member_returns_slice(self):
@@ -365,7 +416,7 @@ class TestMemberOf:
         assert torch.allclose(torch.cat([ra, rb], dim=-1), probs)
 
     def test_value_member(self):
-        plate = ConceptVariable("g", members=["a", "b", "c"], distribution=dist.Bernoulli)
+        plate = ConceptVariable("g", members=["a", "b", "c"], type="binary")
         B = 4
         value = torch.arange(B * 3, dtype=torch.float).reshape(B, 3)
         va = plate.member_of(value, "a")
@@ -378,6 +429,38 @@ class TestMemberOf:
             plate.member_of(torch.rand(2, 3), "missing")
 
 
+class TestFromEvent:
+    """``from_event`` reads tensors from outside the engine (evidence, targets,
+    parametrization outputs); ``to_member`` reads the engine's own caches. They
+    differ only on a single-member value whose leading shape ends in 1."""
+
+    def test_trailing_singleton_is_a_leading_dim(self):
+        x = ConceptVariable("x", type="continuous", size=3)
+        value = torch.randn(5, 1, 3)
+        assert x.from_event(value).shape == (5, 1, 1, 3)
+        assert x.leading_of(value) == (5, 1)
+        # the same shape is an already-fitted cache to ``to_member``
+        assert x.to_member(value).shape == (5, 1, 3)
+
+    def test_one_member_plate(self):
+        g = ConceptVariable("g", members=["g1"], type="binary", size=3)
+        assert g.leading_of(torch.rand(5, 1, 3)) == (5, 1)
+
+    def test_multidimensional_event(self):
+        img = ConceptVariable("img", type="continuous", shape=(3, 4))
+        assert img.from_event(torch.randn(5, 1, 3, 4)).shape == (5, 1, 1, 3, 4)
+        assert img.from_event(torch.randn(5, 1, 12)).shape == (5, 1, 1, 3, 4)
+
+    def test_a_plate_accepts_both_layouts(self):
+        """With several members the member layout cannot be mistaken for a
+        leading dim, so a plate is still read either way."""
+        plate = ConceptVariable("c", members=["a", "b"], type="binary", size=3)
+        member = torch.rand(4, 2, 3)
+        assert torch.equal(plate.from_event(member), member)
+        assert torch.equal(plate.from_event(member.reshape(4, 6)), member)
+        assert plate.leading_of(torch.rand(4, 1, 6)) == (4, 1)
+
+
 # ===========================================================================
 # 8. clamp_members()
 # ===========================================================================
@@ -387,9 +470,9 @@ class TestCPDClampMembers:
     ``(B, n_members, member_size)``."""
 
     def _make_cpd(self, members=("c1", "c2", "c3")):
-        plate = ConceptVariable("g", members=list(members), distribution=dist.Bernoulli)
+        plate = ConceptVariable("g", members=list(members), type="binary")
         x = _delta_var()
-        cpd = ParametricCPD(variable=plate, parametrization={"probs": nn.Sequential(nn.Linear(4, len(members)), nn.Sigmoid())}, parents=[x])
+        cpd = ParametricCPD(variable=plate, distribution=dist.Bernoulli, parametrization={"probs": nn.Sequential(nn.Linear(4, len(members)), nn.Sigmoid())}, parents=[x])
         return cpd
 
     def test_empty_observed_returns_original(self):
@@ -437,10 +520,11 @@ class TestCPDClampMembers:
 
 class TestCPDIntegration:
     def test_plate_forward_then_member_of(self):
-        plate = ConceptVariable("concepts", members=["c1", "c2", "c3"], distribution=dist.Bernoulli)
+        plate = ConceptVariable("concepts", members=["c1", "c2", "c3"], type="binary")
         x = _delta_var(size=8)
         cpd = ParametricCPD(
             variable=plate,
+            distribution=dist.Bernoulli,
             parametrization={"probs": nn.Sequential(nn.Linear(8, 3), nn.Sigmoid())},
             parents=[x],
         )
@@ -453,8 +537,8 @@ class TestCPDIntegration:
         assert torch.allclose(c2, full[:, 1:2])
 
     def test_root_params_then_member_of(self):
-        plate = ConceptVariable("g", members=["a", "b"], distribution=dist.Bernoulli)
-        cpd = ParametricCPD(variable=plate, parametrization={"probs": FixedPrior(torch.tensor([0.3, 0.7]))})
+        plate = ConceptVariable("g", members=["a", "b"], type="binary")
+        cpd = ParametricCPD(variable=plate, distribution=dist.Bernoulli, parametrization={"probs": FixedPrior(torch.tensor([0.3, 0.7]))})
         params = cpd.root_params(leading=4)
         a_probs = plate.member_of(params["probs"], "a", "probs")
         assert torch.allclose(a_probs, torch.full((4, 1), 0.3))
@@ -470,13 +554,17 @@ class TestParametricCPDNewEdgeCases:
     def test_non_variable_non_list_raises(self):
         # cpd.py line 112: variable is not a Variable and not a list
         with pytest.raises(TypeError, match="must be a Variable or a list"):
-            ParametricCPD(variable="not_a_variable", parametrization=nn.Linear(4, 1))
+            ParametricCPD(
+                variable="not_a_variable",
+                distribution=dist.Bernoulli,
+                parametrization=nn.Linear(4, 1),
+            )
 
     def test_list_with_dict_parametrization_deep_copies(self):
         # cpd.py line 131: list path with dict parametrization
-        vs = ConceptVariable(["c1", "c2"], distribution=dist.Bernoulli, size=1)
+        vs = ConceptVariable(["c1", "c2"], type="binary", size=1)
         param_dict = {"probs": nn.Linear(4, 1)}
-        result = ParametricCPD(variable=vs, parametrization=param_dict)
+        result = ParametricCPD(variable=vs, distribution=dist.Bernoulli, parametrization=param_dict)
         assert isinstance(result, list)
         assert len(result) == 2
         # Modules should be deep-copied (distinct objects)
@@ -486,15 +574,15 @@ class TestParametricCPDNewEdgeCases:
 
     def test_list_with_invalid_parametrization_type_raises(self):
         # cpd.py line 135: list path with parametrization that is not Module/dict/list
-        vs = ConceptVariable(["c1", "c2"], distribution=dist.Bernoulli, size=1)
+        vs = ConceptVariable(["c1", "c2"], type="binary", size=1)
         with pytest.raises(TypeError, match="must be an nn.Module"):
-            ParametricCPD(variable=vs, parametrization="invalid")
+            ParametricCPD(variable=vs, distribution=dist.Bernoulli, parametrization="invalid")
 
     def test_single_variable_with_invalid_parametrization_type_raises(self):
         # cpd.py line 192: single Variable path with non-None/non-Module/non-dict
         v = _bernoulli_var()
         with pytest.raises(TypeError, match="must be None, an nn.Module"):
-            ParametricCPD(variable=v, parametrization=42)
+            ParametricCPD(variable=v, distribution=dist.Bernoulli, parametrization=42)
 
 
 # ===========================================================================
@@ -511,6 +599,7 @@ class TestParametricFactorAggregate:
         custom_agg = lambda inputs: torch.cat(list(inputs.values()), dim=-1)
         cpd = ParametricCPD(
             variable=c,
+            distribution=dist.Bernoulli,
             parametrization={"probs": nn.Sequential(nn.Linear(4, 1), nn.Sigmoid())},
             parents=[x],
             aggregate={"probs": custom_agg},
@@ -527,6 +616,7 @@ class TestParametricFactorAggregate:
         with pytest.raises(TypeError, match="non-callable"):
             ParametricCPD(
                 variable=c,
+                distribution=dist.Bernoulli,
                 parametrization={"probs": nn.Linear(4, 1)},
                 parents=[x],
                 aggregate={"probs": "not_callable"},
@@ -539,6 +629,7 @@ class TestParametricFactorAggregate:
         with pytest.raises(TypeError, match="must be None, a callable, or a dict"):
             ParametricCPD(
                 variable=c,
+                distribution=dist.Bernoulli,
                 parametrization={"probs": nn.Linear(4, 1)},
                 parents=[x],
                 aggregate=42,
@@ -552,6 +643,7 @@ class TestParametricFactorAggregate:
         custom_agg = lambda inputs: torch.cat(list(inputs.values()), dim=-1)
         cpd = ParametricCPD(
             variable=c,
+            distribution=dist.Bernoulli,
             parametrization={"probs": nn.Sequential(nn.Linear(4, 1), nn.Sigmoid())},
             parents=[x],
             aggregate=custom_agg,
@@ -560,33 +652,26 @@ class TestParametricFactorAggregate:
         out = cpd(parent_values={"x": torch.randn(B, 4)})
         assert "probs" in out
 
-    def test_split_by_type_invalid_variable_type_raises(self):
-        # factor.py lines 222-228: _split_by_type raises for invalid variable_type
+    def test_split_by_type_rejects_other_variable_classes(self):
         import torch.distributions as dist
-        from torch_concepts.nn.modules.mid.variable import ConceptVariable
+        from torch_concepts.nn.modules.mid.variable import Variable
 
-        # Create a CPD with a parent, then monkey-patch parent's variable_type
         x = _delta_var(size=4)
         c = _bernoulli_var(size=1)
 
-        # Need a pyc-style module to trigger _pyc_aggregate -> _split_by_type.
-        # We'll use an EmbeddingVariable with a modified variable_type.
-        from torch_concepts.nn.modules.mid.variable import EmbeddingVariable
-        e = EmbeddingVariable("e", distribution=dist.Normal, size=4)
-        # Monkey-patch to an invalid type so _split_by_type raises
-        e.__class__ = type("BrokenVar", (EmbeddingVariable,), {"variable_type": property(lambda self: "invalid")})
+        # Neither a ConceptVariable nor an EmbeddingVariable.
+        class OtherVariable(Variable):
+            pass
 
-        # Build CPD with embedding parent to get pyc-style aggregation
-        from torch_concepts.nn.modules.low.predictors.linear import LinearConceptToConcept
-        from torch_concepts.nn.modules.low.lazy import LazyConstructor
+        e = OtherVariable("e", type="continuous", size=4)
         cpd = ParametricCPD(
             variable=c,
+            distribution=dist.Bernoulli,
             parametrization={"probs": nn.Sequential(nn.Linear(4, 1), nn.Sigmoid())},
             parents=[x],
         )
-        # Directly call _split_by_type with the patched parent
         cpd.parents = [e]
-        with pytest.raises(ValueError, match="invalid type"):
+        with pytest.raises(ValueError, match="invalid type OtherVariable"):
             cpd._split_by_type({e: torch.randn(2, 4)})
 
 
@@ -603,7 +688,7 @@ class TestCatParentsSingleParent:
     def test_single_parent_passed_through_unchanged(self):
         x = _delta_var(size=4)
         c = _delta_var(name="y", size=4)
-        cpd = ParametricCPD(variable=c, parametrization=nn.Identity(), parents=[x])
+        cpd = ParametricCPD(variable=c, distribution=Delta, parametrization=nn.Identity(), parents=[x])
         value = torch.randn(5, 4)
         out = cpd(parent_values={"x": value})
         # No torch.cat copy for a single parent: the output is a view of the
@@ -613,10 +698,10 @@ class TestCatParentsSingleParent:
         assert torch.equal(c.to_event(out["value"]), value)
 
     def test_multi_parent_still_concatenated(self):
-        p1 = ConceptVariable("p1", distribution=dist.Bernoulli, size=2)
-        p2 = ConceptVariable("p2", distribution=dist.Bernoulli, size=3)
+        p1 = ConceptVariable("p1", type="binary", size=2)
+        p2 = ConceptVariable("p2", type="binary", size=3)
         c = _delta_var(name="y", size=5)
-        cpd = ParametricCPD(variable=c, parametrization=nn.Identity(), parents=[p1, p2])
+        cpd = ParametricCPD(variable=c, distribution=Delta, parametrization=nn.Identity(), parents=[p1, p2])
         v1, v2 = torch.randn(4, 2), torch.randn(4, 3)
         out = cpd(parent_values={"p1": v1, "p2": v2})
         assert out["value"] is not v1 and out["value"] is not v2
@@ -629,17 +714,18 @@ class TestCatParentsSingleParent:
         keeps a shared prior (e.g. a concept-embedding matrix) from ever being
         copied on the way to its child."""
         source = torch.randn(7, 32)
-        embs = EmbeddingVariable("embs", distribution=Delta, shape=(7, 32))
+        embs = EmbeddingVariable("embs", shape=(7, 32))
         root_cpd = ParametricCPD(
             variable=embs,
+            distribution=Delta,
             parametrization={"value": TiedPrior(lambda: source, broadcast=False)},
         )
         root_out = root_cpd.root_params(leading=(2, 3))
         same_storage = lambda t: t.untyped_storage().data_ptr() == source.untyped_storage().data_ptr()
         assert same_storage(root_out["value"])  # opted out of expansion, no copy
 
-        mixed = EmbeddingVariable("mixed", distribution=Delta, shape=(7, 32))
-        child_cpd = ParametricCPD(variable=mixed, parametrization=nn.Identity(), parents=[embs])
+        mixed = EmbeddingVariable("mixed", shape=(7, 32))
+        child_cpd = ParametricCPD(variable=mixed, distribution=Delta, parametrization=nn.Identity(), parents=[embs])
         child_out = child_cpd(parent_values={"embs": root_out["value"]})
         # Still the same memory: layout changes along the way are views only.
         assert same_storage(child_out["value"])
@@ -665,7 +751,7 @@ class TestLazyConstructorAlreadyBuilt:
         assert lazy.module is not None  # pre-condition
 
         # Now pass the already-built lazy to CPD — it should unwrap to the inner module
-        cpd = ParametricCPD(variable=c, parametrization={"probs": lazy}, parents=[x])
+        cpd = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization={"probs": lazy}, parents=[x])
         # The parametrization should contain the concrete module, not the LazyConstructor
         mod = cpd.parametrization["probs"]
         assert not isinstance(mod, LazyConstructor)
@@ -681,6 +767,7 @@ class TestLazyConstructorAlreadyBuilt:
         n = _normal_var(size=2)              # child  -> loc/scale width = 2
         cpd = ParametricCPD(
             variable=n,
+            distribution=dist.Normal,
             parametrization={
                 "loc": LazyConstructor(LinearConceptToConcept),
                 "scale": nn.Sequential(LazyConstructor(LinearConceptToConcept), nn.Softplus()),

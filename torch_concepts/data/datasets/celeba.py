@@ -9,6 +9,7 @@ from typing import List, Optional, Union
 from tqdm import tqdm
 from torch_concepts import Annotations
 from torch_concepts.data.base import ConceptDataset
+from torch_concepts.env import DATA_ROOT
 from glob import glob
 import numpy as np
 from PIL import Image
@@ -43,8 +44,8 @@ class CelebADataset(ConceptDataset):
     """Dataset class for CelebA.
     
     CelebA is a large-scale face attributes dataset with more than 200K celebrity images, each with 40 attribute annotations.
-    This class wraps torchvision's CelebA dataset to work with the ConceptDataset framework.
-    The dataset can be downloaded from the official website: http://mmlab.ie.cuhk.edu.hk/projects/CelebA.html.
+    The dataset is described at http://mmlab.ie.cuhk.edu.hk/projects/CelebA.html. Missing files are
+    downloaded from Google Drive on first use, which requires the ``torchvision`` and ``gdown`` packages.
     
     Args:
         root: Root directory where the dataset is stored or will be downloaded.
@@ -54,6 +55,8 @@ class CelebADataset(ConceptDataset):
             resized to ``(image_size, image_size)``. 
             ``None`` (the default) keeps the native 218x178.
     """
+
+    cache_keys = ("image_size",)
 
     def __init__(
         self,
@@ -65,7 +68,7 @@ class CelebADataset(ConceptDataset):
 
         # If root is not provided, create a local folder automatically
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', "celeba")
+            root = os.path.join(DATA_ROOT, "celeba")
 
         self.root = root
         self.image_size = int(image_size) if image_size is not None else None
@@ -107,8 +110,8 @@ class CelebADataset(ConceptDataset):
     def download(self):
         """Download CelebA images zip and annotation files from Google Drive.
         
-        Downloads the aligned and cropped face images archive and annotation files.
-        Extraction is handled separately by the extract() method.
+        Downloads the archive of aligned and cropped face images, the attributes
+        and the split file. The archive is not extracted.
         
         Note: Requires gdown package for Google Drive downloads.
         """
@@ -189,7 +192,14 @@ class CelebADataset(ConceptDataset):
 
         # Load annotation files (torchvision style)
         _, filenames, splits_data = self._load_csv("list_eval_partition.txt")
-        attr_names, _, attr_data = self._load_csv("list_attr_celeba.txt", header=1)
+        attr_names, attr_files, attr_data = self._load_csv("list_attr_celeba.txt", header=1)
+        # Pair attributes and images by filename, not by line
+        row_of = {name: row for row, name in enumerate(attr_files)}
+        missing = [name for name in filenames if name not in row_of]
+        if missing:
+            raise RuntimeError(f"list_attr_celeba.txt has no attributes for {len(missing)} "
+                               f"samples, e.g. {missing[0]}.")
+        attr_data = attr_data[[row_of[name] for name in filenames]]
         
         # Map from {-1, 1} to {0, 1} (same as torchvision)
         attr_data = torch.div(attr_data + 1, 2, rounding_mode="floor")
@@ -222,7 +232,7 @@ class CelebADataset(ConceptDataset):
         pd.Series(split_labels).to_hdf(self.processed_paths[3], key="split_mapping", mode="w")
 
     def load_raw(self):
-        """Load raw processed files for the current split."""
+        """Load the processed files (all splits)."""
         self.maybe_build()  # Ensures build() is called if needed
         
         logger.info(f"Loading dataset from {self.root_dir}")
@@ -242,16 +252,13 @@ class CelebADataset(ConceptDataset):
         """Load and optionally preprocess dataset."""
         inputs, concepts, annotations, graph = self.load_raw()
         
-        # Add any additional preprocessing here if needed
-        # For most cases, just return raw data
-        
         return inputs, concepts, annotations, graph
 
     def _resize(self, img: "Image.Image") -> "Image.Image":
         """Centre-crop to the shorter side, then resize to a square.
 
-        CelebA is 218x178, so a plain resize would squash the faces; cropping to
-        178x178 first is the standard preparation.
+        Cropping the 218x178 images to 178x178 first preserves the aspect ratio of
+        the faces.
         """
         side = min(img.size)
         left = (img.size[0] - side) // 2

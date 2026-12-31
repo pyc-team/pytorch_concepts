@@ -80,6 +80,8 @@ Predictors
    HyperlinearConceptEmbeddingToConcept
    MixConceptEmbeddingToConcept
    MixConceptEmbeddings
+   RuleConceptEmbeddingToConcept
+   RuleMemory
 
 Dense Layers
 ------------
@@ -157,7 +159,7 @@ Base Classes
    :toctree: generated
    :nosignatures:
 
-   BaseConceptLayer
+   ConceptLayer
    BaseGraphLearner
    InterventionStrategy
    ConceptInterventionStrategy

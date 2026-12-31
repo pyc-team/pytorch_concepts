@@ -1,16 +1,13 @@
 """Fitted scalers packaged as an :class:`torch.nn.Module`.
 
-A :class:`~torch_concepts.data.base.scaler.Scaler` is a plain Python object: its
-fitted statistics are ordinary tensors that nothing moves to the GPU and nothing
-writes into a checkpoint. :class:`ScalerModule` wraps the *fitted* scalers of a
-run so both come for free — the statistics are registered as buffers, so
-``.to(device)``, ``.half()`` and ``state_dict()`` all reach them.
+:class:`ScalerModule` holds fitted scalers and registers their statistics as
+buffers, so that ``.to(device)``, ``.half()`` and ``state_dict()`` include them.
+Use it to keep the scalers inside a custom model.
 
-It is the object the datamodule hands to the model: the datamodule fits it on the
-**train split only** (see :meth:`ConceptDataModule.setup
-<torch_concepts.data.base.datamodule.ConceptDataModule.setup>`) and the learner
-applies it around the model's forward pass (see :meth:`BaseLearner.shared_step
-<torch_concepts.nn.modules.high.base.learner.BaseLearner.shared_step>`).
+:class:`~torch_concepts.data.base.datamodule.ConceptDataModule` does not use this
+class. It stores its fitted scalers on the dataset and adds them to every batch
+(see :meth:`ConceptDataset.collate
+<torch_concepts.data.base.dataset.ConceptDataset.collate>`).
 """
 
 from copy import deepcopy
@@ -23,17 +20,13 @@ from ..base.scaler import Scaler
 
 
 class ScalerModule(nn.Module):
-    """Fitted input / concept scalers, with their statistics as buffers.
+    """Fitted input and concept scalers, with their statistics as buffers.
 
-    Continuous concepts get **one scaler instance each**, fitted on that concept's
-    own column. That keeps un-scaling generic over any :class:`Scaler` subclass
-    (nothing here assumes an affine transform) and makes alignment work *by name*
-    — which is required, because a continuous concept's position among the
-    predicted columns is not its position in the concept axis: a categorical
-    concept ahead of it widens the logit space, and a task-only model reports just
-    a subset of the concepts.
+    Each continuous concept has its own scaler, fitted on the values of that
+    concept. The scalers are looked up by concept name, so that any subset of the
+    continuous concepts can be transformed, in any order.
 
-    Build it with :meth:`fit` rather than calling the constructor directly.
+    Use :meth:`fit` to fit the scalers and build the module.
 
     Parameters
     ----------
@@ -66,13 +59,12 @@ class ScalerModule(nn.Module):
         self.input_scaler = input_scaler
         self.concept_scalers = dict(concept_scalers) if concept_scalers else {}
 
-        # Statistics live on the scaler objects, which nn.Module does not track.
-        # Mirror every tensor attribute into a buffer (so device/dtype moves and
-        # checkpointing reach them) and keep an index to write them back.
-        # Vectorised stand-ins for the per-concept scalers, keyed by label tuple
-        # and rebuilt whenever the buffers move (see _sync).
+        # Vectorised scalers by label tuple, rebuilt when the buffers change
+        # (see _sync).
         self._fused_cache: Dict[tuple, object] = {}
 
+        # Register every tensor attribute of the scalers as a buffer, and keep an
+        # index to write the buffers back to the scalers.
         self._stat_index: List[tuple] = []
         for key, scaler in self._all_scalers():
             for attr, value in list(vars(scaler).items()):
@@ -94,45 +86,48 @@ class ScalerModule(nn.Module):
         concept_scaler: Optional[Scaler] = None,
         input_scaler: Optional[Scaler] = None,
     ) -> "ScalerModule":
-        """Fit *unfitted* scaler prototypes on training data.
+        """Fit copies of unfitted scalers on training data.
 
-        ``concepts`` and ``input_data`` must already be restricted to the training
-        split — this method has no notion of splits and would happily leak
-        validation statistics into the model if handed the full tensors.
+        ``concepts`` and ``input_data`` must contain the training split only.
 
         Parameters
         ----------
         annotations : Annotations
             Concept-axis annotations, used to find the continuous concepts.
         concepts : torch.Tensor, optional
-            ``(n_train, n_concepts)`` concept-space ground truth.
+            ``(n_train, n_concepts)`` concept-space ground truth, or
+            ``(n_train, ..., n_concepts)`` with leading axes such as time
+            steps, whose statistics then span every step.
         input_data : torch.Tensor, optional
             ``(n_train, *features)`` inputs, shaped as the model consumes them.
         concept_scaler : Scaler, optional
-            Prototype deep-copied once per continuous concept and fitted on that
-            concept's column. Ignored when there are no continuous concepts.
+            Unfitted scaler, copied once per continuous concept and fitted on the
+            column of that concept. Ignored without continuous concepts.
         input_scaler : Scaler, optional
-            Prototype fitted on ``input_data`` as a whole.
+            Unfitted scaler, copied and fitted on ``input_data`` as a whole.
 
         Returns
         -------
         ScalerModule
-            Fitted module. Empty (both flags False) when no prototype was given.
+            Fitted module, without scalers if none was given.
         """
         fitted_concepts: Dict[str, Scaler] = {}
         if concept_scaler is not None and concepts is not None:
+            if concepts.ndim < 2:
+                raise ValueError(
+                    "ScalerModule: concepts must have shape (n_train, n_concepts) "
+                    f"or (n_train, ..., n_concepts); got {tuple(concepts.shape)}."
+                )
             for name in annotations.type_groups['continuous']['labels']:
                 concept = annotations.concept(name)
-                # A column-per-label layout is what makes name-based alignment
-                # work in transform/inverse; a wider continuous concept would
-                # silently misalign, so reject it here rather than there.
+                # transform_concepts and inverse_concepts expect one column per label.
                 if concept.cardinality != 1:
                     raise ValueError(
                         f"ScalerModule: continuous concept {name!r} has cardinality "
                         f"{concept.cardinality}; scaling supports cardinality 1 "
                         f"(one column per continuous concept)."
                     )
-                column = concepts[:, concept.index].unsqueeze(-1).float()
+                column = concepts[..., concept.index].reshape(-1, 1).float()
                 fitted_concepts[name] = deepcopy(concept_scaler).fit(column)
 
         fitted_input = None
@@ -156,9 +151,12 @@ class ScalerModule(nn.Module):
         by_key = dict(self._all_scalers())
         for key, attr, buffer_name in self._stat_index:
             setattr(by_key[key], attr, getattr(self, buffer_name))
-        # The fused scalers hold tensors *derived* from the buffers, so they are
-        # stale as soon as the buffers are replaced; rebuilt lazily on next use.
+        # The fused scalers are derived from the old buffers: rebuild on next use.
         self._fused_cache = {}
+
+    def _load_from_state_dict(self, *args, **kwargs):
+        super()._load_from_state_dict(*args, **kwargs)
+        self._sync()  # the loaded statistics replace the fused ones too
 
     def _apply(self, *args, **kwargs):
         # ``.to()`` / ``.cuda()`` / ``.half()`` all funnel through _apply and
@@ -171,20 +169,15 @@ class ScalerModule(nn.Module):
     # Fused fast path
     # ------------------------------------------------------------------
     def _fused_for(self, labels: tuple):
-        """One scaler standing in for ``labels``' per-concept scalers, or None.
+        """One scaler equivalent to the scalers of all ``labels``, or None.
 
-        Scaling concept-by-concept costs a kernel launch per concept and grows
-        linearly with the concept count, which dominates the step for a model
-        with many continuous concepts. Every per-concept scaler here was fitted
-        the same way on a single column, so when their statistics are scalars
-        they can be concatenated into one ``(k,)`` tensor that broadcasts over a
-        ``(*leading, k)`` block — turning the whole loop into one vectorised call.
+        The scalar statistics of the ``k`` scalers are concatenated into tensors of
+        shape ``(k,)``, which broadcast over ``(*leading, k)`` values, so that all
+        concepts are scaled in one call. The result is cached per label tuple.
 
-        Returns None when that equivalence cannot be established (scalers of
-        different classes, non-scalar statistics, or differing non-tensor
-        configuration), in which case the caller falls back to the loop. The
-        result is cached per label tuple: the label sets are fixed across a run,
-        so the stacking is paid once.
+        Returns None if the scalers have different classes, non-scalar statistics
+        or different non-tensor attributes. The caller then scales each column
+        separately.
         """
         if labels in self._fused_cache:
             return self._fused_cache[labels]
@@ -271,13 +264,8 @@ class ScalerModule(nn.Module):
         return self._apply_concepts(x, labels, inverse=True)
 
     def _apply_concepts(self, x: Tensor, labels: Sequence[str], inverse: bool) -> Tensor:
-        """Scale ``x``'s columns with each label's own scaler.
-
-        Takes the vectorised path when the per-concept scalers can be fused into
-        one (see :meth:`_fused_for`), which is the case for every column-wise
-        scaler; otherwise falls back to scaling one column at a time. Either way
-        the caller may pass any subset of the continuous concepts, in any order.
-        """
+        """Scale each column of ``x`` with the scaler of its label, in one call if
+        possible (see :meth:`_fused_for`)."""
         labels = tuple(labels)
         if x.shape[-1] != len(labels):
             raise ValueError(

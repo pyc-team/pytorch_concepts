@@ -23,6 +23,7 @@ from pathlib import Path
 from torch_concepts import Annotations
 from torch_concepts.data.base import ConceptDataset
 from torch_concepts.data.io import download_url_wget, zip_is_valid
+from torch_concepts.env import DATA_ROOT
 
 
 logger = logging.getLogger(__name__)
@@ -243,8 +244,8 @@ class AWA2Dataset(ConceptDataset):
     Parameters
     ----------
     root : str, optional
-        Root directory where the dataset is stored.
-        Defaults to ``./data/AWA2``.
+        Root directory where the dataset is stored or will be downloaded.
+        Defaults to ``~/.cache/pyc/awa2`` (or ``$PYC_CACHE/awa2``).
     image_size : int, optional
         Side length (px) to resize images to.  Default: 224.
     concept_subset : list of str, optional
@@ -252,6 +253,8 @@ class AWA2Dataset(ConceptDataset):
     label_descriptions : dict, optional
         Mapping from concept name to human-readable description.
     """
+
+    cache_keys = ("image_size",)
 
     def __init__(
         self,
@@ -261,7 +264,7 @@ class AWA2Dataset(ConceptDataset):
         label_descriptions: Optional[Mapping] = None,
     ):
         if root is None:
-            root = os.path.join(os.getcwd(), 'data', 'AWA2')
+            root = os.path.join(DATA_ROOT, 'awa2')
         self.root = root
         self.image_size = image_size
         self.label_descriptions = label_descriptions
@@ -298,7 +301,7 @@ class AWA2Dataset(ConceptDataset):
             "Features/ResNet101/AwA2-filenames.txt",
             "Features/ResNet101/AwA2-labels.txt",
 
-            # NOTE: We are not checking if each folder contains all images. Be sure that JPEG images are contained in each class folder.
+            # NOTE: only the existence of the class folders is checked, not their content.
             *[f"JPEGImages/{x}" for x in CLASS_NAMES],
         ]
 
@@ -313,11 +316,8 @@ class AWA2Dataset(ConceptDataset):
     def download(self):
         """Download raw AwA2 data from official sources.
 
-        Each zip is verified with ``zipfile.testzip()`` after download.  If the
-        CRC check fails the corrupted file is deleted and re-downloaded from
-        scratch (up to ``_MAX_RETRIES`` times).  When ``wget`` is available it
-        is preferred over urllib because it handles large files, retries, and
-        resume much more reliably.
+        Each archive is verified after download. A corrupted archive is deleted
+        and downloaded again, up to three attempts in total.
         """
         _MAX_RETRIES = 3
         Path(self.root).mkdir(parents=True, exist_ok=True)
@@ -382,7 +382,7 @@ class AWA2Dataset(ConceptDataset):
         all_class_indices: List[int] = []
         img_dir = os.path.join(self.root, 'JPEGImages')
 
-        for dirpath, _, files in os.walk(img_dir):
+        for dirpath, _, files in sorted(os.walk(img_dir)):  # sorted: listing order varies by filesystem
             class_name = os.path.basename(dirpath)
             if class_name not in class_to_index:
                 continue

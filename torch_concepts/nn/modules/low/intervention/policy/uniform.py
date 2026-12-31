@@ -7,10 +7,9 @@ class UniformPolicy(InterventionPolicy):
     """
     Uniform intervention policy that assigns equal priority to all concepts.
 
-    This policy returns zeros for all concepts, indicating uniform/equal
-    uncertainty or priority across all concepts. Useful as a baseline where
-    no concept is preferred over others.
-
+    This policy returns zeros for all concepts. With ``quantile=1.0`` all the
+    selected concepts are intervened on. With a lower ``quantile`` ties are broken
+    by position, and the first selected concepts are intervened on.
     """
 
     def __init__(self):

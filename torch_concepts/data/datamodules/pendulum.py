@@ -2,32 +2,29 @@ from ..datasets.pendulum import PendulumDataset
 
 from ..base.datamodule import ConceptDataModule
 from ..base.splitter import Splitter
-from ..splitters import RandomSplitter
 
 
 class PendulumDataModule(ConceptDataModule):
     """DataModule for Pendulum dataset with concept-based learning support.
 
     Handles data loading, splitting, and batching for the procedurally generated
-    pendulum scene dataset. Supports
-    flexible train/val/test splitting strategies.
+    pendulum scene dataset.
 
     Parameters
     ----------
     root : str, optional
         Root directory where the dataset is stored or will be generated.
-        Default: None (auto-creates ``./data/pendulum``).
+        Default: None (``~/.cache/pyc/pendulum``, or ``$PYC_CACHE/pendulum``).
     n_theta : int, optional
         Number of theta angle steps for generation. Default: 100
     n_phi : int, optional
         Number of phi angle steps for generation. Default: 1000
     seed : int, optional
         Random seed for the train/val/test split. Default: 42
-    generation_seed : int, optional
-        Random seed for data generation. Default: 42
     splitter : Splitter, optional
         Splitting strategy for train/val/test partitioning.
-        Default: RandomSplitter()
+        Default: None, i.e. a RandomSplitter built from ``val_size``,
+        ``test_size`` and ``seed``.
     val_size : int or float, optional
         Validation set size. Default: 0.1
     test_size : int or float, optional
@@ -36,15 +33,18 @@ class PendulumDataModule(ConceptDataModule):
         Number of samples per batch. Default: 512
     concept_subset : list of str, optional
         Subset of concept names to use. Default: None
+    label_descriptions : dict, optional
+        Dictionary mapping concept names to descriptions.
     workers : int, optional
         Number of data loading workers. Default: 0
+    **kwargs
+        Additional arguments of :class:`ConceptDataModule`.
 
     Examples
     --------
     >>> from torch_concepts.data import PendulumDataModule
     >>>
     >>> dm = PendulumDataModule(
-    ...     root='./data/pendulum',
     ...     n_theta=10, n_phi=10,
     ...     batch_size=32, seed=42,
     ... )
@@ -63,8 +63,7 @@ class PendulumDataModule(ConceptDataModule):
         n_theta: int = 100,
         n_phi: int = 1000,
         seed: int = 42,
-        generation_seed: int = 42,
-        splitter: Splitter = RandomSplitter(),
+        splitter: Splitter = None,
         val_size: int | float = 0.1,
         test_size: int | float = 0.2,
         batch_size: int = 512,
@@ -77,7 +76,6 @@ class PendulumDataModule(ConceptDataModule):
             root=root,
             n_theta=n_theta,
             n_phi=n_phi,
-            seed=generation_seed,
             concept_subset=concept_subset,
             label_descriptions=label_descriptions,
         )

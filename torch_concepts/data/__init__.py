@@ -27,12 +27,16 @@ from .datasets.toy import ToyDataset, CompletenessDataset
 from .datasets.categorical_toy_dag import ToyDAGDataset
 from .datasets.celeba import CelebADataset
 from .datasets.pendulum import PendulumDataset
-from .datasets.mnist import MNISTEvenOddDataset, MNISTAdditionDataset
+from .datasets.mnist import MNISTEvenOddDataset, MNISTAdditionDataset, MNISTArithmeticDataset
 from .datasets.colormnist import ColorMNISTDataset
-from .datasets.mnist_arithmetic import MNISTArithmeticDataset
+from .datasets.fashionmnist import ColorFashionMNISTDataset
 from .datasets.dsprites_regression import DSpritesRegressionDataset
 from .datasets.awa2 import AWA2Dataset
 from .datasets.cub import CUBDataset
+from .datasets.ham10000 import HAM10000Dataset
+from .datasets.wear import WearDataset
+from .datasets.cbis_ddsm import CBISDDSMDataset
+from .datasets.pneumothorax import PneumothoraxDataset
 
 # Re-export datamodules for convenient access
 from .datamodules.bnlearn import BnLearnDataModule
@@ -41,10 +45,15 @@ from .datamodules.completeness import CompletenessDataModule
 from .datamodules.celeba import CelebADataModule
 from .datamodules.pendulum import PendulumDataModule
 from .datamodules.colormnist import ColorMNISTDataModule
+from .datamodules.fashionmnist import ColorFashionMNISTDataModule
 from .datamodules.mnist_arithmetic import MNISTArithmeticDataModule
 from .datamodules.dsprites_regression import DSpritesRegressionDataModule
 from .datamodules.awa2 import AWA2DataModule
 from .datamodules.cub import CUBDataModule
+from .datamodules.ham10000 import HAM10000DataModule
+from .datamodules.wear import WearDataModule
+from .datamodules.cbis_ddsm import CBISDDSMDataModule
+from .datamodules.pneumothorax import PneumothoraxDataModule
 
 __all__ = [
     # Submodules
@@ -69,10 +78,15 @@ __all__ = [
     "MNISTEvenOddDataset",
     "MNISTAdditionDataset",
     "ColorMNISTDataset",
+    "ColorFashionMNISTDataset",
     "MNISTArithmeticDataset",
     "DSpritesRegressionDataset",
     "AWA2Dataset",
     "CUBDataset",
+    "HAM10000Dataset",
+    "WearDataset",
+    "CBISDDSMDataset",
+    "PneumothoraxDataset",
 
     # DataModules
     "BnLearnDataModule",
@@ -81,8 +95,13 @@ __all__ = [
     "CelebADataModule",
     "PendulumDataModule",
     "ColorMNISTDataModule",
+    "ColorFashionMNISTDataModule",
     "MNISTArithmeticDataModule",
     "DSpritesRegressionDataModule",
     "AWA2DataModule",
     "CUBDataModule",
+    "HAM10000DataModule",
+    "WearDataModule",
+    "CBISDDSMDataModule",
+    "PneumothoraxDataModule",
 ]

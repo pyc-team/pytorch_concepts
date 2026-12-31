@@ -25,25 +25,25 @@ from torch_concepts.nn.modules.mid.inference.torch.importance_sampling.mutilated
 
 def _independent_plate():
     """Root plate g = {a, b}, independent Bernoulli members with probs [0.8, 0.3]."""
-    g = ConceptVariable("g", members=["a", "b"], distribution=dist.Bernoulli)
-    cpd = ParametricCPD(g, parametrization={"probs": FixedPrior(torch.tensor([0.8, 0.3]))})
+    g = ConceptVariable("g", members=["a", "b"], type="binary")
+    cpd = ParametricCPD(g, dist.Bernoulli, parametrization={"probs": FixedPrior(torch.tensor([0.8, 0.3]))})
     return BayesianNetwork(variables=[g], factors=[cpd])
 
 
 def _forcing_chain():
     """x -> concepts{c1, c2} -> y, with y depending sharply on c1."""
-    x = EmbeddingVariable("x", distribution=Delta, size=2)
-    concepts = ConceptVariable("concepts", members=["c1", "c2"], distribution=dist.Bernoulli)
-    y = ConceptVariable("y", distribution=dist.Bernoulli)
+    x = EmbeddingVariable("x", size=2)
+    concepts = ConceptVariable("concepts", members=["c1", "c2"], type="binary")
+    y = ConceptVariable("y", type="binary")
     y_lin = nn.Linear(2, 1)
     with torch.no_grad():
         y_lin.weight.copy_(torch.tensor([[6.0, 0.0]]))
         y_lin.bias.copy_(torch.tensor([-3.0]))
     factors = [
-        ParametricCPD(x, parametrization={"value": FixedPrior(torch.zeros(2))}),
-        ParametricCPD(concepts, parents=[x],
+        ParametricCPD(x, Delta, parametrization={"value": FixedPrior(torch.zeros(2))}),
+        ParametricCPD(concepts, dist.Bernoulli, parents=[x],
                       parametrization=nn.Sequential(nn.Linear(2, 2), nn.Sigmoid())),
-        ParametricCPD(y, parents=[concepts],
+        ParametricCPD(y, dist.Bernoulli, parents=[concepts],
                       parametrization=nn.Sequential(y_lin, nn.Sigmoid())),
     ]
     return BayesianNetwork(variables=[x, concepts, y], factors=factors)

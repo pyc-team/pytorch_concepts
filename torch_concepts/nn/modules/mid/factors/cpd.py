@@ -10,9 +10,11 @@ from typing import Callable, Dict, List, Mapping, Optional, Tuple, Union
 import torch
 import torch.nn as nn
 
-from ..distributions import spec_for
+from .....annotations import Annotations
+from .....utils import _first_difference, _preview
+from ..distributions import SPECS, DistributionSpec, spec_for
 from .factor import ParametricFactor, _TRUNK_KEY
-from ..variable import Variable
+from ..variable import ConceptVariable, EmbeddingVariable, Variable, _broadcast
 
 
 class ParametricCPD(ParametricFactor):
@@ -31,6 +33,14 @@ class ParametricCPD(ParametricFactor):
         The child variable this CPD parametrizes. A **list** builds one
         independent CPD per variable, all sharing the same ``parents``, and
         returns them as a list.
+    distribution : type or list of type
+        The family of :math:`p(c_i \\mid \\mathrm{PA}(c_i))` (e.g.
+        ``dist.Bernoulli``, ``dist.Normal``, ``Delta``). It must be able
+        to describe the variable's ``type``, and determines which
+        parameters ``parametrization`` must produce and how engines propagate
+        and sample the variable. Use ``OneHotCategorical`` for a categorical
+        variable: a plain ``Categorical`` is not supported. A list gives one family per
+        variable, only when ``variable`` is a list.
     parametrization : nn.Module or dict[str, nn.Module] or list of dict
         Required — no default is inferred. Accepts:
 
@@ -45,7 +55,7 @@ class ParametricCPD(ParametricFactor):
         A single dict or module passed alongside a list of variables is
         deep-copied per CPD, so the CPDs do not share weights. Any unbuilt
         :class:`LazyConstructor` entry is instantiated here, sized from the
-        parents and from ``variable.param_sizes``.
+        parents and from what the family needs for each parameter.
     parents : list of Variable, optional
         Empty or omitted makes this a **root** CPD, whose modules are called
         with no arguments. 
@@ -59,23 +69,34 @@ class ParametricCPD(ParametricFactor):
     trunk : nn.Module, optional
         A feature extractor shared by every parameter module. With a trunk the
         parents are aggregated and encoded **once**, and each entry of
-        ``parametrization`` maps those features to its parameter — so a
-        ``Normal``'s ``loc`` and ``scale`` behind a pretrained backbone cost one
-        pass through it, not two. Rejected on a root CPD, which has no inputs.
+        ``parametrization`` maps those features to its parameter, e.g. the
+        ``loc`` and the ``scale`` of a ``Normal`` behind one pretrained
+        backbone. Rejected on a root CPD, which has no inputs.
         An unbuilt :class:`LazyConstructor` head is then sized from the trunk's
         ``out_features``. See :class:`ParametricFactor`.
+    dist_kwargs : dict or list of dict, optional
+        Extra keyword arguments for the distribution constructor. A relaxed
+        family needs its temperature here, as a tensor, to score a value:
+        ``{'temperature': torch.tensor(0.5)}``. Its samples are drawn at the
+        temperature of the inference engine instead. The score is the relaxed
+        density, not the probability of a hard value, so
+        :class:`BeliefPropagation` and :class:`PgmpyVariableElimination` do not
+        support relaxed families.
 
     Raises
     ------
     ValueError
-        If ``parametrization`` is omitted, is an empty dict, uses parameter
-        names the variable's distribution family does not accept, uses the
+        If ``distribution`` is not a registered family, or cannot
+        describe the variable (a ``Normal`` for a binary one, or a
+        ``MultivariateNormal`` for a plate, whose members need one scalar per
+        element). If ``parametrization`` is omitted for a single variable, is an
+        empty dict, uses parameter names the family does not accept, uses the
         single-module shorthand for a multi-parameter family, or supplies a
         ``trunk`` on a root CPD.
     TypeError
-        If ``variable`` is neither a ``Variable`` nor a list of them, if a
-        parent is not a ``Variable``, or if a parametrization value is not an
-        ``nn.Module``.
+        If ``variable`` is neither a ``Variable`` nor a list of them, if
+        ``distribution`` is not a class, if a parent is not a ``Variable``, or
+        if a parametrization value is not an ``nn.Module``.
 
     Examples
     --------
@@ -83,12 +104,12 @@ class ParametricCPD(ParametricFactor):
 
     >>> import torch.nn as nn
     >>> from torch.distributions import Bernoulli
-    >>> from torch_concepts.distributions import Delta
     >>> from torch_concepts.nn import (
-    ...     ConceptVariable, EmbeddingVariable, LearnablePrior)
-    >>> z = ConceptVariable("z", distribution=Bernoulli, size=2)
+    ...     ConceptVariable, EmbeddingVariable, LearnablePrior, ParametricCPD)
+    >>> z = ConceptVariable("z", type="binary", size=2)
     >>> prior = ParametricCPD(
     ...     variable=z,
+    ...     distribution=Bernoulli,
     ...     parametrization={"logits": LearnablePrior(z.size)},
     ... )
     >>> prior.is_root
@@ -97,10 +118,11 @@ class ParametricCPD(ParametricFactor):
     A non-root Bernoulli CPD using the single-module shorthand, which expands
     to ``{'probs': ...}`` automatically:
 
-    >>> x = EmbeddingVariable("x", distribution=Delta, size=4)
-    >>> c = ConceptVariable("c", distribution=Bernoulli)
+    >>> x = EmbeddingVariable("x", size=4)
+    >>> c = ConceptVariable("c", type="binary")
     >>> cpd = ParametricCPD(
     ...     variable=c,
+    ...     distribution=Bernoulli,
     ...     parametrization=nn.Linear(4, 1),
     ...     parents=[x],
     ... )
@@ -111,12 +133,14 @@ class ParametricCPD(ParametricFactor):
     def __new__(
         cls,
         variable: Union[Variable, List[Variable]],
+        distribution: Union[type, List[type]],
         parametrization: Optional[
             Union[nn.Module, Dict[str, nn.Module], List[Dict[str, nn.Module]]]
         ] = None,
         parents: Optional[List[Variable]] = None,
         aggregate: Optional[Callable[[Dict[str, torch.Tensor]], torch.Tensor]] = None,
         trunk: Optional[nn.Module] = None,
+        dist_kwargs: Optional[Union[dict, List[Optional[dict]]]] = None,
     ):
         # Single-Variable path: defer to normal __init__. (A variable with named
         # members — a plate — is still a single Variable and takes this path: one
@@ -156,10 +180,13 @@ class ParametricCPD(ParametricFactor):
                 "mapping parameter names to nn.Module instances, or a list of such dicts; "
                 f"got {type(parametrization).__name__}."
             )
+        families = _broadcast(distribution, n, "distribution")
+        kwargs_list = _broadcast(dist_kwargs, n, "dist_kwargs")
 
         return [
             cls(
                 v,
+                families[i],
                 modules[i],
                 parents=parents,
                 aggregate=aggregate,
@@ -167,6 +194,7 @@ class ParametricCPD(ParametricFactor):
                 # broadcast CPDs are independent and must not share weights. Build
                 # the CPDs individually to share one trunk across them.
                 trunk=copy.deepcopy(trunk) if trunk is not None else None,
+                dist_kwargs=copy.deepcopy(kwargs_list[i]),
             )
             for i, v in enumerate(variable)
         ]
@@ -174,10 +202,12 @@ class ParametricCPD(ParametricFactor):
     def __init__(
         self,
         variable: Variable,
+        distribution: type,
         parametrization: Optional[Union[nn.Module, Dict[str, nn.Module]]] = None,
         parents: Optional[List[Variable]] = None,
         aggregate: Optional[Callable[[Dict[str, torch.Tensor]], torch.Tensor]] = None,
         trunk: Optional[nn.Module] = None,
+        dist_kwargs: Optional[dict] = None,
     ):
         # When __new__ returned a list, __init__ is also invoked once per
         # element with a singular Variable, so the list-path is a no-op here.
@@ -192,10 +222,34 @@ class ParametricCPD(ParametricFactor):
                     f"must be a Variable, got {type(p).__name__}."
                 )
 
-        D = variable.distribution
-
-        # Get the distribution's parameter spec, which lists the valid parameter names.
+        # --- Distribution family ---
+        # A CPD's family must be one the registry knows. This is the single
+        # gate every CPD passes through.
+        if not isinstance(distribution, type):
+            raise TypeError(
+                f"ParametricCPD({variable.name!r}): `distribution` must be a "
+                "distribution class (e.g. dist.Bernoulli), got "
+                f"{type(distribution).__name__}."
+            )
+        D = distribution
         spec = spec_for(D, f"ParametricCPD({variable.name!r})")
+        if variable.type not in spec.types:
+            fitting = sorted(f.__name__ for f, s in SPECS.items() if variable.type in s.types)
+            raise ValueError(
+                f"ParametricCPD({variable.name!r}): {D.__name__} cannot describe a "
+                f"{variable.type} variable. Families that can: {', '.join(fitting)}."
+            )
+        # A plate sizes one parametrization for all k members at once, from the
+        # variable's total event size — which splits per member only when each
+        # parameter is one scalar per event element. MultivariateNormal's
+        # triangular scale_tril is not, so its members get no shared head.
+        if variable.n_members > 1 and not spec.is_per_element:
+            raise ValueError(
+                f"ParametricCPD({variable.name!r}): plate `members` need a distribution "
+                f"with per-element parameters; {D.__name__} has a "
+                "non-per-element parameter (e.g. MultivariateNormal's scale_tril). "
+                "Model these members as separate variables instead."
+            )
 
         # --- Expand parametrization shorthands ---
         if parametrization is None:
@@ -253,7 +307,7 @@ class ParametricCPD(ParametricFactor):
         # Instantiate any LazyConstructor entries now that the parent (input)
         # and target (output) variable sizes are known.
         parametrization = self._instantiate_lazy(
-            parametrization, variable, parents, trunk
+            parametrization, variable, spec, parents, trunk
         )
 
         # Store the target variable and parents before super().__init__. These
@@ -261,17 +315,68 @@ class ParametricCPD(ParametricFactor):
         # nn.Module.__init__ is safe, and forward() reads self.variable.
         self.variable: Variable = variable
         self.parents: List[Variable] = parents
+        self.distribution: type = distribution
+        self.dist_kwargs: dict = dict(dist_kwargs) if dist_kwargs else {}
 
         super().__init__(
             parametrization=parametrization,
             aggregate=aggregate,
             trunk=trunk,
         )
+        self._check_concept_order(aggregate)
+
+    def _check_concept_order(self, aggregate) -> None:
+        """Raise if a module built with ``in_concepts`` as :class:`Annotations` would read the
+        parents' concepts in another layout than the one it is fed.
+
+        The parents are concatenated by position, so this is checked once, here: the
+        default aggregation feeds the concept parents in order, each member by member
+        (to a module taking ``concepts``; to any other module, all parents, which is the
+        same layout when every parent is a concept).
+
+        NOTE: A module behind a custom ``aggregate`` is not checked, as its layout is the aggregate's.
+        """
+        if self.is_root:  # its modules are called with no inputs
+            return
+        labels = None  # the parents' layout: built only if some module declares names
+        modules = {_TRUNK_KEY: self.trunk} if self.trunk is not None else self.parametrization
+        for key, module in modules.items():
+            custom = aggregate.get(key) if isinstance(aggregate, dict) else aggregate
+            if custom is not None:
+                continue
+            while isinstance(module, nn.Sequential) and len(module):
+                module = module[0]
+            names = getattr(module, "in_concepts", None)
+            if not isinstance(names, Annotations):
+                continue
+            if labels is None:  # one pass, a whole plate at a time
+                labels, widths, only_concepts = [], [], True
+                for p in self.parents:
+                    if not isinstance(p, ConceptVariable):
+                        only_concepts = False
+                        continue
+                    members = p.members if p.plate is p else [p.name]
+                    labels += members
+                    widths += [p.member_size] * len(members)
+                labels = tuple(labels)
+            if not (self._is_pyc(key) or only_concepts):
+                continue
+            if names.label_key != labels or list(names.cardinalities) != widths:
+                built = list(zip(names.labels, names.cardinalities))
+                fed = list(zip(labels, widths))
+                i = _first_difference(built, fed)
+                raise ValueError(
+                    f"ParametricCPD({self.variable.name!r}): the module for {key!r} was built for "
+                    f"(concept, cardinality) {_preview(built)}, but the parents feed {_preview(fed)}, in "
+                    f"this order; they first differ at position {i}. Build the module with the parents' "
+                    "annotations, in parent order, or give the parents the member names the module uses "
+                    "(members=[...]).")
 
     @staticmethod
     def _instantiate_lazy(
         parametrization: Dict[str, nn.Module],
         variable: Variable,
+        spec: DistributionSpec,
         parents: List[Variable],
         trunk: Optional[nn.Module] = None,
     ) -> Dict[str, nn.Module]:
@@ -283,10 +388,10 @@ class ParametricCPD(ParametricFactor):
         A :class:`LazyConstructor` defers module creation until the input/output
         sizes are known; those sizes come from this CPD's variables:
 
-        * ``in_concepts``   — summed size of the ``"concept"`` parents;
-        * ``in_embeddings`` — summed size of the ``"embedding"`` parents;
+        * ``in_concepts``   — summed size of the :class:`ConceptVariable` parents;
+        * ``in_embeddings`` — summed size of the :class:`EmbeddingVariable` parents;
         * ``out_concepts``  — the *per-parameter* output size for the parameter
-          this module produces (``variable.param_sizes[param]``), so e.g. a
+          this module produces (``spec.param_sizes[param]``), so e.g. a
           ``MultivariateNormal``'s ``scale_tril`` module is sized to its
           ``size * (size + 1) // 2`` Cholesky entries, not just ``size``.
 
@@ -319,9 +424,8 @@ class ParametricCPD(ParametricFactor):
             # ``in_embeddings`` onto a standard module's ``in_features``).
             in_concepts = in_embeddings = int(trunk_out)
         else:
-            in_concepts = sum(p.size for p in parents if p.variable_type == "concept")
-            in_embeddings = sum(p.size for p in parents if p.variable_type == "embedding")
-        out_sizes = variable.param_sizes
+            in_concepts = sum(p.size for p in parents if isinstance(p, ConceptVariable))
+            in_embeddings = sum(p.size for p in parents if isinstance(p, EmbeddingVariable))
 
         resolved: Dict[str, nn.Module] = {}
         for pname, module in parametrization.items():
@@ -329,7 +433,7 @@ class ParametricCPD(ParametricFactor):
             if lazy is not None:
                 # build() instantiates the layer and returns the concrete module.
                 built = lazy.build(
-                    out_concepts=out_sizes.get(pname, variable.size),
+                    out_concepts=spec.param_sizes[pname](variable.size),
                     in_concepts=in_concepts or None,
                     in_embeddings=in_embeddings or None,
                 )
@@ -365,24 +469,22 @@ class ParametricCPD(ParametricFactor):
         """Compute the conditional distribution parameters by processing 
         the parent values through the nn.Module(s).
 
-        Root CPDs are called with no parent values: the parametrization module
-        is called with no arguments and its output is returned under the named
-        parameter dict. Non-root CPDs receive a ``parent_values`` dict. 
+        ``parent_values`` maps the name of each parent, or of the plate that
+        holds it, to its value. A root CPD takes none, and its modules are
+        called with no arguments.
 
         NOTE: no activation is applied. Each module's output is used as the distribution
         parameter verbatim, so the module must already emit a value in the
         parameter's natural domain.
 
-        Returns a ``Dict[str, Tensor]`` in the canonical member layout
-        ``(*leading, n_members, *member_shape)`` — the single boundary where a
-        parametrization module's own output shape (a flat row, a Cholesky
-        matrix, an embedding matrix) is normalised, so nothing downstream has
-        to know which kind it was.
+        Returns a ``Dict[str, Tensor]`` with one entry per parameter, in the
+        canonical member layout ``(*leading, n_members, *member_shape)``,
+        whatever the output shape of the module.
         """
         if self.is_root:
             # Root CPD: no parents expected.
             return {
-                pname: self.variable.to_member(mod(), pname)
+                pname: self.variable.from_event(mod(), pname)
                 for pname, mod in self.parametrization.items()
             }
 
@@ -400,7 +502,7 @@ class ParametricCPD(ParametricFactor):
             else:
                 features = self.trunk(cat, **layer_kwargs)
             return {
-                pname: self.variable.to_member(mod(features), pname)
+                pname: self.variable.from_event(mod(features), pname)
                 for pname, mod in self.parametrization.items()
             }
 
@@ -412,7 +514,7 @@ class ParametricCPD(ParametricFactor):
                 out = mod(**{**layer_kwargs, **cat})
             else:
                 out = mod(cat, **layer_kwargs)
-            result[pname] = self.variable.to_member(out, pname)
+            result[pname] = self.variable.from_event(out, pname)
         return result
 
     def root_params(
@@ -422,7 +524,8 @@ class ParametricCPD(ParametricFactor):
 
         A root CPD's parametrization produces a single batch-less prior; this
         runs it and expands each parameter to ``(*leading, *param_shape)``.
-        The expansion is a broadcast view, not a copy.
+        The expansion is a broadcast view, not a copy. The parameter of a prior
+        with ``broadcast=False`` is returned without leading dimensions.
         """
         if isinstance(leading, int):
             leading = (leading,)
@@ -437,8 +540,7 @@ class ParametricCPD(ParametricFactor):
     # ---- unified factor-graph interface (see ParametricFactor) --------------
     @property
     def name(self) -> str:
-        """This factor's key: the child variable's name (keeps ``BayesianNetwork``'s
-        historical ``{child_name: cpd}`` factor keying)."""
+        """The name of the child variable, under which a model registers this CPD."""
         return self.variable.name
 
     @property
@@ -471,7 +573,7 @@ class ParametricCPD(ParametricFactor):
 
         # Get params given parent values, then build the distribution.
         params = self(parent_values=values)
-        d = build_distribution(self.variable, params)
+        d = build_distribution(self, params)
 
         # Reshape the child value into the canonical member layout.
         child = self.variable.to_member(child_value)
@@ -479,10 +581,7 @@ class ParametricCPD(ParametricFactor):
         # Get the log-probability of the child value under the conditional distribution.
         return d.log_prob(child.to(next(iter(params.values())).dtype))
 
-    # ---- member addressing (delegates to Variable; kept for back-compat) -----
-    # Slicing a member's column span is a pure function of the variable's own
-    # column layout, so the logic lives on ``Variable``. These thin delegators
-    # preserve the historical CPD-level API every inference backend already calls.
+    # ---- member addressing (delegates to Variable) --------------------------
     def clamp_members(
         self, value: torch.Tensor, observed: Dict[str, torch.Tensor]
     ) -> torch.Tensor:

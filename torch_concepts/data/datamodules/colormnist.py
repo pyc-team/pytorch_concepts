@@ -13,35 +13,29 @@ from ..utils import concat_datasets, resolve_size
 class ColorMNISTDataModule(ConceptDataModule):
     """DataModule for the Color-MNIST dataset, with optional distribution shift.
 
-    MNIST's train and test images are colourized separately and appended into
-    one dataset, and the default split follows that boundary: validation is
-    carved out of the train images, and the test split is exactly MNIST's own.
-    ``test_size`` is therefore fixed by MNIST (10k images) unless a different
-    ``splitter`` is passed.
-
-    Because the two populations are coloured independently, ``coloring_test``
-    is all it takes to study a **distribution shift**: the second colouring then
-    appears in the test split and nowhere else. Left at None, both are coloured
-    the same way and the dataset is simply all of MNIST.
+    The train and test images of MNIST are coloured separately and concatenated
+    into one dataset. By default, the test split consists of the 10k MNIST test
+    images, and the validation split is drawn from the train images. Pass
+    ``coloring_test`` to colour the test images differently, which creates a
+    distribution shift between the training and test splits.
 
     Parameters
     ----------
     root : str, optional
-        Directory MNIST is downloaded to. Default: ``./data/mnist``.
+        Directory MNIST is downloaded to. Default: ``~/.cache/pyc/mnist`` (or ``$PYC_CACHE/mnist``).
     colors : sequence of str, optional
         Colour names to tint with. Default: ``('red', 'green')``
     coloring : str or dict, optional
-        ``'random'`` or a ``{colour: digits}`` map, applied to the training
-        population. Default: ``'random'``
+        ``'random'`` or a ``{colour: digits}`` map, applied to the train
+        images. Default: ``'random'``
     coloring_test : str or dict, optional
-        Colouring of the test population. When given, the module holds two
-        differently-coloured populations instead of one. Default: None
+        Colouring of the test images. Default: None, the same as ``coloring``.
     seed : int, optional
         Random seed for the colour assignment and the split. Default: 42
     splitter : Splitter, optional
-        Splitting strategy. Defaults to a :class:`FixedIndicesSplitter` on
-        MNIST's own train/test boundary; pass ``RandomSplitter()`` to ignore it
-        (which also dissolves any shift).
+        Splitting strategy. Defaults to a :class:`FixedIndicesSplitter` that keeps
+        the train/test partition of MNIST. A ``RandomSplitter()`` mixes the train
+        and test images, which removes the distribution shift.
     val_size : int or float, optional
         Validation set size, taken from the train images. Default: 0.1
     test_size : int or float, optional
@@ -55,20 +49,19 @@ class ColorMNISTDataModule(ConceptDataModule):
         Number of data loading workers. Default: 0
     **kwargs
         Forwarded to :class:`ConceptDataModule` (e.g. ``max_samples``,
-        ``scalers``, ``pin_memory``). ``max_samples`` subsamples every split
-        proportionally: the base class remaps the fixed indices onto the rows
-        that survive.
+        ``scalers``, ``pin_memory``).
 
     Examples
     --------
     >>> from torch_concepts.data import ColorMNISTDataModule
     >>>
-    >>> dm = ColorMNISTDataModule(batch_size=64, max_samples=2000)
-    >>> dm.setup()
-    >>> train_loader = dm.train_dataloader()
+    >>> dm = ColorMNISTDataModule(batch_size=64, max_samples=2000)  # doctest: +SKIP
+    >>> dm.setup()                                                  # doctest: +SKIP
+    >>> train_loader = dm.train_dataloader()                        # doctest: +SKIP
 
-    A shift: low digits are red while training and green while testing, so a
-    model reading the colour instead of the digit collapses on the test split.
+    In the following example, digits 0-4 are red and digits 5-9 green in training,
+    and the colours are swapped at test time. A model that relies on the colour
+    then fails on the test split.
 
     >>> dm = ColorMNISTDataModule(                       # doctest: +SKIP
     ...     coloring={'red': range(5), 'green': range(5, 10)},
@@ -96,11 +89,8 @@ class ColorMNISTDataModule(ConceptDataModule):
         workers: int = 0,
         **kwargs,
     ):
-        # A dataset carries one colouring, so the two populations are built
-        # separately and appended: MNIST's train images first, its test images
-        # after. Without `coloring_test` they are coloured the same way and this
-        # is simply all of MNIST; with it, the second colouring lives on its own
-        # row range and the split below turns that into a distribution shift.
+        # Each dataset has one colouring: build the train and test images
+        # separately and concatenate them, train images first.
         train_population = ColorMNISTDataset(
             root=root,
             train=True,

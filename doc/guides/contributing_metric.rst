@@ -12,8 +12,8 @@ Contributing a New Metric
 
 This guide explains how to add a new metric to |pyc_logo| PyC.
 :class:`~torch_concepts.nn.ConceptMetrics` wraps a
-``torchmetrics.MetricCollection`` and routes predictions to the right metric
-based on concept type (binary or categorical) as declared in the
+``torchmetrics.MetricCollection`` for each concept type (binary, categorical or
+continuous). The type of each concept is declared in the
 :class:`~torch_concepts.Annotations`.
 
 The recommended path for most metrics is to reuse an existing ``torchmetrics``
@@ -29,12 +29,14 @@ metric.  Write a custom subclass only when no existing metric covers your need.
    **Form 1 — Class only**
 
    Pass the class directly.  :class:`~torch_concepts.nn.ConceptMetrics`
-   instantiates it with no extra arguments.  Use this for metrics that need
-   no configuration (e.g. ``BinaryAccuracy``):
+   instantiates it with no extra arguments (``num_classes`` is injected for
+   categorical metrics).  Use this for metrics that need no configuration
+   (e.g. ``BinaryAccuracy``).  Every concept type in the annotations needs at
+   least one metric:
 
    .. code-block:: python
 
-      from torchmetrics.classification import BinaryAccuracy
+      from torchmetrics.classification import BinaryAccuracy, MulticlassAccuracy
       import torch_concepts as pyc
       from torch_concepts.nn import ConceptMetrics
 
@@ -47,6 +49,7 @@ metric.  Write a custom subclass only when no existing metric covers your need.
       metrics = ConceptMetrics(
           annotations=ann,
           binary={"accuracy": BinaryAccuracy},
+          categorical={"accuracy": MulticlassAccuracy},
       )
 
    **Form 2 — (Class, kwargs) tuple**
@@ -85,18 +88,25 @@ metric.  Write a custom subclass only when no existing metric covers your need.
 
       metrics = ConceptMetrics(
           annotations=ann,
+          binary={"accuracy": BinaryAccuracy()},
           categorical={"accuracy": cat_acc},
       )
 
    **Calling the metrics object**
+
+   Predictions and targets are matched by concept name, so both must be
+   annotated.  Model outputs are already annotated, while plain tensors must be
+   wrapped in an ``AnnotatedTensor``:
 
    .. code-block:: python
 
       import torch
 
       batch = 8
-      logits = torch.randn(batch, 5)        # 1 + 3 + 1 logits
-      target = torch.randint(0, 2, (batch, 3)).float()
+      logits = pyc.AnnotatedTensor(torch.randn(batch, 5), ann)   # 1 + 3 + 1 logits
+      target = pyc.AnnotatedTensor(                              # one column per concept
+          torch.randint(0, 2, (batch, 3)).float(), ann.to_concept_space()
+      )
 
       metrics.update(logits, target)
       results = metrics.compute()
@@ -141,10 +151,14 @@ metric.  Write a custom subclass only when no existing metric covers your need.
    ``torchmetrics.Metric`` directly.  The three methods to implement are
    ``__init__``, ``update``, and ``compute``.
 
-   The example below computes **Concept Alignment Score (CAS)** — the
-   fraction of concepts whose predicted label matches the ground-truth label
-   (macro-averaged binary accuracy per concept, then averaged across
-   concepts).  It illustrates the full ``torchmetrics.Metric`` contract.
+   The example below computes the accuracy of each binary concept and returns
+   the mean over the concepts.
+
+   :class:`~torch_concepts.nn.ConceptMetrics` passes probabilities to the metrics
+   of binary and categorical concepts. If the predictions are logits, it first
+   applies the sigmoid (binary) or the softmax (categorical). The metric below
+   therefore receives probabilities, with one column per binary concept, and
+   thresholds them at ``0.5``.
 
    .. code-block:: python
 
@@ -153,7 +167,7 @@ metric.  Write a custom subclass only when no existing metric covers your need.
       from torchmetrics import Metric
 
 
-      class ConceptAlignmentScore(Metric):
+      class MeanConceptAccuracy(Metric):
           """Mean per-concept accuracy across all binary concepts.
 
           Accumulates the number of correct predictions and total samples per
@@ -164,10 +178,10 @@ metric.  Write a custom subclass only when no existing metric covers your need.
 
           Example::
 
-              cas = ConceptAlignmentScore(n_concepts=3)
-              cas.update(preds=torch.tensor([[0.9, -0.3, 0.1]]),
-                         target=torch.tensor([[1.0,  0.0, 0.0]]))
-              score = cas.compute()  # tensor(0.6667)
+              metric = MeanConceptAccuracy(n_concepts=3)
+              metric.update(preds=torch.tensor([[0.9, 0.2, 0.6]]),
+                            target=torch.tensor([[1.0, 0.0, 0.0]]))
+              score = metric.compute()  # tensor(0.6667)
           """
 
           # Higher is better (for logging direction hints in Lightning).
@@ -192,11 +206,11 @@ metric.  Write a custom subclass only when no existing metric covers your need.
               """Accumulate correct predictions.
 
               Args:
-                  preds: Logit tensor, shape ``(batch, n_concepts)``.
+                  preds: Predicted probabilities, shape ``(batch, n_concepts)``.
                   target: Ground-truth labels, shape ``(batch, n_concepts)``.
                       Values are ``0.0`` or ``1.0``.
               """
-              predicted = (preds > 0).float()              # threshold at 0
+              predicted = (preds > 0.5).float()            # threshold at 0.5
               correct   = (predicted == target).float()    # (batch, n_concepts)
               self.correct += correct.sum(dim=0)
               self.total   += torch.full_like(self.total, preds.shape[0])
@@ -208,15 +222,15 @@ metric.  Write a custom subclass only when no existing metric covers your need.
 
    **Plugging the custom metric into ConceptMetrics**
 
-   Use Form 1 (class only) when ``n_concepts`` matches the number of binary
-   concepts in the annotations.  If you need to pass it explicitly, use
-   Form 2 (tuple):
+   Only ``num_classes`` is injected automatically, so the class alone (Form 1)
+   raises an error because ``n_concepts`` is missing.  Pass ``n_concepts`` with
+   Form 2 or Form 3:
 
    .. code-block:: python
 
       import torch_concepts as pyc
       from torch_concepts.nn import ConceptMetrics
-      from torch_concepts.nn.modules.metrics import ConceptAlignmentScore
+      from torch_concepts.nn.modules.metrics import MeanConceptAccuracy
 
       ann = pyc.Annotations(
           labels=["is_round", "shiny", "label"],
@@ -224,28 +238,26 @@ metric.  Write a custom subclass only when no existing metric covers your need.
           types=["binary", "binary", "binary"],
       )
 
-      # n_concepts injected automatically via the annotations — not needed here
-      # because ConceptAlignmentScore takes n_concepts, not num_classes.
-      # Use Form 3 (pre-instantiated) when auto-injection does not apply.
       n_binary = len(ann.type_groups["binary"]["labels"])
-      cas = ConceptAlignmentScore(n_concepts=n_binary)
 
       metrics = ConceptMetrics(
           annotations=ann,
-          binary={"cas": cas},   # Form 3: pre-instantiated
+          binary={"mean_accuracy": (MeanConceptAccuracy, {"n_concepts": n_binary})},
       )
 
-      logits = torch.randn(16, 3)
-      target = torch.randint(0, 2, (16, 3)).float()
+      logits = pyc.AnnotatedTensor(torch.randn(16, 3), ann)
+      target = pyc.AnnotatedTensor(
+          torch.randint(0, 2, (16, 3)).float(), ann.to_concept_space()
+      )
       metrics.update(logits, target)
       print(metrics.compute())
-      # {"SUMMARY-binary_cas": tensor(...)}
+      # {"SUMMARY-binary_mean_accuracy": tensor(...)}
 
 
 .. dropdown:: Registering
    :icon: package
 
-   Once the metric works locally, register it in two places.
+   Once the metric works locally, register it as follows.
 
    **1. Module file**
 
@@ -259,34 +271,27 @@ metric.  Write a custom subclass only when no existing metric covers your need.
    .. code-block:: python
 
       # in torch_concepts/nn/__init__.py
-      from .modules.metrics import ConceptMetrics, compute_cace, \
-          ConceptAlignmentScore
+      from .modules.metrics import ConceptMetrics, compute_cace, intervention_curve, \
+          MeanConceptAccuracy
 
       __all__ = [
           ...
-          "ConceptAlignmentScore",
+          "MeanConceptAccuracy",
       ]
 
-   After this, users can do ``from torch_concepts.nn import ConceptAlignmentScore``.
+   After this, users can do ``from torch_concepts.nn import MeanConceptAccuracy``.
 
    **3. API reference page** (optional but recommended)
 
-   Add an ``autoclass`` directive to the appropriate reference page so the
-   docstring appears in the rendered documentation:
-
-   .. code-block:: rst
-
-      .. autoclass:: torch_concepts.nn.ConceptAlignmentScore
-         :members:
-         :undoc-members:
-         :show-inheritance:
+   Add the class name to the autosummary table in ``doc/modules/nn.metrics.rst``,
+   so that the docstring appears in the rendered documentation.
 
    **4. Tests**
 
    Add a test in ``tests/`` that constructs a
    :class:`~torch_concepts.nn.ConceptMetrics` with your metric, calls
    ``update`` and ``compute``, and checks the output value.  Mirror the
-   existing tests in ``tests/test_metrics.py`` for the expected structure.
+   existing tests in ``tests/nn/modules/test_metrics.py`` for the expected structure.
 
 
 Next Steps

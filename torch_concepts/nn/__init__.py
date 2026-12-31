@@ -40,6 +40,10 @@ from .modules.low.predictors.call import CallableConceptToConcept
 from .modules.low.predictors.hypernet import HyperlinearConceptEmbeddingToConcept
 from .modules.low.predictors.linear import LinearConceptToConcept
 from .modules.low.predictors.mlp import MLPConceptToConcept
+from .modules.low.predictors.rule import (
+    RuleConceptEmbeddingToConcept,
+    RuleMemory,
+)
 from .modules.low.predictors.mix import MixConceptEmbeddingToConcept, \
     MixConceptEmbeddings
 
@@ -59,19 +63,20 @@ from .modules.loss import PyCLoss, ConceptLoss, ConceptSubset, WeightedConceptLo
 from .modules.callbacks import LossWeightWarmup
 
 # Metrics
-from .modules.metrics import ConceptMetrics, compute_cace
+from .modules.metrics import ConceptMetrics, compute_cace, intervention_curve
 
 # Output containers
 from .modules.outputs import InferenceOutput
 
 # Models (high-level)
-from .modules.high.models.blackbox import BlackBox, BlackBoxTaskOnly
+from .modules.high.models.blackbox import BlackBoxModel
 from .modules.high.models.cbm import ConceptBottleneckModel
 from .modules.high.models.cem import ConceptEmbeddingModel
 from .modules.high.models.cbvae import ConceptBottleneckVAE
 from .modules.high.models.cvae import ConditionalVAE
 from .modules.high.models.graph_cbm import GraphConceptBottleneckModel
 from .modules.high.models.c2bm import CausallyReliableConceptBottleneckModel
+from .modules.high.models.cmr import CMRTaskLoss, ConceptMemoryReasoner
 
 # Models (mid-level)
 from .modules.mid.factors.factor import ParametricFactor
@@ -80,6 +85,8 @@ from .modules.mid.factors.potential import ParametricPotential
 from .modules.mid.graph.probabilistic_model import ProbabilisticModel
 from .modules.mid.graph.bayesian_network import BayesianNetwork
 from .modules.mid.graph.markov_network import MarkovNetwork
+from .modules.mid.graph.dynamic_bayesian_network import DynamicBayesianNetwork
+from .modules.mid.graph.plot import plot_pgm
 from .modules.mid.variable import Variable, ConceptVariable, EmbeddingVariable
 
 # Inference (mid-level)
@@ -103,6 +110,8 @@ from .modules.mid.inference.torch.belief_propagation import BeliefPropagation
 from .modules.mid.inference.pgmpy.variable_elimination import PgmpyVariableElimination
 # pyro
 from .modules.mid.inference.pyro.variational import VariationalInference
+# any engine on a dynamic Bayesian network
+from .modules.mid.inference.unrolled import UnrolledInference
 
 # Intervention module and context manager
 from .modules.low.base.intervention import InterventionModule, intervention
@@ -160,6 +169,8 @@ __all__ = [
     "HyperlinearConceptEmbeddingToConcept",
     "MixConceptEmbeddingToConcept",
     "MixConceptEmbeddings",
+    "RuleMemory",
+    "RuleConceptEmbeddingToConcept",
 
     # Dense layers
     "Dense",
@@ -185,6 +196,7 @@ __all__ = [
     "KLDivergenceLoss",
     "OrthogonalityLoss",
     "NLLProbLoss",
+    "CMRTaskLoss",
 
     # Training callbacks
     "LossWeightWarmup",
@@ -192,17 +204,18 @@ __all__ = [
     # Metrics
     "ConceptMetrics",
     "compute_cace",
+    "intervention_curve",
 
     # Output containers
     "InferenceOutput",
 
     # Models (high-level)
-    "BlackBox",
-    "BlackBoxTaskOnly",
+    "BlackBoxModel",
     "ConceptBottleneckModel",
     "ConceptEmbeddingModel",
     "ConceptBottleneckVAE",
     "ConditionalVAE",
+    "ConceptMemoryReasoner",
     "GraphConceptBottleneckModel",
     "CausallyReliableConceptBottleneckModel",
     # Models (mid-level)
@@ -212,6 +225,8 @@ __all__ = [
     "ProbabilisticModel",
     "BayesianNetwork",
     "MarkovNetwork",
+    "DynamicBayesianNetwork",
+    "plot_pgm",
     "Variable",
     "ConceptVariable",
     "EmbeddingVariable",
@@ -233,6 +248,7 @@ __all__ = [
     "PyroBaseInference",
     "PgmpyBaseInference",
     "VariationalInference",
+    "UnrolledInference",
 
     # Interventions
     "InterventionModule",

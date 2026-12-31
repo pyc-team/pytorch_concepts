@@ -1,0 +1,20 @@
+# =============================================================
+# Colored FashionMNIST: 3x28x28 RGB clothes, concepts {clothing, color}.
+# =============================================================
+defaults:
+  - _commons
+  - _self_
+
+name: fashionmnist
+
+datamodule:
+  _target_: torch_concepts.data.datamodules.fashionmnist.ColorFashionMNISTDataModule
+  colors: ['red', 'green']
+  coloring: 'random'
+
+default_task_names: [clothing]
+
+backbone:
+  _target_: torch_concepts.backbone.ImageBackbone
+  name: resnet18
+  freeze: False

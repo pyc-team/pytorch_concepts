@@ -18,32 +18,38 @@ ConceptSpec = dict[str, Any]
 
 
 class LLMConceptGenerator(Generator):
-    """Generate concept-axis annotations using an arbitrary LLM or VLM.
-    
-    The generator does not receive a dataset in its constructor. To provide
-    dataset-level information or samples to a callable prompt, pass the
-    dataset to :meth:`generate` instead (i.e.,
-    ``generator.generate(dataset=dataset)``).
+    """Generate concepts by prompting a large language model (LLM) or a
+    vision-language model (VLM).
+
+    The answer of the model is parsed into concept names and, for categorical
+    concepts, their states.
 
     Parameters
     ----------
     llm : LLM
         Callable that accepts a rendered prompt and returns the model output.
     prompt : Prompt, optional
-        Default string or callable prompt used by :meth:`generate`.
+        Prompt used by :meth:`generate`. A string is formatted with
+        ``{class_names}``, ``{num_classes}`` and the additional keyword arguments
+        of :meth:`generate`. A callable receives ``dataset``, ``class_names`` and
+        the same keyword arguments, and returns the input of ``llm``. Use a
+        callable to include information or samples of the dataset.
     parser : Parser, optional
-        Converts raw model output into intermediate concept specifications.
+        Converts the model output into a list of concept specifications, i.e.
+        concept names, or dictionaries with the key ``"name"`` and, for
+        categorical concepts, ``"states"``.
         The default parser accepts JSON, line-separated lists, bullets,
         numbering, and comma-separated output.
     postprocessor : Postprocessor, optional
-        Cleans and deduplicates concept specifications by concept name.
+        Function applied to the list of concept specifications. The default
+        cleans the names and removes duplicates.
     llm_kwargs : dict, optional
         Additional keyword arguments passed to the LLM callable.
 
     Examples
     --------
-    The ``llm`` argument can be a real provider-backed callable. This example
-    uses LiteLLM with OpenAI; set ``OPENAI_API_KEY`` before running it.
+    This example calls an OpenAI model through LiteLLM and requires the
+    environment variable ``OPENAI_API_KEY``.
 
     .. code-block:: python
 
@@ -84,21 +90,19 @@ class LLMConceptGenerator(Generator):
         prompt: Prompt | None = None,
         **kwargs: Any,
     ) -> Annotations:
-        """Generate an :class:`Annotations` from an LLM response.
+        """Prompt the model and return the concepts of its answer.
 
         Parameters
         ----------
         dataset : Dataset, optional
-            Dataset-level context supplied to callable prompts.
+            Dataset passed to a callable prompt.
         class_names : list[str], optional
-            Task class labels, such as ``["cat", "dog"]``, supplied to the
-            prompt renderer. They provide context for discovering concepts and
-            are distinct from the concepts returned by the generator.
+            Names of the task classes, such as ``["cat", "dog"]``, made
+            available to the prompt.
         prompt : Prompt, optional
-            Per-call prompt override. If omitted, the constructor prompt is
-            used.
+            Prompt for this call. If omitted, the constructor prompt is used.
         **kwargs : Any
-            Additional values supplied to the prompt renderer.
+            Additional values made available to the prompt.
 
         Returns
         -------
@@ -179,21 +183,10 @@ def default_concept_parser(text: str) -> list[ConceptSpec]:
     if not text:
         return []
 
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        data = None
-
-    if isinstance(data, dict):
-        if isinstance(data.get("concepts"), list):
-            data = data["concepts"]
-        else:
-            data = [data]
-
-    if isinstance(data, list):
-        parsed = [_item_to_spec(item) for item in data]
-        parsed = [spec for spec in parsed if spec is not None]
-        if parsed:
+    data = _json_items(text)
+    if data is not None:
+        parsed = [spec for spec in map(_item_to_spec, data) if spec is not None]
+        if parsed or not data:  # an empty JSON list means no concepts
             return parsed
 
     concepts: list[str] = []
@@ -207,10 +200,10 @@ def default_concept_parser(text: str) -> list[ConceptSpec]:
         if line:
             concepts.append(line)
 
-    if len(concepts) <= 1 and "," in text:
+    if len(concepts) == 1 and "," in concepts[0]:
         concepts = [
             concept.strip("\"'` ")
-            for concept in text.split(",")
+            for concept in concepts[0].split(",")
             if concept.strip("\"'` ")
         ]
 
@@ -263,7 +256,7 @@ def default_concept_postprocessor(concepts: list[Any]) -> list[ConceptSpec]:
 
 
 def concept_specs_to_annotations(concepts: list[Any]) -> Annotations:
-    """Convert normalized LLM concept specifications to an annotation axis."""
+    """Convert concept specifications to an :class:`Annotations` object."""
     specs = default_concept_postprocessor(concepts)
     labels = [spec["name"] for spec in specs]
     states = [
@@ -281,8 +274,29 @@ def concept_specs_to_annotations(concepts: list[Any]) -> Annotations:
 
 
 def _strip_code_fence(text: str) -> str:
-    match = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL | re.I)
+    """The content of the fenced block, if the answer has one (with prose around it)."""
+    match = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL | re.I)
     return match.group(1).strip() if match else text
+
+
+def _json_items(text: str) -> list | None:
+    """The concept items of a JSON answer, or None if ``text`` is not JSON.
+
+    Accepts trailing commas, and several JSON answers one after the other, as
+    ``LiteLLMBackend(repeats=n)`` joins them.
+    """
+    text = re.sub(r",\s*([\]}])", r"\1", text)
+    decoder, items, end = json.JSONDecoder(), [], 0
+    try:
+        while end < len(text):
+            value, end = decoder.raw_decode(text, end)
+            end = len(text) - len(text[end:].lstrip())
+            if isinstance(value, dict):
+                value = value["concepts"] if isinstance(value.get("concepts"), list) else [value]
+            items += value if isinstance(value, list) else [value]
+    except json.JSONDecodeError:
+        return None
+    return items
 
 
 def _item_to_spec(item: Any) -> ConceptSpec | None:

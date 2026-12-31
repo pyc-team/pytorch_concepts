@@ -1,9 +1,8 @@
 """PyTorch Lightning training engine for concept-based models.
 
-This module provides the BaseLearner class, which handle training, validation, and testing 
-of concept-based models. Specifically, it allows to use utilities of PyTorch Lightning 
-for updating model parameters, computing and logging metrics, and configuring optimizers and schedulers.
-The training and evaluation logic is instead delegated to the 'inference' object of the model.
+This module provides the BaseLearner class, which runs the training, validation and
+test steps of a concept-based model with PyTorch Lightning. The predictions in each
+step come from the inference engine of the model.
 
 It handles:
 - Loss computation with type-aware losses (binary/categorical/continuous)
@@ -25,6 +24,7 @@ from .....tensor import AnnotatedTensor
 from ...metrics import ConceptMetrics
 from ...loss import CompositeLoss
 from ...outputs import CONTINUOUS_QUANTITIES, InferenceOutput
+from ...mid.variable import ConceptVariable
 
 
 class BaseLearner(pl.LightningModule):
@@ -32,16 +32,19 @@ class BaseLearner(pl.LightningModule):
     Base training engine for concept-based models (PyTorch Lightning).
 
     Handles loss, metrics, optimizer, scheduler, batch validation, and logging.
+    A high-level model inherits from it when built with ``lightning=True``.
 
     Args:
-        loss (nn.Module, optional): Loss function for training.  Use per-type composition via ``ConceptLoss``
-            to combine multiple terms (see ``binary``, ``binary_weights``,
-            etc.).
+        loss (nn.Module, optional): Loss function for training, called as
+            ``loss(output, target, model)`` (e.g. ``ConceptLoss``).
         metrics (ConceptMetrics, optional): Metrics for evaluation.
         optim_class (Optimizer, optional): Optimizer class.
         optim_kwargs (dict, optional): Optimizer arguments.
         scheduler_class (LRScheduler, optional): Scheduler class.
         scheduler_kwargs (dict, optional): Scheduler arguments.
+        scale_concepts (bool): Whether to train on scaled continuous concepts when
+            the batches provide a scaler for them (see :meth:`shared_step`).
+            Default ``True``.
 
     Example:
         >>> from torch_concepts.nn.modules.high.base.learner import BaseLearner
@@ -126,7 +129,7 @@ class BaseLearner(pl.LightningModule):
             collection.update(out, target)
         
     def log_metrics(self, metrics, **kwargs):
-        """Log metrics to logger (W&B) at epoch end.
+        """Log metrics to logger at epoch end.
         
         Args:
             metrics: MetricCollection, ConceptMetrics, or dict of metrics.
@@ -167,9 +170,10 @@ class BaseLearner(pl.LightningModule):
         Args:
             batch (dict): Batch dictionary from dataloader.
         Raises:
-            KeyError: If required keys 'inputs' or 'concepts' are missing from batch
-            TypeError: If ``batch['concepts']['c']`` is not an
-                :class:`AnnotatedTensor` (the dataset's collate always builds one).
+            KeyError: If 'inputs' or 'concepts' is missing from the batch, or
+                'c' from ``batch['concepts']``.
+            TypeError: If the batch or ``batch['concepts']`` is not a dict, or
+                ``batch['concepts']['c']`` is not an :class:`AnnotatedTensor`.
         """
         # Validate batch structure
         if not isinstance(batch, dict):
@@ -204,14 +208,16 @@ class BaseLearner(pl.LightningModule):
             )
 
     def unpack_batch(self, batch):
-        """Extract inputs, concepts, and transforms from batch dict.
-        can be overridden by model-specific preprocessing.
+        """Extract inputs, concepts, and scalers from batch dict.
+
+        Can be overridden by model-specific preprocessing.
         
         Args:
-            batch (dict): Batch with 'inputs', 'concepts', and optional 'transform'.
+            batch (dict): Batch with 'inputs', 'concepts', and optional 'scalers'.
             
         Returns:
-            Tuple: (inputs, concepts, transforms) after model-specific preprocessing.
+            Tuple: ``(inputs, concepts, scalers)``. The scalers are an empty dict
+            when the batch has none.
         """
         self._check_batch(batch)
         inputs = batch['inputs']
@@ -244,7 +250,7 @@ class BaseLearner(pl.LightningModule):
             concepts: Concept dict (``{'c': AnnotatedTensor}``).
             transforms: The batch's fitted scalers.
         Returns:
-            dict: ``{'c': ...}``, with continuous columns standardized, or the
+            dict: ``{'c': ...}``, with continuous columns scaled, or the
             concept tensor unchanged.
         """
         c = concepts['c']
@@ -287,29 +293,25 @@ class BaseLearner(pl.LightningModule):
     @cached_property
     def concept_variables(self):
         """List of concept variable names (plate names or individual concepts)."""
-        return [var.name for var in self.pgm.variables.values() if var.variable_type == 'concept']
+        return [var.name for var in self.pgm.variables.values() if isinstance(var, ConceptVariable)]
 
     def shared_step(self, batch, step):
         """Shared logic for train/val/test steps.
 
-        With ``scalers`` configured, the model runs entirely in **scaled** space —
-        its evidence, the teacher-forced concept values in its query and its loss
-        target are all scaled — while metrics are updated in the **original**
-        data scale. The logged ``*_loss`` is therefore in scaled units; the logged
-        metrics are not. Without scalers every step below is an identity and the
-        behaviour is unchanged.
+        When the batch provides ``scalers``, the model runs in the **scaled** space:
+        its input, the teacher-forced concept values in its query and its loss
+        target are scaled. Its predictions are then brought back to the
+        **original** scale to update the metrics. The logged ``*_loss`` is
+        therefore in scaled units, and the logged metrics are in original units.
+        With ``scale_concepts=False`` only the input is scaled, so the loss is in
+        original units as well.
 
-        Parameters
-        ----------
-        batch : dict
-            Batch dictionary with 'inputs' and 'concepts' keys.
-        step : str
-            One of 'train', 'val', or 'test'.
+        Args:
+            batch (dict): Batch dictionary with 'inputs' and 'concepts' keys.
+            step (str): One of 'train', 'val', or 'test'.
 
-        Returns
-        -------
-        torch.Tensor
-            Scalar loss value.
+        Returns:
+            torch.Tensor: Scalar loss value.
         """
         inputs, concepts, transforms = self.unpack_batch(batch)
 
@@ -367,13 +369,7 @@ class BaseLearner(pl.LightningModule):
         return loss
 
     def on_train_batch_end(self, outputs, batch, batch_idx):
-        """Advance the relaxation temperature once per optimiser step.
-
-        A model with no PGM/inference engine (e.g.
-        :class:`~torch_concepts.nn.BlackBox`) never sets these attributes at
-        all, so they are read with a ``None`` default rather than assumed
-        present.
-        """
+        """Advance the relaxation temperature of the engines after each training batch."""
         candidates = (getattr(self, "train_inference", None), getattr(self, "eval_inference", None))
         engines = {id(e): e for e in candidates if e}
         for engine in engines.values():
@@ -420,9 +416,8 @@ class BaseLearner(pl.LightningModule):
         Called by PyTorch Lightning to setup optimization.
         
         Returns:
-            Union[Optimizer, dict, None]: Returns optimizer directly, or dict with 
-                'optimizer' and optionally 'lr_scheduler' and 'monitor' keys,
-                or None if no optimizer is configured.
+            dict or None: Dict with 'optimizer' and optionally 'lr_scheduler' and
+                'monitor' keys, or None if no optimizer is configured.
         """
         # No optimizer configured
         if self.optim_class is None:
@@ -432,7 +427,7 @@ class BaseLearner(pl.LightningModule):
         optim_kwargs = self.optim_kwargs if self.optim_kwargs is not None else {}
         optimizer = self.optim_class(self.parameters(), **optim_kwargs)
         
-        # No scheduler configured - return optimizer directly
+        # No scheduler configured
         if self.scheduler_class is None:
             return {"optimizer": optimizer}
         

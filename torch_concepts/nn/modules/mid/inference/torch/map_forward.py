@@ -5,8 +5,8 @@ from typing import Dict, List, Optional, Union
 
 import torch
 
+from ...factors.cpd import ParametricCPD
 from ...graph.bayesian_network import BayesianNetwork
-from ...variable import Variable
 from ....outputs import InferenceOutput
 from .forward import ForwardInference
 from .utils import mode_value
@@ -45,11 +45,6 @@ class MAPForwardInference(ForwardInference):
     pgm : BayesianNetwork
         The model to query. Must be directed: the sweep walks ``pgm.levels`` in
         topological order, which only a ``BayesianNetwork`` provides.
-    parallelize_levels : bool, optional
-        Evaluate the conditionally independent variables of one topological
-        level concurrently (see :meth:`ForwardInference.predict_level`). Unlike
-        a sampling engine this pass consumes no RNG, so parallelism costs no
-        reproducibility.
 
     Raises
     ------
@@ -66,7 +61,7 @@ class MAPForwardInference(ForwardInference):
         out.samples["dysp"]     # the committed value: hard 0. or 1.
         out.logits["dysp"]      # the raw CPD output it was thresholded from
 
-    See ``examples/utilization/1_pgm/4_map_forward_inference.py`` for a runnable
+    See ``examples/mid_level/06_inference_engines.py`` for a runnable
     comparison against :class:`DeterministicInference`.
     """
 
@@ -78,20 +73,15 @@ class MAPForwardInference(ForwardInference):
     #: below and the inherited temperature schedule is never read.
     is_stochastic = True
 
-    def __init__(self, pgm: BayesianNetwork, parallelize_levels: bool = False, **temperature_kwargs):
-        # Teacher forcing and the temperature schedule are training-time knobs
-        # with no meaning at test time, so neither is exposed: ``p_int`` is
-        # pinned to 0 (the model follows its own trajectory) and the
-        # temperature, which ``_resolve`` ignores, never advances.
-        super().__init__(pgm, p_int=0.0, parallelize_levels=parallelize_levels,
-                         **temperature_kwargs)
+    def __init__(self, pgm: BayesianNetwork, **temperature_kwargs):
+        # Teacher forcing has no meaning at test time, so ``p_int`` is pinned to
+        # 0. The temperature schedule is accepted and never read.
+        super().__init__(pgm, p_int=0.0, **temperature_kwargs)
 
     def __repr__(self) -> str:
-        # Only this engine's own knobs — the inherited annealing/teacher-forcing
-        # parameters are pinned and inert, so printing them would mislead.
-        return self._format_repr(
-            mode=self.mode, parallelize_levels=self.parallelize_levels
-        )
+        # Only the mode: the inherited annealing and teacher-forcing parameters
+        # have no effect here.
+        return self._format_repr(mode=self.mode)
 
     @property
     def mode(self) -> str:
@@ -107,20 +97,16 @@ class MAPForwardInference(ForwardInference):
     ) -> InferenceOutput:
         """Run the MAP sweep; see :meth:`ForwardInference.query` for the contract.
 
-        Wrapped in :func:`torch.no_grad` so the CPD forwards build no graph at
-        all, not just the mode step — nothing in ``out`` carries a ``grad_fn``.
-        ``BaseInference.__call__`` delegates here, so both entry points are
-        covered. This also covers ``parallelize_levels=True``, but only because
-        eager ``torch.jit.fork`` runs synchronously: were ``predict_level`` ever
-        scripted, grad mode would have to be propagated to the worker threads.
+        Runs under :func:`torch.no_grad`, so no tensor of the output carries a
+        ``grad_fn``.
         """
         return super().query(query, evidence, layer_kwargs)
 
     def _resolve(
         self,
-        variable: Variable,
+        cpd: ParametricCPD,
         params: Dict[str, torch.Tensor],
         temperature: torch.Tensor,
     ) -> torch.Tensor:
         """The CPD's most likely value — a hard mode (``temperature`` unused)."""
-        return mode_value(variable, params)
+        return mode_value(cpd, params)

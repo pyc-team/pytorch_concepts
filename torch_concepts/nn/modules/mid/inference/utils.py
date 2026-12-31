@@ -3,8 +3,8 @@
 Backend-agnostic helpers used by every engine, whichever backend it runs on:
 temperature schedules, event reshaping, exact distribution construction,
 teacher forcing, the discrete-state count and factor-table enumeration an
-enumeration-based engine needs, and plate unpacking for the engines that would
-rather not know about plates.
+enumeration-based engine needs, and plate unpacking for the engines that do not
+handle plates.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import torch.distributions as dist
 import torch.nn as nn
 
 from ..distributions import spec_for
+from ..factors.cpd import ParametricCPD
 from ..graph.probabilistic_model import ProbabilisticModel
 from ..variable import Variable
 
@@ -122,10 +123,10 @@ def enumerable_cardinality(variable: Variable) -> int:
     :class:`~torch_concepts.nn.PgmpyVariableElimination`) to size the state axis
     of a variable's messages and to build a factor's log-potential table.
 
-    - Bernoulli-family with ``size == 1`` -> ``2`` (states ``0`` and ``1``).
-    - Categorical/OneHot-family -> ``variable.size`` (one state per class).
+    - ``'binary'`` with ``size == 1`` -> ``2`` (states ``0`` and ``1``).
+    - ``'categorical'`` -> ``variable.size`` (one state per class).
 
-    The per-family answer comes from ``DistributionSpec.state_count``.
+    Read off the variable's type, for Bayesian and Markov networks alike.
 
     Parameters
     ----------
@@ -140,26 +141,25 @@ def enumerable_cardinality(variable: Variable) -> int:
     Raises
     ------
     ValueError
-        If the variable cannot be enumerated — either a ``size > 1``
-        Bernoulli (a set of independent bits, not one variable) or a
-        non-discrete family such as ``Normal`` or ``Delta``.
+        If the variable cannot be enumerated — either a ``size > 1`` binary
+        variable (a set of independent bits, not one variable) or a continuous
+        one.
     """
-    D = variable.distribution
-    spec = spec_for(D, f"Variable {variable.name!r}")
-    if spec.is_enumerable:
-        card = spec.state_count(variable.size)
-        if card is not None:
-            return card
+    if variable.type == "categorical":
+        return variable.size
+    if variable.type == "binary":
+        if variable.size == 1:
+            return 2
         raise ValueError(
-            f"Variable {variable.name!r}: a size>1 {D.__name__} is a set of "
+            f"Variable {variable.name!r}: a size>1 binary variable is a set of "
             "independent bits, not a single enumerable variable. Model each bit "
-            "as its own binary variable, or use a Categorical/OneHotCategorical."
+            "as its own binary variable, or use a categorical one."
         )
     raise ValueError(
-        f"Variable {variable.name!r}: distribution {D.__name__} is not discretely "
+        f"Variable {variable.name!r}: a continuous variable is not discretely "
         "enumerable, so it cannot be a free (queried/latent) variable under an "
         "enumeration-based engine (belief propagation, variable elimination). "
-        "Observe it as evidence, or use a discrete distribution."
+        "Observe it as evidence, or declare it binary or categorical."
     )
 
 
@@ -223,15 +223,9 @@ def factor_table(
     The result is shaped ``(*leading, *free_cards)`` — the state axes are
     appended after however many leading dimensions the query carries.
 
-    NOTE: folding the grid into the batch is transparent to any module that
-    acts **per element**, including ``nn.Dropout`` — its mask has the shape
-    of its input, so every cell of the table still gets an independent mask,
-    exactly as when the cells were scored one call at a time. What *does*
-    change is a module that couples across the batch (``BatchNorm`` in
-    training mode, or anything reducing over the batch axis): its statistics
-    are now taken over ``grid * leading`` rows rather than ``leading``. Such
-    a module makes ``log_potential`` batch-dependent, which is outside the
-    factor contract to begin with.
+    NOTE: the grid is scored as additional batch rows, so a factor should not
+    use a module that couples the rows of a batch: ``BatchNorm`` in training
+    mode would take its statistics over ``grid * leading`` rows.
     """
     free_cards = [enumerable_cardinality(handles[m]) for m in free_variables]
     if not free_cards:
@@ -262,6 +256,67 @@ def factor_table(
     return torch.movedim(logp, 0, -1).reshape(*leading, *free_cards)
 
 
+def query_targets(
+    engine,
+    query: Dict[str, Optional[torch.Tensor]],
+    member_blocks: Dict[str, torch.Tensor],
+    model: ProbabilisticModel,
+    dtype: torch.dtype,
+) -> Optional[Dict[str, torch.Tensor]]:
+    """In an enumeration engine (:class:`~torch_concepts.nn.BeliefPropagation`,
+    :class:`~torch_concepts.nn.PgmpyVariableElimination`) a tensor in the query
+    is a **target**: the value ``q`` whose probability ``P(Q=q | E)`` the engine
+    reports in ``out.probabilities``. This
+    function turns those values into the same per-member layout as the evidence,
+    so the engine can read a marginal at the target (BP) or clamp the target
+    next to the evidence (VE).
+
+    In order, it:
+
+    1. Returns ``None`` unless *every* query entry carries a tensor. 
+       In a mixed query (``{"a": t, "b": None}``) the given values 
+       are ignored, unchecked, and ``out.probabilities`` stays ``None``.
+    2. Encodes the values with ``engine.member_evidence``, exactly as evidence
+       is encoded: a variable, a plate and a single member all become one
+       ``(*leading, width)`` block per member.
+    3. Raises if a target member is also observed in ``member_blocks``: a
+       variable is either queried or observed, not both.
+    4. Raises if a target member is in no factor: the model gives it no
+       distribution to take a probability from.
+    5. Raises if a target is not a discrete state: a binary member (two
+       states, size 1) needs a 0/1 column, a categorical one a one-hot row. A
+       continuous variable has no states and fails in
+       :func:`enumerable_cardinality`.
+    """
+    if not query or any(v is None for v in query.values()):
+        return None
+    targets = engine.member_evidence(query, dtype)
+    observed = sorted(targets.keys() & member_blocks.keys())
+    if observed:
+        raise ValueError(
+            f"{engine.name}: variables {observed} appear in both query and "
+            "evidence; a variable is either queried or observed, not both."
+        )
+    for member, t in targets.items():
+        if not model.factor_names_of(member):
+            raise ValueError(
+                f"{engine.name}: query variable {member!r} is in no factor, so the "
+                "model assigns it no distribution."
+            )
+        variable = model.variables[member]
+        # A binary member is one 0/1 column, a categorical one a one-hot row.
+        binary = enumerable_cardinality(variable) == 2 and variable.size == 1
+        valid = ((t == 0) | (t == 1)).all()
+        if not binary:
+            valid = valid & (t.sum(-1) == 1).all()
+        if not valid:
+            raise ValueError(
+                f"{engine.name}: query target for {member!r} must be "
+                + ("0 or 1." if binary else "one-hot.")
+            )
+    return targets
+
+
 def make_temperature_schedule(
     initial_temperature: float,
     annealing: Union[str, Callable[[int], float]],
@@ -274,11 +329,8 @@ def make_temperature_schedule(
     ``T0 * exp(-rate * step)``), ``'linear'`` (decays as ``T0 - rate * step``),
     or a user-supplied callable.
 
-    Both decays are clamped below at ``final_temperature``, so the schedule
-    reaches a floor and stays there rather than sliding towards zero: a relaxed
-    sample is only useful while its gradient is, and a temperature that keeps
-    shrinking eventually makes every draw a one-hot with a vanishing gradient.
-    Around ``0.1`` a Concrete draw already puts ~94% of its mass on one state.
+    Both decays are clamped below at ``final_temperature``. As the temperature
+    approaches zero, a relaxed sample becomes one-hot and its gradient vanishes.
     A user-supplied callable is returned untouched and is responsible for its
     own floor.
     """
@@ -302,8 +354,8 @@ def make_temperature_schedule(
 
 
 #: Hard counterpart of each relaxed family. The estimators draw *exact*
-#: samples so that equality matching works, even from a variable declared with
-#: a Concrete/relaxed family for gradient flow.
+#: samples so that equality matching works, even from a CPD given a
+#: Concrete/relaxed family for gradient flow.
 EXACT_FAMILY: Dict[type, type] = {
     dist.RelaxedBernoulli: dist.Bernoulli,
     dist.RelaxedOneHotCategorical: dist.OneHotCategorical,
@@ -320,6 +372,17 @@ else:
     EXACT_FAMILY[_pyro_dist.RelaxedOneHotCategoricalStraightThrough] = dist.OneHotCategorical
 
 
+def require_exact_families(pgm, engine: str) -> None:
+    """Raise if a CPD of ``pgm`` has a relaxed family: its density is not a probability."""
+    relaxed = [name for name, factor in pgm.factors.items()
+               if getattr(factor, "distribution", None) in EXACT_FAMILY]
+    if relaxed:
+        raise ValueError(
+            f"{engine} does not support relaxed distributions, found in the CPDs of "
+            f"{relaxed}. Use Bernoulli or OneHotCategorical instead."
+        )
+
+
 def build_in_member_layout(
     variable: Variable,
     spec,
@@ -330,9 +393,7 @@ def build_in_member_layout(
 
     Parameters are reshaped to ``(*leading, n_members, *member_shape)``, so the
     family sees **one member per batch row**: ``k`` members of ``m`` classes are
-    ``k`` independent categoricals rather than one distribution over ``k*m``
-    classes, and that now falls out of the layout instead of needing a fold,
-    build, wrap and reshape-back round trip.
+    ``k`` independent categoricals over ``m`` classes each.
 
     The member axis and the member's own event are then reinterpreted as the
     event, leaving ``batch_shape == (*leading,)`` — what a ``pyro.plate`` over
@@ -347,27 +408,27 @@ def build_in_member_layout(
 
 
 def build_distribution(
-    variable: Variable,
+    cpd: ParametricCPD,
     params: Dict[str, torch.Tensor],
     family: Optional[type] = None,
 ) -> dist.Distribution:
-    """Build the exact distribution declared by ``variable``.
+    """Build the exact distribution of ``cpd``'s variable, given ``params``.
 
     ``family`` overrides which distribution class is built — how an estimator
-    asks for a *hard* draw from a variable declared with a relaxed family (see
-    :data:`EXACT_FAMILY`). ``variable.dist_kwargs`` (a Concrete family's
-    temperature) belongs to the declared family, so it is dropped when the
+    asks for a *hard* draw from a CPD with a relaxed family (see
+    :data:`EXACT_FAMILY`). ``cpd.dist_kwargs`` (a Concrete family's
+    temperature) belongs to the CPD's own family, so it is dropped when the
     family is overridden.
 
     The result always has ``batch_shape == (*leading,)`` and
     ``event_shape == (n_members, *member_shape)``, so ``log_prob`` returns one
     score per leading element and a draw comes back in the member layout.
     """
-    D = family if family is not None else variable.distribution
-    dist_kwargs = {} if family is not None else variable.dist_kwargs
-    spec = spec_for(D, f"Variable {variable.name!r}")
+    D = family if family is not None else cpd.distribution
+    dist_kwargs = {} if family is not None else cpd.dist_kwargs
+    spec = spec_for(D, f"Variable {cpd.variable.name!r}")
     return build_in_member_layout(
-        variable, spec, params, lambda p: D(**p, **dist_kwargs)
+        cpd.variable, spec, params, lambda p: D(**p, **dist_kwargs)
     )
 
 
@@ -396,10 +457,11 @@ class _MemberSlice(nn.Module):
 def unpack_plates(pgm: ProbabilisticModel) -> ProbabilisticModel:
     """A copy of ``pgm`` with one ordinary variable per plate member.
 
-    For an engine that has no reason to know what a plate is — belief
-    propagation, say — this removes the concept entirely: every variable has one
-    member, so every factor scope entry is a single variable. Returns ``pgm``
-    itself when it holds no plate.
+    Used by the engines that enumerate one variable at a time, such as belief
+    propagation: in the copy every variable has one member. Returns ``pgm``
+    itself when it holds no plate. The copy of a subclass of
+    ``BayesianNetwork``, such as a ``DynamicBayesianNetwork``, is a plain
+    ``BayesianNetwork``.
 
     A plate's CPD becomes ``k`` CPDs, one per member, sharing the plate's head
     through :class:`_MemberSlice`. That is exact: a plate's members are
@@ -419,8 +481,8 @@ def unpack_plates(pgm: ProbabilisticModel) -> ProbabilisticModel:
         module ties its whole scope together, so those members are not
         separable; declare them as individual variables instead.
     """
-    from ..factors.cpd import ParametricCPD
     from ..factors.potential import ParametricPotential
+    from ..graph.bayesian_network import BayesianNetwork
 
     if not any(v.is_plate for v in pgm.variables.values()):
         return pgm
@@ -479,6 +541,8 @@ def unpack_plates(pgm: ProbabilisticModel) -> ProbabilisticModel:
                     parents=parents,
                     aggregate=factor._aggregate_arg,
                     trunk=factor.trunk,
+                    distribution=factor.distribution,
+                    dist_kwargs=factor.dist_kwargs,
                 )
             )
             continue
@@ -496,6 +560,10 @@ def unpack_plates(pgm: ProbabilisticModel) -> ProbabilisticModel:
                 parents=parents,
                 aggregate=factor._aggregate_arg,
                 trunk=factor.trunk,
+                distribution=factor.distribution,
+                dist_kwargs=factor.dist_kwargs,
             ))
 
-    return type(pgm)(variables=list(by_name.values()), factors=factors)
+    # A subclass, such as DynamicBayesianNetwork, may take other arguments: rebuild the base class.
+    cls = BayesianNetwork if isinstance(pgm, BayesianNetwork) else type(pgm)
+    return cls(variables=list(by_name.values()), factors=factors)

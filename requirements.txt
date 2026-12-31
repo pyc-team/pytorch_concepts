@@ -9,5 +9,5 @@ pytorch-lightning
 networkx
 sympy
 sympytorch
-pyro-ppl
+pyro-ppl>=1.9.3  # older versions cannot be imported on torch 2.16
 tqdm

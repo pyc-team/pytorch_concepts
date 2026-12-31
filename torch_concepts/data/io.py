@@ -11,7 +11,7 @@ import urllib.request
 import urllib.error
 import zipfile
 import logging
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 from tqdm import tqdm
 
@@ -31,6 +31,11 @@ def extract_zip(path: str, folder: str):
         f.extractall(folder)
 
 
+# Refuse archive members that would land outside the destination (CVE-2007-4559);
+# the filter is missing from older Python versions.
+TAR_FILTER = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
+
+
 def extract_tar(path: str, folder: str, verbose: bool = True):
     """
     Extract a tar (or tar.gz) archive to a specific folder.
@@ -45,7 +50,7 @@ def extract_tar(path: str, folder: str, verbose: bool = True):
         for member in tqdm(iterable=tar.getmembers(),
                            total=len(tar.getmembers()),
                            disable=not verbose):
-            tar.extract(member=member, path=folder)
+            tar.extract(member=member, path=folder, **TAR_FILTER)
 
 
 def save_pickle(obj: Any, filename: str) -> str:
@@ -97,7 +102,7 @@ class DownloadProgressBar(tqdm):
         Args:
             b: Number of blocks transferred so far (default: 1).
             bsize: Size of each block in bytes (default: 1).
-            tsize: Total size in blocks (default: None).
+            tsize: Total size in bytes (default: None).
         """
         if tsize is not None:
             self.total = tsize
@@ -107,14 +112,19 @@ class DownloadProgressBar(tqdm):
 def download_url(url: str,
                     folder: str,
                     filename: Optional[str] = None,
+                    headers: Optional[Mapping[str, str]] = None,
                     verbose: bool = True):
     r"""Downloads the content of an URL to a specific folder.
+
+    If the file already exists, it is not downloaded again. Returns the path of
+    the file.
 
     Args:
         url (string): The url.
         folder (string): The folder.
         filename (string, optional): The filename. If :obj:`None`, inferred from
             url.
+        headers (mapping, optional): HTTP headers sent with the request.
         verbose (bool, optional): If :obj:`False`, will not show progress bars.
             (default: :obj:`True`)
     """
@@ -130,13 +140,29 @@ def download_url(url: str,
 
     os.makedirs(folder, exist_ok=True)
 
-    # From https://stackoverflow.com/a/53877507
-    with DownloadProgressBar(unit='B',
-                             unit_scale=True,
-                             miniters=1,
-                             desc=url.split('/')[-1],
-                             disable=not verbose) as t:
-        urllib.request.urlretrieve(url, filename=path, reporthook=t.update_to)
+    # Written under another name until complete, so that an incomplete file is
+    # never used as the downloaded one.
+    partial = path + ".part"
+    request = urllib.request.Request(url, headers=dict(headers or {}))
+    with urllib.request.urlopen(request) as response:
+        total = response.headers.get("Content-Length")
+        with DownloadProgressBar(
+            total=int(total) if total is not None else None,
+            unit='B',
+            unit_scale=True,
+            miniters=1,
+            desc=url.split('/')[-1],
+            disable=not verbose,
+        ) as progress:
+            with open(partial, "wb") as file:
+                while chunk := response.read(1024 * 1024):
+                    file.write(chunk)
+                    progress.update(len(chunk))
+    if total is not None and os.path.getsize(partial) != int(total):
+        size = os.path.getsize(partial)
+        os.remove(partial)
+        raise IOError(f"Download of {url} stopped after {size} of {total} bytes.")
+    os.replace(partial, path)
     return path
 
 
@@ -155,32 +181,40 @@ def wget_available() -> bool:
     return _shutil.which("wget") is not None
 
 
-def download_url_wget(url: str, dest: str) -> None:
-    """Download *url* to *dest*.
+def download_url_wget(
+    url: str,
+    dest: str,
+    headers: Optional[Mapping[str, str]] = None,
+) -> None:
+    """Download *url* to *dest*, resuming a partial download.
 
-    Uses ``wget --continue`` when available (handles large files and
-    network interruptions much better than urllib).  Falls back to a
-    pure-Python streaming download with ``Range`` resume support.
+    Uses ``wget --continue`` when available, and otherwise ``urllib`` with a
+    ``Range`` request. ``headers`` are sent in both cases.
     """
     if wget_available():
         import subprocess
         print(f"\nDownloading {os.path.basename(dest)} via wget ...")
-        subprocess.run(
-            [
-                "wget",
-                "--continue",          # resume partial downloads
-                "--tries=10",          # retry up to 10 times on error
-                "--retry-connrefused",
-                "--waitretry=5",       # wait 5 s between retries
-                "--show-progress",
-                "-O", dest,
-                url,
-            ],
-            check=True,
-        )
+        command = [
+            "wget",
+            "--continue",          # resume partial downloads
+            "--tries=10",          # retry up to 10 times on error
+            "--retry-connrefused",
+            "--waitretry=5",       # wait 5 s between retries
+            "--show-progress",
+        ]
+        for name, value in (headers or {}).items():
+            if name.lower() == "user-agent":
+                command.extend(["--user-agent", value])
+            else:
+                command.extend(["--header", f"{name}: {value}"])
+        command.extend(["-O", dest, url])
+        subprocess.run(command, check=True)
     else:
         downloaded = os.path.getsize(dest) if os.path.exists(dest) else 0
-        req = urllib.request.Request(url, headers={"Range": f"bytes={downloaded}-"})
+        req = urllib.request.Request(
+            url,
+            headers={**(headers or {}), "Range": f"bytes={downloaded}-"},
+        )
         try:
             r = urllib.request.urlopen(req)
         except urllib.error.HTTPError as e:
@@ -189,12 +223,16 @@ def download_url_wget(url: str, dest: str) -> None:
                 return
             raise
         with r:
+            if r.status != 206:  # the server ignored the Range and sends it all
+                downloaded = 0
             total = downloaded + int(r.headers.get("Content-Length", 0))
             print(f"\nDownloading {os.path.basename(dest)} ({total / 1e9:.2f} GB)")
-            with open(dest, "ab") as f:
+            with open(dest, "ab" if downloaded else "wb") as f:
                 while chunk := r.read(1024 * 1024):
                     f.write(chunk)
                     downloaded += len(chunk)
+                    if not total:  # size unknown
+                        continue
                     pct = downloaded / total * 100
                     bar = "█" * int(pct // 2) + "░" * (50 - int(pct // 2))
                     print(f"\r  [{bar}] {pct:.1f}%  {downloaded/1e9:.2f}/{total/1e9:.2f} GB", end="")

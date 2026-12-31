@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import ChainMap
 from typing import Dict, List, Optional
 
 import torch
@@ -47,14 +46,7 @@ class PyroBaseInference(BaseInference):
     def _flatten_multidim_events(
         self, per_variable: Dict[str, Dict[str, torch.Tensor]]
     ) -> Dict[str, Dict[str, torch.Tensor]]:
-        """Report a multi-dimensional event as one flat row, as this backend always has.
-
-        The torch engines keep a parameter's own rank (an ``(n_states, emb)``
-        embedding stays a matrix); the Pyro engines have always flattened it onto
-        the annotated axis instead. Keeping that difference here rather than at
-        the distribution boundary means the member layout still reaches Pyro,
-        which is what makes a categorical plate ``k`` independent draws.
-        """
+        """Flatten the parameters of a multi-dimensional event onto the last axis."""
         out: Dict[str, Dict[str, torch.Tensor]] = {}
         for name, params in per_variable.items():
             var = self.pgm.variables.get(name)
@@ -78,6 +70,7 @@ class PyroBaseInference(BaseInference):
         layer_kwargs: Dict[str, Dict] = {},
         member_evidence: Dict[str, Dict[str, torch.Tensor]] = {},
         teacher_forced: Dict[str, torch.Tensor] = {},
+        member_forced: Dict[str, Dict[str, torch.Tensor]] = {},
     ) -> Dict[str, torch.Tensor]:
         """Pyro stochastic function for the generative model.
 
@@ -99,7 +92,8 @@ class PyroBaseInference(BaseInference):
         is a **latent** site — there is nothing to pass as ``obs=`` when only
         some rows will take the ground truth — and the blend happens after the
         draw. The caller supplies it only when ``p_int < 1``; at ``p_int == 1``
-        every site keeps the plain ``obs=`` path.
+        every site keeps the plain ``obs=`` path. ``member_forced`` does the same
+        for single plate members.
         """
         pyro, _, _ = _import_pyro()
         pgm = self.pgm
@@ -123,10 +117,8 @@ class PyroBaseInference(BaseInference):
                     if cpd.is_root:
                         params = cpd.root_params(B)
                     else:
-                        # cache (sampled/observed values) wins over raw data; the
-                        # CPD resolves member-handle parents from the plate value.
-                        # ChainMap avoids an O(#variables) dict copy per site.
-                        params = cpd(parent_values=ChainMap(cache, data), **layer_kwargs.get(var.name, {}))
+                        # All the parents are in ``cache``, already forced.
+                        params = cpd(parent_values=cache, **layer_kwargs.get(var.name, {}))
 
                     # A stochastically-forced variable must be *sampled* — only
                     # some rows will take the ground truth — so it never becomes
@@ -135,17 +127,20 @@ class PyroBaseInference(BaseInference):
                     obs = None if gt is not None else data.get(var.name, None)
                     if obs is not None:
                         # Match the observation to the distribution's event.
-                        obs = var.to_member(obs)
+                        obs = var.from_event(obs)
                     d = (
-                        build_distribution(var, params)
+                        build_distribution(cpd, params)
                         if obs is not None
-                        else build_relaxed_pyro_distribution(var, params, temperature)
+                        else build_relaxed_pyro_distribution(cpd, params, temperature)
                     )
                     sample = pyro.sample(var.name, d, obs=obs)
                     if gt is not None:
                         sample = teacher_force(
-                            sample, var.to_member(gt), self.p_int, 1, var.name,
+                            sample, var.from_event(gt), self.p_int, 1, var.name,
                         )
+                    if var.name in member_forced:
+                        forced = cpd.clamp_members(sample, member_forced[var.name])
+                        sample = teacher_force(sample, forced, self.p_int, 1, var.name)
                     # The realisation is already in the member layout the cache
                     # holds. Partial-plate evidence is forced on here.
                     cache[var.name] = cpd.clamp_members(
@@ -192,5 +187,5 @@ class PyroBaseInference(BaseInference):
                     # The CPD resolves member-handle parents from ``data``.
                     params = cpd(parent_values=data, **layer_kwargs.get(name, {}))
 
-                q = build_relaxed_pyro_distribution(cpd.variable, params, temperature)
+                q = build_relaxed_pyro_distribution(cpd, params, temperature)
                 pyro.sample(name, q)

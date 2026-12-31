@@ -1,13 +1,14 @@
 Concept Generation
 ==================
 
-Concept generation in PyC is built around a simple idea:
+Concept generation provides concepts and their values for datasets without concept
+annotations. It consists of two steps:
 
-1. **Discover which concepts are useful** for the task.
-2. **Assign those concepts to the samples** in the dataset.
+1. **Generate the concepts** that are useful for the task.
+2. **Annotate the samples** of the dataset with these concepts.
 
-Label-free concept bottleneck models (Oikarinen et al., ICLR 2023)
-and LaBo (Yang et al., CVPR 2023) fall under this category: a language model proposes the concepts, and a
+For example, in label-free concept bottleneck models (Oikarinen et al., ICLR 2023)
+and in LaBo (Yang et al., CVPR 2023), a language model proposes the concepts, and a
 vision-language model such as CLIP scores every image against them.
 
 .. code-block:: text
@@ -47,13 +48,9 @@ vision-language model such as CLIP scores every image against them.
                                                    ↓
                                      (dict[str, AnnotatedTensor])
 
-The pipeline is modular: each step can be replaced or configured independently.
-For example, one component may propose concepts, another may remove unsuitable
-ones, another may score how strongly each concept applies to each sample, and
-optional post-processing stages can refine those scores.
-
-The :class:`~torch_concepts.data.generation.ConceptGenerationPipeline`
-orchestrates these steps.
+The :class:`~torch_concepts.data.generation.ConceptGenerationPipeline` runs these
+steps. Each component can be replaced or configured independently, and the filters,
+the calibrator, and the aggregator are optional.
 
 Pipeline steps
 --------------
@@ -61,9 +58,9 @@ Pipeline steps
 .. dropdown:: 1. Generate concepts
    :icon: light-bulb
 
-   Each :class:`~torch_concepts.data.generation.Generator` produces a concept
-   vocabulary from the available context. The dataset need not have any
-   existing concepts: an LLM can propose them from a prompt describing the task.
+   Each :class:`~torch_concepts.data.generation.Generator` returns a set of
+   concepts, called a vocabulary. The dataset does not need any existing concepts.
+   For example, an LLM can propose them from a prompt describing the task.
 
    .. code-block:: python
 
@@ -133,7 +130,7 @@ Pipeline steps
       :widths: 15 60 25
 
       * - Mode
-        - Annotation jobs
+        - Annotations
         - Outputs
       * - ``merged``
         - A1 and A2 each score ``[red, round, striped]``.
@@ -167,6 +164,12 @@ Pipeline steps
 
       annotator = CLIPAnnotator(model_name="openai/clip-vit-base-patch32", batch_size=64)
 
+   For chest radiographs,
+   :class:`~torch_concepts.data.generation.annotators.CXRCLIPAnnotator` scores
+   with CXR-CLIP, pretrained on chest X-rays and their reports, from a checkpoint
+   downloaded by hand (see the
+   :doc:`pneumothorax example </auto_examples/data/07_pneumothorax>`).
+
    See :doc:`Annotations and tensors </modules/low_level_api>`.
 
 
@@ -183,8 +186,8 @@ Pipeline steps
    A :class:`~torch_concepts.data.generation.FilterAnnotator` must preserve
    tensor shape and concept metadata.
 
-   ``ThresholdAnnotationFilter(threshold=0.2)`` sets scores below 0.2 to zero;
-   it does not remove concepts or turn the remaining scores into ones.
+   ``ThresholdAnnotationFilter(threshold=0.2)`` sets scores below 0.2 to zero and
+   leaves the other scores unchanged.
 
    .. code-block:: python
 
@@ -250,7 +253,7 @@ Pipeline steps
           return AnnotatedTensor(
               torch.stack([value.tensor for value in values]).mean(dim=0),
               values[0].annotations,
-              axis=1,
+              axis=-1,
           )
 
 
@@ -271,13 +274,13 @@ Pipeline steps
       concepts = Annotations(labels=["round", "striped"], cardinalities=[1, 1])
       outputs = {
           "CLIPAnnotator": AnnotatedTensor(
-              torch.tensor([[0.8, 0.2], [0.4, 0.6]]), concepts, axis=1,
+              torch.tensor([[0.8, 0.2], [0.4, 0.6]]), concepts, axis=-1,
           ),
           "CLIPAnnotator_1": AnnotatedTensor(
-              torch.tensor([[0.6, 0.4], [0.2, 0.8]]), concepts, axis=1,
+              torch.tensor([[0.6, 0.4], [0.2, 0.8]]), concepts, axis=-1,
           ),
           "aggregated": AnnotatedTensor(
-              torch.tensor([[0.7, 0.3], [0.3, 0.7]]), concepts, axis=1,
+              torch.tensor([[0.7, 0.3], [0.3, 0.7]]), concepts, axis=-1,
           ),
       }
 
@@ -286,8 +289,8 @@ Pipeline steps
    Names depend on the routing mode and configured component names. Named
    annotation targets also prefix the corresponding output keys.
 
-   See :doc:`concept generation API </modules/generation_api>` for the complete
-   naming rules.
+   See :class:`~torch_concepts.data.generation.ConceptGenerationPipeline` for the
+   complete naming rules.
 
 Complete example
 ----------------
@@ -337,13 +340,12 @@ Complete example
       # ['CLIPAnnotator', 'CLIPAnnotator_1', 'aggregated']
       print(outputs["aggregated"].annotations.labels)
 
-   ``class_names`` gives the LLM task context, not the desired concept names.
-   This string prompt reads no samples. To supply samples, use a callable prompt;
-   the dataset is passed at generation time, not to the generator constructor.
-   CLIP's default input getter handles ConceptDataset's ``inputs["x"]`` images.
+   ``class_names`` contains the names of the task classes, which are inserted in the
+   prompt. A string prompt does not use the samples of the dataset. To include them,
+   pass a callable prompt, which receives the dataset.
 
-   To annotate named subsets instead, reuse the pipeline as follows. This makes
-   another generation call and shares its vocabulary across both subsets:
+   To annotate named subsets instead, reuse the pipeline as follows. This generates
+   new concepts, which are the same for both subsets:
 
    .. code-block:: python
 
@@ -358,8 +360,8 @@ Complete example
 
    **Use the output in ConceptDataset**
 
-   Attach the full-dataset ``outputs`` already computed above and select one source
-   as the learner-facing ``dataset.concepts``:
+   Attach the ``outputs`` computed above to the dataset and select one of them as
+   ``dataset.concepts``, the concept values used for training:
 
    .. code-block:: python
 
@@ -369,15 +371,15 @@ Complete example
       assert dataset.concepts is outputs["aggregated"]
 
    Each attached tensor must follow the dataset's row order and contain one row
-   per sample; split-specific tensors cannot be attached to the full dataset.
+   per sample. Tensors of a single split cannot be attached to the full dataset.
    Alternatively, ``dataset.generate_concepts(pipeline, class_names=class_names,
    use_as_gt=True, generated_gt_name="aggregated")`` generates and attaches in
-   one call. Omit ``generated_gt_name`` when there is only one source.
+   one call. ``generated_gt_name`` can be omitted when there is only one output.
 
    Native values remain in ``dataset.native_concepts``. With ``use_as_gt=False``,
-   they stay selected if present; without native values, generated supervision
-   is selected automatically. Selecting generated supervision does not append
-   native task labels, so include those explicitly if the training task needs them.
+   ``dataset.concepts`` contains the native values if there are any, and the generated
+   ones otherwise. With ``use_as_gt=True``, it contains the generated values only. If
+   the training task needs native labels, add them to the generated values.
 
    See :class:`~torch_concepts.data.base.ConceptDataset` and its
    :meth:`~torch_concepts.data.base.ConceptDataset.generate_concepts` method for

@@ -28,6 +28,7 @@ Generators
    :template: generation_class.rst
    :nosignatures:
 
+   FixedConceptGenerator
    LLMConceptGenerator
    LiteLLMBackend
 
@@ -42,6 +43,8 @@ Annotators
    :nosignatures:
 
    CLIPAnnotator
+   CXRCLIPAnnotator
+   RandomAnnotator
 
 Calibrators
 -----------

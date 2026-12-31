@@ -53,7 +53,7 @@ graph = dataset.graph
 nodes = graph.topological_sort()
 data = {n: dataset.concepts[[n]].tensor.float() for n in nodes}
 
-variables = {n: ConceptVariable(n, distribution=Bernoulli) for n in nodes}
+variables = {n: ConceptVariable(n, type="binary") for n in nodes}
 factors = []
 for n in nodes:
     parents = graph.get_predecessors(n)
@@ -67,6 +67,7 @@ for n in nodes:
         layer = LearnablePrior(1)
     cpd = ParametricCPD(
         variables[n],
+        Bernoulli,
         parents=[variables[p] for p in parents],
         parametrization={"logits": layer},
     )

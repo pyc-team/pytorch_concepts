@@ -9,7 +9,6 @@ from typing import Callable, Dict, List, Optional, Tuple, Union
 import torch
 import torch.nn as nn
 
-from ..distributions import spec_for
 from ..factors.factor import _module_input_names
 from ..graph.probabilistic_model import ProbabilisticModel
 from ..variable import Variable
@@ -41,47 +40,50 @@ def _cache_put(cache: dict, key: tuple, value):
 class BaseInference(nn.Module):
     """Abstract base class for all inference engines.
 
-    The engine *wraps* a :class:`ProbabilisticModel` by holding a reference
-    to it (``self.pgm = pgm``). 
+    An engine answers queries on a :class:`ProbabilisticModel`, held by
+    reference as ``self.pgm``. Each subclass implements a ``query`` method, and
+    calling the engine calls it.
 
-    Backend-specific subclasses (e.g., ``PyroBaseInference`` or ``TorchBaseInference``)
-    layer engine-specific machinery on top.
+    - ``query`` is a list of names, or a dict from names to tensors or ``None``.
+      A tensor is the teacher-forcing target of its variable for the forward
+      engines and :class:`VariationalInference` (see ``p_int``). For the other
+      engines it is the value whose probability given the evidence is returned.
+    - ``evidence`` is a dict from names to observed values. The forward engines
+      (subclasses of :class:`ForwardInference`) read it as an intervention: an
+      observed variable affects only its descendants. The other engines
+      condition on it; for evidence on a single plate member, see each engine.
 
-    ``query`` and ``evidence`` are attribute-style containers keyed by PGM
-    variable name. ``__call__`` delegates to :meth:`query`.
+    A name is that of a variable, a plate or a plate member. The result is an
+    :class:`InferenceOutput`.
 
     Parameters
     ----------
     pgm : ProbabilisticModel
-        The model to run inference on. Held **by reference** — because
-        ``nn.Module.__setattr__`` registers it as a submodule, the engine shares
-        parameters with the model rather than copying them, so one optimizer
-        over ``pgm.parameters()`` trains the graph however many engines wrap it.
+        The model to run inference on. It is held **by reference**: the engine
+        shares its parameters, so one optimizer over ``pgm.parameters()`` trains
+        the graph for all the engines on it.
     initial_temperature, annealing, annealing_rate, final_temperature
         Schedule for the relaxed-discrete distributions' temperature; see
         :func:`~torch_concepts.nn.modules.mid.inference.utils.make_temperature_schedule`.
-        Lives here rather than per-engine: annealing is a property of the run,
-        not of a backend, and a training loop should be able to advance it
-        without knowing which engine it holds (see :meth:`temperature_step`).
-        Engines that never sample keep it and never read it.
+        A training loop advances it with :meth:`temperature_step`. Engines that
+        draw no relaxed samples never read it.
     p_int : float, default 0.0
-        Teacher-forcing rate, applied to any variable the **query** supplies a
-        value for: each leading (batch-like) element independently takes the
+        Teacher-forcing rate, for the variables whose target is given in the
+        **query**: each leading (batch-like) element independently takes the
         ground truth with probability ``p_int`` and the engine's own realisation
         otherwise (see
         :func:`~torch_concepts.nn.modules.mid.inference.utils.teacher_force`).
-        ``1.0`` always forces, ``0.0`` never does, and a value in between is
-        CEM's **RandInt**: it trains a downstream consumer — a concept
-        bottleneck's mixture, say — to cope with concept values the model did
-        not itself predict, which is what an intervention feeds it.
+        ``1.0`` always forces and ``0.0`` never does. A value in between gives
+        the random interventions (**RandInt**) of concept embedding models,
+        which prepare the layers after the concepts for interventions at test
+        time.
 
-        Here rather than per-backend for the same reason as the temperature: it
-        is a property of the run. Set it on the *train* engine only, leaving
-        evaluation at ``0.0`` so metrics measure the model unaided.
+        Set it on the *train* engine only, leaving evaluation at ``0.0`` so
+        metrics measure the model unaided.
 
-        The draw is per variable, so granularity follows the graph's layout: with
-        one variable per concept (``plate=False``) it is per-sample per-concept,
-        which is RandInt proper; a plate is forced or not as a whole.
+        The draw is per variable. With one variable per concept
+        (``plate=False``) it is per sample and per concept, as in RandInt; the
+        members of a plate that have a target are forced together.
 
     Warns
     -----
@@ -133,6 +135,8 @@ class BaseInference(nn.Module):
         # Bounded FIFO at ``QUERY_CACHE_SIZE`` — see ``_cache_put``.
         self._label_cache: Dict[tuple, List[Tuple[List[str], Variable]]] = {}
         self._annotations_cache: Dict[tuple, Annotations] = {}
+        # Per query/evidence name: (last annotation read by name, its column selector).
+        self._read_by_name: Dict[str, tuple] = {}
 
         # Factor-based (not variable-keyed): a ProbabilisticModel keys factors by
         # factor name, and undirected potentials have no ``is_root``. Only root CPDs
@@ -157,11 +161,10 @@ class BaseInference(nn.Module):
             )
 
     def clear_cache(self) -> None:
-        """Drop both query caches.
+        """Drop the labels and annotations cached for past queries.
 
-        They are pure memoisation of model structure, so clearing only costs
-        the next query its rebuild. Use it after mutating the PGM, or to free
-        the entries a long run of one-off query signatures left behind.
+        The next queries build them again. Use it to free the entries that many
+        different queries left behind.
         """
         self._label_cache.clear()
         self._annotations_cache.clear()
@@ -169,9 +172,6 @@ class BaseInference(nn.Module):
     # ------------------------------------------------------------------
     # Relaxation temperature
     # ------------------------------------------------------------------
-    # Shared by every engine, because every engine that realises a discrete
-    # variable relaxes it, and the schedule is a property of the *run* rather
-    # than of any one backend. Engines that never sample simply never read it.
 
     @property
     def temperature(self) -> torch.Tensor:
@@ -181,14 +181,12 @@ class BaseInference(nn.Module):
     def temperature_step(self) -> None:
         """Advance the schedule by one training step.
 
-        A no-op outside training, so evaluation reads the temperature training
-        reached rather than annealing past it — a model tested at a relaxation
-        it never trained at samples codes its decoder has never seen.
+        It does nothing in evaluation mode, so a model is evaluated at the
+        temperature that training reached.
 
-        Updates the buffer **in place**, so callers must not run this between a
-        forward pass and its ``backward``: the temperature is part of the graph
-        autograd is about to walk. Once per optimiser step, after backward, is
-        the contract (see
+        Call it once per optimiser step, after ``backward``. It updates the
+        temperature **in place**, so it must not run between a forward pass and
+        its ``backward`` (see
         :meth:`~torch_concepts.nn.modules.high.base.learner.BaseLearner.on_train_batch_end`).
         """
         if not self.training:
@@ -342,16 +340,39 @@ class BaseInference(nn.Module):
             probabilities=restore(out.probabilities, leading),
         )
 
+    def _by_name(self, name: str, value):
+        """``value`` as a plain tensor for ``name``. An :class:`AnnotatedTensor` is read
+        by name: a variable's members in member order, or one member. A plain tensor is
+        returned as it is, read by position.
+
+        The names are resolved once per annotation: a later call with the same annotation,
+        or with one describing the same concepts, reuses the column selector."""
+        if not isinstance(value, AnnotatedTensor):
+            return value
+        ann, cached = value.annotations, self._read_by_name.get(name)
+        # The columns depend only on the labels and cardinalities, compared in C.
+        if cached is not None and (cached[0] is ann or (
+                cached[0].label_key == ann.label_key and list(cached[0].cardinalities) == list(ann.cardinalities))):
+            selector = cached[1]
+        else:
+            var = self.pgm.resolve(name)
+            selector = ann.resolve(tuple(var.members) if name == var.name else (name,))[0]
+        self._read_by_name[name] = (ann, selector)
+        return value.tensor[(..., selector) if value.axis == -1 else (slice(None), selector)]
+
     def _validate_containers(
         self,
         query: Dict[str, Optional[torch.Tensor]],
         evidence: Dict[str, torch.Tensor],
-    ) -> None:
+    ) -> Tuple[Dict[str, Optional[torch.Tensor]], Dict[str, torch.Tensor]]:
         """Check that:
          - query and evidence keys are valid variable names,
          - evidence does not name both a plate and one of its members,
          - all values are tensors, and
          - leading (batch-like) shapes match.
+
+        Returns ``(query, evidence)`` with every :class:`AnnotatedTensor` value read by
+        name (see :meth:`_by_name`); the containers passed in are left untouched.
         """
 
         all_names = getattr(self.pgm, "queryable_names", None)
@@ -366,6 +387,11 @@ class BaseInference(nn.Module):
 
         # Only after the names are known to be valid, so ``resolve`` cannot KeyError.
         self._reject_plate_and_members(evidence, "evidence")
+
+        # New containers, and only when some value carries names: a plain call pays nothing.
+        if any(isinstance(v, AnnotatedTensor) for v in (*query.values(), *evidence.values())):
+            query = {name: self._by_name(name, val) for name, val in query.items()}
+            evidence = {name: self._by_name(name, val) for name, val in evidence.items()}
 
         for name, val in evidence.items():
             if not isinstance(val, torch.Tensor):
@@ -397,6 +423,7 @@ class BaseInference(nn.Module):
                 f"{self.name}: mismatched leading (batch) dimensions {leadings} "
                 f"for tensors of shape {shapes}."
             )
+        return query, evidence
 
     @staticmethod
     def _normalize_query(
@@ -404,11 +431,28 @@ class BaseInference(nn.Module):
     ) -> Dict[str, Optional[torch.Tensor]]:
         """Normalize query input to a dict mapping variable names to optional tensors.
 
-        This operation is always performed since we can accept also list of varibles.
+        The names of a list are mapped to ``None``.
         """
         if isinstance(query, list):
             return {name: None for name in query}
         return query
+
+    def _split_query(
+        self, query: Dict[str, Optional[torch.Tensor]]
+    ) -> Tuple[Dict[str, torch.Tensor], Dict[str, Dict[str, torch.Tensor]]]:
+        """Split the targets in ``query`` into whole variables and plate members.
+
+        Raises if ``p_int > 0`` and there are no targets, or if both a plate and
+        one of its members have one.
+        """
+        targets = {name: value for name, value in query.items() if value is not None}
+        if not targets and self.p_int > 0.0:
+            raise ValueError(
+                f"{self.name}: p_int={self.p_int} needs ground truth to force, but the query "
+                "holds no target. Pass it as {name: target}, or set p_int=0."
+            )
+        self._reject_plate_and_members(targets, "query")
+        return self._split_evidence(targets)
 
     # Uniform plate routing — the only plate awareness outside the models. Each
     # call is an identity/no-op for ordinary variables, so engines run the same
@@ -446,13 +490,14 @@ class BaseInference(nn.Module):
         blocks: Dict[str, torch.Tensor] = {}
         for name, value in whole.items():
             var = self.pgm.variables[name]
-            observed = var.to_member(value.to(dtype))
+            observed = var.from_event(value.to(dtype))
             for member in var.members:
                 blocks[member] = var.member_of(observed, member)
         for owner_name, members in per_owner.items():
             owner = self.pgm.variables[owner_name]
             for member, value in members.items():
-                blocks[member] = owner.member(member).as_event(value.to(dtype))
+                handle = owner.member(member)
+                blocks[member] = handle.to_event(handle.from_event(value.to(dtype)))
         return blocks
 
     def regroup_members(
@@ -495,7 +540,7 @@ class BaseInference(nn.Module):
         """It returns ``(labels, owning variable)`` chunks for the queried names,
         in order.
 
-        Plate memebers expand to (member labels, plate variable) and
+        Plate members expand to (member labels, plate variable) and
         non-plate variables expand to (variable labels, variable).
 
         A pure function of the query names and the (fixed) model structure, so
@@ -528,8 +573,8 @@ class BaseInference(nn.Module):
 
     @staticmethod
     def _label_type(variable: Variable, width: int) -> str:
-        """Concept type of one label, inferred from its owning variable and the label's width."""
-        if not spec_for(variable.distribution).is_discrete:
+        """Concept type of one label, from its owning variable and the label's width."""
+        if variable.type == "continuous":
             return "continuous"
         return "binary" if width == 1 else "categorical"
 
