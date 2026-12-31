@@ -96,7 +96,8 @@ class MNISTAdditionDataset(ConceptDataset):
     """Pairs of MNIST digits side by side, with their sum as the task.
 
     Image ``i`` of the ``N`` MNIST images is paired with image ``N - 1 - i``, and
-    the two are concatenated horizontally into a ``(1, 28, 56)`` image.
+    the two are concatenated horizontally into a ``(1, 28, 56)`` image. Each image
+    is used once, so there are ``N // 2`` samples.
 
     Concepts:
         ``first_digit``, ``second_digit``: 10-way categorical, the two digits.
@@ -128,16 +129,17 @@ class MNISTAdditionDataset(ConceptDataset):
     ):
         self.root = root or default_root('mnist')
         images, digits = load_mnist(self.root, train)
-        # Pair image i with image N - 1 - i.
-        first, second = images, images.flip(0)
-        first_digit, second_digit = digits, digits.flip(0)
+        # Pair image i with image N - 1 - i, using each image once.
+        half = len(images) // 2
+        first, second = images[:half], images.flip(0)[:half]
+        first_digit, second_digit = digits[:half], digits.flip(0)[:half]
 
         labels = ['first_digit', 'second_digit', 'sum']
         graph = pd.DataFrame(0, index=labels, columns=labels)
         graph.loc[['first_digit', 'second_digit'], 'sum'] = 1
 
         super().__init__(
-            input_data=torch.cat([first, second], dim=-1).unsqueeze(1),  # (N, 1, 28, 56)
+            input_data=torch.cat([first, second], dim=-1).unsqueeze(1),  # (N // 2, 1, 28, 56)
             concepts=torch.stack(
                 [first_digit, second_digit, first_digit + second_digit], dim=1
             ),
@@ -213,8 +215,9 @@ class MNISTArithmeticDataset(ConceptDataset):
         self.root = root or default_root('mnist')
         self.label_descriptions = label_descriptions
         images, digits = load_mnist(self.root, train)
-        images, first = images[digits != 0], digits[digits != 0].float()
-        second = first.flip(0)
+        images, digits = images[digits != 0], digits[digits != 0].float()
+        half = len(images) // 2
+        first, second = digits[:half], digits.flip(0)[:half]
         chosen = torch.tensor([OPERATORS.index(op) for op in operators])
         operator = chosen[torch.arange(len(first)) % len(chosen)]   # index into OPERATORS
         results = torch.stack([first + second, first - second, first * second, first / second], 1)
@@ -225,8 +228,8 @@ class MNISTArithmeticDataset(ConceptDataset):
 
         super().__init__(
             input_data=torch.cat(
-                [images, _operator_glyphs()[operator], images.flip(0)], dim=-1
-            ).unsqueeze(1),                                                # (N, 1, 28, 84)
+                [images[:half], _operator_glyphs()[operator], images.flip(0)[:half]], dim=-1
+            ).unsqueeze(1),                                                # (N // 2, 1, 28, 84)
             concepts=torch.stack(
                 [first, second, results.gather(1, operator[:, None]).squeeze(1)], dim=1
             ),

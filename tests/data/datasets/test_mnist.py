@@ -12,16 +12,16 @@ from torch_concepts.data.splitters import RandomSplitter
 
 
 def test_arithmetic_equations(monkeypatch, tmp_path):
-    digits = torch.tensor([0, 1, 2, 3, 4])  # the 0 is dropped: nothing is divided by it
-    monkeypatch.setattr(mnist, "load_mnist", lambda root, train: (torch.rand(5, 28, 28), digits))
+    digits = torch.tensor([0, 1, 2, 3, 4, 2, 1, 3, 4])  # the 0 is dropped: nothing is divided by it
+    monkeypatch.setattr(mnist, "load_mnist", lambda root, train: (torch.rand(9, 28, 28), digits))
     dataset = mnist.MNISTArithmeticDataset(root=str(tmp_path))
-    # 1 + 4, 2 - 3, 3 x 2, 4 / 1
-    assert dataset.concepts.tensor.tolist() == [[1, 4, 5], [2, 3, -1], [3, 2, 6], [4, 1, 4]]
+    # 1 + 4, 2 - 3, 3 x 1, 4 / 2
+    assert dataset.concepts.tensor.tolist() == [[1, 4, 5], [2, 3, -1], [3, 1, 3], [4, 2, 2]]
     x = dataset[0]["inputs"]["x"]
     assert x.shape == dataset.n_features == (3, 84, 84)
     assert x[:, :28].sum() == x[:, -28:].sum() == 0  # padded to a square
     products = mnist.MNISTArithmeticDataset(root=str(tmp_path), operators=["x"])
-    assert products.concepts.tensor[:, 2].tolist() == [4, 6, 6, 4]
+    assert products.concepts.tensor[:, 2].tolist() == [4, 6, 3, 8]
 
 
 # On fake MNIST files ########################################################
@@ -68,9 +68,18 @@ def test_even_odd_and_addition_concepts_describe_their_images(root):
     assert torch.equal(even_odd.input_data[:, 0], images)
     assert torch.equal(_column(even_odd, "digit"), digits)
     assert torch.equal(_column(even_odd, "parity"), (digits % 2 == 0).long())
-    assert torch.equal(addition.input_data[:, 0, :, 28:], images.flip(0))   # image i next to image -i
-    assert torch.equal(_column(addition, "second_digit"), digits.flip(0))
-    assert torch.equal(_column(addition, "sum"), digits + digits.flip(0))
+    half = N // 2
+    assert torch.equal(addition.input_data[:, 0, :, 28:], images.flip(0)[:half])   # image i next to image -i
+    assert torch.equal(_column(addition, "second_digit"), digits.flip(0)[:half])
+    assert torch.equal(_column(addition, "sum"), (digits + digits.flip(0))[:half])
+
+
+@pytest.mark.parametrize("dataset_cls", [mnist.MNISTAdditionDataset, mnist.MNISTArithmeticDataset])
+def test_each_image_is_used_once(dataset_cls, root):
+    """Otherwise two splits could share images."""
+    dataset = dataset_cls(root=root)
+    used = torch.cat([dataset.input_data[..., :28], dataset.input_data[..., -28:]])
+    assert len(used.unique(dim=0)) == 2 * len(dataset)
 
 
 # ColorMNIST
@@ -166,7 +175,7 @@ def test_operator_drawn_between_the_digits_is_the_one_computed(root):
     assert dataset.shape == (len(dataset), 3, 84, 84)
     assert all(torch.isclose(apply[op](a, b), r) for op, a, b, r in zip(drawn, first, second, result))
     images, digits = mnist.load_mnist(root, train=True)
-    assert torch.equal(dataset.input_data[:, 0, :, :28], images[digits != 0])   # the first operand's image
+    assert torch.equal(dataset.input_data[:, 0, :, :28], images[digits != 0][:len(dataset)])   # the first operand's image
 
 
 @pytest.mark.parametrize("operators", [[], ["%"], ["+", "plus"]])
@@ -178,13 +187,13 @@ def test_unknown_operators_are_rejected(operators, root):
 def test_arithmetic_datamodule_tests_on_mnist_test_digits_only(root):
     dm = MNISTArithmeticDataModule(root=root, operators=["+"], val_size=0.25, seed=0)
     dm.setup("fit")
-    n_train = N - N // 10   # the zeros are dropped
+    n_train = (N - N // 10) // 2   # pairs, without the zeros
     train, val, test = (list(s.indices) for s in (dm.trainset, dm.valset, dm.testset))
     test_images, test_digits = mnist.load_mnist(root, train=False)
 
     assert sorted(test) == list(range(n_train, len(dm.dataset)))
     assert sorted(train + val) == list(range(n_train)) and len(val) == n_train // 4
-    assert torch.equal(dm.dataset.input_data[test, 0, :, :28], test_images[test_digits != 0])
+    assert torch.equal(dm.dataset.input_data[test, 0, :, :28], test_images[test_digits != 0][:len(test)])
 
 
 @pytest.mark.parametrize("make", [

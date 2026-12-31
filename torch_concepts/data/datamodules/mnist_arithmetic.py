@@ -16,7 +16,7 @@ class MNISTArithmeticDataModule(ConceptDataModule):
     The equations of MNIST's train digits and of its test digits are appended
     into one dataset, and the default split follows that boundary: validation is
     carved out of the train equations, and the test split holds the test ones,
-    so no digit image is seen both in training and in testing.
+    so no digit image is seen in more than one split.
 
     Parameters
     ----------
