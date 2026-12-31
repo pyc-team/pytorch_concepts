@@ -130,6 +130,7 @@ class CausalDiffusionTextBackbone(nn.Module):
             vocab_size=vocab_size,
         )
 
+        self._vocab_size = vocab_size
         self._out_features = int(config.n_embd)  # hidden dim exposed via property
 
         self._tokenizer = None # lazy-loaded on first access

@@ -240,6 +240,8 @@ class SteerlingConceptEmbeddingMixer(nn.Module):
         Returns:
             Reconstructed latent features with shape ``(*leading, D)``.
         """
+        # In the PGM, the embeddings have an extra leading dimension.
+        embeddings = embeddings.reshape(embeddings.shape[-2:])
         factorize = self.head.factorize
         if factorize:
             coef = embeddings[: self.n_concepts]    # (C, R)
