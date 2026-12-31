@@ -93,7 +93,7 @@ class HyperlinearConceptEmbeddingToConcept(BaseConceptLayer):
         self.hypernet = MLP(
             input_size=in_embeddings,
             hidden_size=hidden_size,
-            output_size=in_concepts,
+            output_size=self.in_concepts_shape,
             activation=activation,
         )
 
@@ -149,4 +149,4 @@ class HyperlinearConceptEmbeddingToConcept(BaseConceptLayer):
             mask: Binary mask of shape (n_concepts,) indicating which concepts to keep.
         """
         self.in_concepts = mask.int().sum().item()
-        self.hypernet[-1] = prune_linear_layer(self.hypernet[-1], mask, dim=1)
+        self.hypernet.readout = prune_linear_layer(self.hypernet.readout, mask, dim=1)
