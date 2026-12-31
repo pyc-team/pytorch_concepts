@@ -71,6 +71,6 @@ pipeline = ConceptGenerationPipeline(
 generated = pipeline(dm.dataset)["CXRCLIPAnnotator"]
 print(f"Generated: {tuple(generated.shape)}")
 
-for index, label in enumerate(generated.annotation.labels):
+for index, label in enumerate(generated.annotations.labels):
     scores = generated.tensor[:, index]
     print(f"  '{label}': mean={scores.mean():.2f}, range={scores.min():.2f}-{scores.max():.2f}")
