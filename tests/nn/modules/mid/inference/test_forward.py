@@ -2,7 +2,7 @@
 
 Covers: construction, basic query, evidence clamping, teacher forcing,
 out.params structure, out.samples in ancestral mode, plate queries,
-required_variables memoization, and parallelize_levels.
+and required_variables memoization.
 """
 import pytest
 import torch
@@ -85,11 +85,6 @@ class TestDeterministicInferenceConstruction:
         m = _make_simple_model()
         eng = DeterministicInference(m, p_int=0.5)
         assert eng.p_int == 0.5
-
-    def test_parallelize_levels_default_false(self):
-        m = _make_simple_model()
-        eng = DeterministicInference(m)
-        assert eng.parallelize_levels is False
 
 
 class TestAncestralSamplingInferenceConstruction:
@@ -481,27 +476,6 @@ class TestRequiredVariablesMemoization:
         eng.query(query=["a"], evidence={})
         eng.query(query=["b"], evidence={})
         assert len(eng._required_cache) == 2
-
-
-# ===========================================================================
-# 8. parallelize_levels
-# ===========================================================================
-
-class TestParallelizeLevels:
-    def test_parallelize_levels_produces_same_shape(self):
-        m = _make_chain_model()
-        eng_seq = DeterministicInference(m, parallelize_levels=False)
-        eng_par = DeterministicInference(m, parallelize_levels=True)
-        B = 3
-        ev = {"x": torch.randn(B, 4)}
-        out_seq = eng_seq.query(query=["b"], evidence=ev)
-        out_par = eng_par.query(query=["b"], evidence=ev)
-        assert out_seq.probs["b"].shape == out_par.probs["b"].shape
-
-    def test_parallelize_levels_flag_stored(self):
-        m = _make_simple_model()
-        eng = DeterministicInference(m, parallelize_levels=True)
-        assert eng.parallelize_levels is True
 
 
 # ===========================================================================

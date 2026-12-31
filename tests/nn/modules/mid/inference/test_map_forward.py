@@ -120,7 +120,6 @@ class TestConstruction:
     def test_repr_shows_only_its_own_knobs(self):
         r = repr(MAPForwardInference(_mixed_model()))
         assert "mode='map'" in r
-        assert "parallelize_levels=False" in r
         # the inherited training knobs are pinned and inert -> not advertised
         assert "annealing" not in r
         assert "p_int" not in r
@@ -328,16 +327,6 @@ class TestDeterminism:
             eng.query(query=["g", "y"], evidence={"x": x}).samples,
             eng.query(query=["g", "y"], evidence={"x": x}).samples,
         )
-
-    def test_parallelize_levels_changes_nothing(self):
-        seed_everything(0)
-        m = _mixed_model()
-        x = torch.randn(5, 4)
-        serial = MAPForwardInference(m).query(query=["y", "n"], evidence={"x": x})
-        parallel = MAPForwardInference(m, parallelize_levels=True).query(
-            query=["y", "n"], evidence={"x": x}
-        )
-        assert torch.equal(serial.samples, parallel.samples)
 
 
 # ===========================================================================

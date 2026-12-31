@@ -43,10 +43,6 @@ class AncestralSamplingInference(ForwardInference):
         Draw a hard sample from each CPD's **exact** family instead of from the
         relaxed surrogate. A relaxed family is replaced by its hard counterpart.
         Not differentiable; defaults to ``False``.
-    parallelize_levels : bool
-        Dispatch the variables of a topological level with ``torch.jit.fork``,
-        which currently gives no speed-up (see
-        :meth:`ForwardInference.predict_level`). Defaults to ``False``.
     """
 
     name = "AncestralSamplingInference"
@@ -57,7 +53,6 @@ class AncestralSamplingInference(ForwardInference):
         pgm: BayesianNetwork,
         p_int: float = 0.0,
         exact: bool = False,
-        parallelize_levels: bool = False,
         **temperature_kwargs,
     ):
         self.exact = bool(exact)
@@ -66,7 +61,6 @@ class AncestralSamplingInference(ForwardInference):
         super().__init__(
             pgm,
             p_int=p_int,
-            parallelize_levels=parallelize_levels,
             **temperature_kwargs,
         )
 

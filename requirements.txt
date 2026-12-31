@@ -1,7 +1,7 @@
 scikit-learn
 scipy
 numpy
-torch>=2.6,<2.16  # pyro-ppl 1.9.2 cannot be imported on torch 2.16 (torch.jit.script removed)
+torch>=2.6
 torchmetrics
 pgmpy
 pandas
@@ -9,5 +9,5 @@ pytorch-lightning
 networkx
 sympy
 sympytorch
-pyro-ppl
+pyro-ppl>=1.9.3  # older versions cannot be imported on torch 2.16
 tqdm

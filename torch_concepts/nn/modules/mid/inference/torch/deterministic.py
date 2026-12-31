@@ -31,10 +31,6 @@ class DeterministicInference(ForwardInference):
     p_int : float
         Teacher-forcing probability used when a query variable has a known
         ground-truth value.  Defaults to ``0.0`` (never teacher-force).
-    parallelize_levels : bool
-        Dispatch the variables of a topological level with ``torch.jit.fork``,
-        which currently gives no speed-up (see
-        :meth:`ForwardInference.predict_level`).  Defaults to ``False``.
     activations : dict, optional
         ``{variable name: callable}`` overriding the default activation that
         maps a ``logits``-parametrized variable to its primary parameter before
@@ -54,7 +50,6 @@ class DeterministicInference(ForwardInference):
             self,
             pgm: BayesianNetwork,
             p_int: float = 0.,
-            parallelize_levels: bool = False,
             activations: Optional[Dict[str, Callable[[torch.Tensor], torch.Tensor]]] = None,
             **temperature_kwargs,
     ):
@@ -63,7 +58,6 @@ class DeterministicInference(ForwardInference):
         super().__init__(
             pgm,
             p_int=p_int,
-            parallelize_levels=parallelize_levels,
             **temperature_kwargs,
         )
         self.activations = dict(activations or {})

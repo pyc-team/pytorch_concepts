@@ -45,10 +45,6 @@ class MAPForwardInference(ForwardInference):
     pgm : BayesianNetwork
         The model to query. Must be directed: the sweep walks ``pgm.levels`` in
         topological order, which only a ``BayesianNetwork`` provides.
-    parallelize_levels : bool, optional
-        Dispatch the variables of one topological level with ``torch.jit.fork``,
-        which currently gives no speed-up (see
-        :meth:`ForwardInference.predict_level`).
 
     Raises
     ------
@@ -77,18 +73,15 @@ class MAPForwardInference(ForwardInference):
     #: below and the inherited temperature schedule is never read.
     is_stochastic = True
 
-    def __init__(self, pgm: BayesianNetwork, parallelize_levels: bool = False, **temperature_kwargs):
+    def __init__(self, pgm: BayesianNetwork, **temperature_kwargs):
         # Teacher forcing has no meaning at test time, so ``p_int`` is pinned to
         # 0. The temperature schedule is accepted and never read.
-        super().__init__(pgm, p_int=0.0, parallelize_levels=parallelize_levels,
-                         **temperature_kwargs)
+        super().__init__(pgm, p_int=0.0, **temperature_kwargs)
 
     def __repr__(self) -> str:
-        # Only this engine's own knobs — the inherited annealing/teacher-forcing
-        # parameters are pinned and inert, so printing them would mislead.
-        return self._format_repr(
-            mode=self.mode, parallelize_levels=self.parallelize_levels
-        )
+        # Only the mode: the inherited annealing and teacher-forcing parameters
+        # have no effect here.
+        return self._format_repr(mode=self.mode)
 
     @property
     def mode(self) -> str:

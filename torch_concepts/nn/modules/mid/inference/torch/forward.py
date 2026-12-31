@@ -59,9 +59,6 @@ class ForwardInference(TorchBaseInference, ABC):
         Decay rate consumed by the built-in ``annealing`` schedules.
     final_temperature : float, optional
         Lower bound of the built-in ``annealing`` schedules.
-    parallelize_levels : bool, optional
-        Dispatch the variables of one topological level with ``torch.jit.fork``.
-        This currently gives no speed-up; see :meth:`predict_level`.
 
     Raises
     ------
@@ -84,7 +81,6 @@ class ForwardInference(TorchBaseInference, ABC):
         annealing: Union[str, Callable[[int], float]] = "constant",
         annealing_rate: float = 0.0,
         final_temperature: float = 1e-6,
-        parallelize_levels: bool = False,
     ):
         super().__init__(
             pgm,
@@ -95,9 +91,6 @@ class ForwardInference(TorchBaseInference, ABC):
             p_int=p_int,
         )
         self._require_directed()
-        # When True, variables in the same topological level (conditionally
-        # independent given the previous levels) go through torch.jit.fork.
-        self.parallelize_levels = bool(parallelize_levels)
         # Memoized required-variable sets, keyed by the (query, evidence) name
         # signature. The DAG is immutable, so a given signature always yields
         # the same set — for a training loop the signature is constant.
@@ -111,7 +104,6 @@ class ForwardInference(TorchBaseInference, ABC):
             annealing=self.annealing,
             annealing_rate=self.annealing_rate,
             final_temperature=self.final_temperature,
-            parallelize_levels=self.parallelize_levels,
         )
 
     @property
@@ -271,33 +263,15 @@ class ForwardInference(TorchBaseInference, ABC):
         ``None`` for fully-observed variables (their CPD is skipped).
         ``member_evidence`` and ``member_query`` map the name of a plate to the
         observed values and to the targets of its members.
-
-        When :attr:`parallelize_levels` is enabled and the level holds more than
-        one variable, each call is dispatched with :func:`torch.jit.fork`.
-        Outside TorchScript, ``fork`` runs each call synchronously on the calling
-        thread, so the results and the running time are those of the sequential
-        path.
         """
-        if not self.parallelize_levels or len(level) == 1:
-            return [
-                self.predict_variable(
-                    var, cache, leading, temperature, evidence, query,
-                    evidence_names, layer_kwargs.get(var.name, {}),
-                    member_evidence.get(var.name, {}), member_query.get(var.name, {}),
-                )
-                for var in level
-            ]
-
-        futures = [
-            torch.jit.fork(
-                self.predict_variable,
+        return [
+            self.predict_variable(
                 var, cache, leading, temperature, evidence, query,
                 evidence_names, layer_kwargs.get(var.name, {}),
                 member_evidence.get(var.name, {}), member_query.get(var.name, {}),
             )
             for var in level
         ]
-        return [torch.jit.wait(f) for f in futures]
 
     def query(
         self,

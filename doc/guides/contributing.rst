@@ -102,7 +102,7 @@ Prerequisites
 ^^^^^^^^^^^^^
 
 - Python 3.10 or higher
-- PyTorch 2.6 to 2.15
+- PyTorch 2.6 or newer
 
 Installation
 ^^^^^^^^^^^^
