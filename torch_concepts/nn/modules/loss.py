@@ -730,6 +730,7 @@ class ConceptLoss(PyCLoss):
         binary = supervised_subset(None if binary is None else binary.binary(), target)
         categorical = supervised_subset(None if categorical is None else categorical.categorical(), target)
         continuous = supervised_subset(continuous, target)
+        scale = supervised_subset(scale, continuous)  # the scale of the scored concepts
 
         contributions = []
 

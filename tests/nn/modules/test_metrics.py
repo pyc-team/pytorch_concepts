@@ -14,6 +14,7 @@ from sklearn.metrics import f1_score
 
 from torch_concepts.nn.functional import completeness_score, intervention_score
 from torch_concepts.nn.modules.metrics import ConceptMetrics, Metric
+from torch_concepts.nn.modules.outputs import InferenceOutput
 from torch_concepts.annotations import Annotations
 from torch_concepts.tensor import AnnotatedTensor
 
@@ -1443,6 +1444,19 @@ class TestMetricsReceiveProbabilities(unittest.TestCase):
             self.assertAlmostEqual(scores[0][key], scores[1][key], places=5, msg=key)
 
 
+class TestMetricsOnMixedTypes(unittest.TestCase):
+    def test_binary_and_continuous(self):
+        ann = Annotations(labels=["b", "z"], cardinalities=[1, 1], types=["binary", "continuous"])
+        metrics = ConceptMetrics(ann, binary={"acc": torchmetrics.classification.BinaryAccuracy()},
+                                 continuous={"mse": torchmetrics.MeanSquaredError()})
+        output = InferenceOutput(
+            logits=AnnotatedTensor(torch.tensor([[1.], [1.]]), ann.subset(["b"])),
+            value=AnnotatedTensor(torch.tensor([[0.], [2.]]), ann.subset(["z"])),
+        )
+        metrics.update(output, AnnotatedTensor(torch.tensor([[1., 0.], [0., 0.]]), ann))
+        self.assertEqual(sorted(v.item() for v in metrics.compute().values()), [0.5, 2.0])
+
+
 class TestInterventionCurve(unittest.TestCase):
     """Each point n of the curve intervenes on exactly n of the K concepts."""
 
@@ -1561,3 +1575,24 @@ class TestInterventionCurve(unittest.TestCase):
             task="b",
         )
         self.assertEqual(curve, [0.0, 0.0, 1.0, 1.0])
+
+    def test_a_task_reported_under_probs_raises(self):
+        from torch.distributions import Bernoulli
+        from torch_concepts import ConceptVariable, EmbeddingVariable
+        from torch_concepts.distributions import Delta
+        from torch_concepts.nn import BayesianNetwork, DeterministicInference, LearnablePrior, ParametricCPD, compute_cace
+        inputs = EmbeddingVariable("input", size=2)
+        concepts = ConceptVariable("concepts", members=["a", "b"], type="binary")
+        probs = torch.nn.Sequential(torch.nn.Linear(2, 2), torch.nn.Sigmoid())
+        model = BayesianNetwork(variables=[inputs, concepts], factors=[
+            ParametricCPD(inputs, Delta, parents=[], parametrization=LearnablePrior(2)),
+            ParametricCPD(concepts, Bernoulli, parents=[inputs], parametrization={"probs": probs}),
+        ])
+        with self.assertRaisesRegex(ValueError, "does not report the logits of the task 'b'"):
+            compute_cace(
+                model=DeterministicInference(model),
+                layer_name=None,
+                concepts_to_intervene_on=["a"],
+                dataloader=[self._batch(torch.randn(8, 2), [1, 1], Annotations(labels=["a", "b"]))],
+                task="b",
+            )

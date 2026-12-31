@@ -96,7 +96,7 @@ def check_collection(annotations: Annotations,
     elif all_continuous:
         if annotations.is_nested:
             errors.append("Annotations for all-continuous concepts should NOT be nested.")
-    elif has_binary or has_categorical:
+    elif has_categorical:
         if not annotations.is_nested:
             errors.append("Annotations for mixed concepts should be nested.")
     

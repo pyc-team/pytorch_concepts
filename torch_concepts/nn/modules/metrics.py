@@ -444,6 +444,8 @@ def _predict_task(model: nn.Module, batch: dict, task: str, evidence: List[str])
     if isinstance(out, InferenceOutput):
         quantity = (out.logits if y.annotations.types[0] != "continuous"
                     else resolve_quantity(out.params, None, CONTINUOUS_QUANTITIES, y))
+        if quantity is None:
+            raise ValueError(f"The model does not report the logits of the task {task!r}.")
         return quantity[task].tensor, y
     return (out[-1] if isinstance(out, tuple) else out), y
 

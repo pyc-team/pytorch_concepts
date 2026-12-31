@@ -145,6 +145,20 @@ class TestConceptLoss(unittest.TestCase):
         self.assertIsNotNone(endogenous.grad)
         self.assertTrue(torch.any(endogenous.grad != 0))
 
+    def test_scale_is_that_of_the_scored_concepts(self):
+        """``scale`` holds only the concepts that have a target."""
+        ann = Annotations(labels=['x', 'v'], cardinalities=[1, 1], types=['continuous'] * 2)
+        loc, scale = AnnotatedTensor(torch.randn(6, 2), ann), AnnotatedTensor(torch.rand(6, 2) + 1, ann)
+        received = {}
+
+        class Spy(nn.Module):
+            def forward(self, input, target, scale):
+                received['scale'] = scale
+                return input.sum()
+
+        ConceptLoss(continuous=Spy())(InferenceOutput(loc=loc, scale=scale), loc['v'])
+        self.assertTrue(torch.equal(received['scale'], scale['v'].tensor))
+
     # ------------------------------------------------------------------
     # __repr__
     # ------------------------------------------------------------------
