@@ -342,7 +342,8 @@ class ConceptGraph:
             threshold: Only absolute values greater than this one are edges
 
         Returns:
-            nx.DiGraph: NetworkX directed graph
+            nx.DiGraph: NetworkX directed graph. With ``threshold=0`` it is read-only:
+                call ``.copy()`` to edit it.
         """
         # If threshold is 0.0 and we have a cache, return it
         if threshold == 0.0 and self._nx_graph_cache is not None:
@@ -371,7 +372,7 @@ class ConceptGraph:
         
         # Cache if threshold is 0.0
         if threshold == 0.0 and self._nx_graph_cache is None:
-            self._nx_graph_cache = G
+            self._nx_graph_cache = nx.freeze(G)
 
         return G
 
@@ -570,8 +571,7 @@ def dense_to_sparse(
 
     Args:
         adj_matrix: Dense adjacency matrix (ConceptGraph or Tensor) of shape (n_nodes, n_nodes)
-        threshold: Not used. Every nonzero entry is an edge. To apply a threshold, use
-            :meth:`ConceptGraph.dense_to_sparse`.
+        threshold: Only absolute values greater than this one are edges
 
     Returns:
         edge_index: Tensor of shape (2, num_edges) with [source_indices, target_indices]
@@ -596,6 +596,8 @@ def dense_to_sparse(
     else:
         adj_tensor = adj_matrix
 
+    if threshold:
+        adj_tensor = adj_tensor * (adj_tensor.abs() > threshold)
     return _dense_to_sparse_pytorch(adj_tensor)
 
 
