@@ -77,12 +77,13 @@ class Delta(Distribution):
         For a Delta distribution, always returns the deterministic value.
 
         Args:
-            sample_shape: Ignored. A single copy of the value is returned.
+            sample_shape: Shape of the draws, all equal to the value.
 
         Returns:
-            torch.Tensor: The deterministic value.
+            torch.Tensor: The deterministic value, of shape
+                ``(*sample_shape, *value.shape)``.
         """
-        return self._value
+        return self._value.expand(self._extended_shape(sample_shape))
 
     def rsample(self, sample_shape=torch.Size()):
         """
@@ -91,12 +92,13 @@ class Delta(Distribution):
         For a Delta distribution, this is the same as sample().
 
         Args:
-            sample_shape: Ignored. A single copy of the value is returned.
+            sample_shape: Shape of the draws, all equal to the value.
 
         Returns:
-            torch.Tensor: The deterministic value.
+            torch.Tensor: The deterministic value, of shape
+                ``(*sample_shape, *value.shape)``.
         """
-        return self._value
+        return self._value.expand(self._extended_shape(sample_shape))
 
     def log_prob(self, value):
         """
