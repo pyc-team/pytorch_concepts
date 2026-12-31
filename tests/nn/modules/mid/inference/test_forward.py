@@ -318,6 +318,53 @@ class TestTeacherForcing:
         out = eng.query(query={"c": gt_c}, evidence={"x": torch.randn(B, 4)})
         assert "c" in out.variables
 
+    @pytest.mark.parametrize("p_int", [0.5, 1.0])
+    def test_the_targets_of_all_the_members_are_the_target_of_the_plate(self, p_int):
+        m, x, g = _make_plate_model(), torch.randn(64, 4), torch.randint(0, 2, (64, 2)).float()
+        engine, probs = DeterministicInference(m, p_int=p_int), []
+        for targets in ({"g": g}, {"m2": g[:, 1:], "m1": g[:, :1]}):
+            torch.manual_seed(0)
+            probs.append(engine.query({**targets, "y": None}, {"x": x}).probs["y"])
+        assert torch.equal(*probs)
+
+    def test_the_target_of_a_member_leaves_the_others_predicted(self):
+        m, x, m1 = _make_plate_model(), torch.randn(64, 4), torch.ones(64, 1)
+        forced = DeterministicInference(m).query(["y"], {"x": x, "m1": m1}).probs["y"]
+        free = DeterministicInference(m).query(["y"], {"x": x}).probs["y"]
+        out = DeterministicInference(m, p_int=1.0).query({"m1": m1, "y": None}, {"x": x})
+        assert torch.equal(out.probs["y"], forced)
+        y = DeterministicInference(m, p_int=0.5).query({"m1": m1, "y": None}, {"x": x}).probs["y"]
+        is_forced, is_free = (y == forced).flatten(), (y == free).flatten()
+        assert (is_forced | is_free).all() and 0 < is_forced.sum() < 64
+
+    def test_targets_for_a_plate_and_its_member_raise(self):
+        engine = DeterministicInference(_make_plate_model(), p_int=1.0)
+        with pytest.raises(ValueError, match="both the plate 'g' and its member 'm1'"):
+            engine.query({"g": torch.ones(3, 2), "m1": torch.ones(3, 1)}, {"x": torch.randn(3, 4)})
+
+    def test_target_and_evidence_on_members_of_a_categorical_plate(self):
+        """With two batch dimensions."""
+        x = ConceptVariable("x", type="continuous", size=4)
+        g = ConceptVariable("g", members=["m1", "m2", "m3"], type="categorical", size=3)
+        y = ConceptVariable("y", type="continuous", size=9)  # a copy of g
+        engine = DeterministicInference(BayesianNetwork(variables=[x, g, y], factors=[
+            ParametricCPD(x, Delta, parametrization={"value": FixedPrior(torch.zeros(4))}),
+            ParametricCPD(g, dist.OneHotCategorical, parametrization={"logits": nn.Linear(4, 9)}, parents=[x]),
+            ParametricCPD(y, Delta, parametrization={"value": nn.Identity()}, parents=[g]),
+        ]), p_int=1.0)
+        target, observed = torch.eye(3)[torch.randint(0, 3, (2, 5, 4))]
+        out = engine.query({"m3": target, "g": None, "y": None}, {"x": torch.randn(5, 4, 4), "m1": observed})
+        predicted = out.logits["m2"].tensor.softmax(-1)
+        assert torch.allclose(out.value["y"].tensor, torch.cat([observed, predicted, target], -1))
+
+    def test_a_query_without_targets_raises(self):
+        m, x = _make_simple_model(), torch.randn(3, 4)
+        engine = DeterministicInference(m, p_int=0.5)
+        for query in (["c"], {"c": None}):
+            with pytest.raises(ValueError, match="the query holds no target"):
+                engine.query(query, {"x": x})
+        DeterministicInference(m).query(["c"], {"x": x})
+
 
 # ===========================================================================
 # 5. AncestralSamplingInference — samples
@@ -819,6 +866,20 @@ class TestImportanceSamplingConstruction:
 # ===========================================================================
 
 class TestImportanceSamplingQuery:
+    def test_evidence_on_a_relaxed_cpd_is_scored_with_the_exact_family(self):
+        def probability(family, **kwargs):
+            a, b = ConceptVariable("a", type="binary"), ConceptVariable("b", type="binary")
+            pgm = BayesianNetwork(variables=[a, b], factors=[
+                ParametricCPD(a, dist.Bernoulli, {"probs": FixedPrior(torch.tensor([0.3]))}),
+                ParametricCPD(b, family, {"probs": nn.Threshold(0.5, 0.2)}, parents=[a], **kwargs),
+            ])
+            torch.manual_seed(0)
+            engine = ImportanceSampling(pgm, proposal=MutilatedNetworkProposal(pgm), n_samples=50)
+            return engine.query({"a": torch.ones(1, 1)}, {"b": torch.zeros(1, 1)}).probabilities
+
+        relaxed = probability(dist.RelaxedBernoulli, dist_kwargs={"temperature": torch.tensor(0.5)})
+        assert torch.equal(relaxed, probability(dist.Bernoulli))
+
     def test_returns_inference_output(self):
         m = _make_bernoulli_model()
         proposal = MutilatedNetworkProposal(m)
@@ -1388,11 +1449,6 @@ class TestBuildRelaxedDistribution:
         d = build_relaxed_distribution(cpd, {"probs": torch.ones(1, 3) / 3}, self._T)
         assert isinstance(d, dist.Independent)
         assert isinstance(d.base_dist, dist.RelaxedOneHotCategorical)
-
-    def test_categorical_raises(self):
-        cpd = _cpd(dist.Categorical, "categorical", size=3)
-        with pytest.raises(ValueError, match="OneHotCategorical"):
-            build_relaxed_distribution(cpd, {"probs": torch.ones(1, 3) / 3}, self._T)
 
     def test_rsample_differentiable_bernoulli(self):
         cpd = _cpd(dist.Bernoulli, "binary")

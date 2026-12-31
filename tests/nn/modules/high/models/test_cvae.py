@@ -288,7 +288,7 @@ class TestConditionalPrior:
         )
         model = build_model(annotations, **kwargs)
         model.eval()
-        engine = AncestralSamplingInference(model.pgm, p_int=1.0)
+        engine = AncestralSamplingInference(model.pgm)
         names = [
             v.name for v in model.pgm.variables.values() if isinstance(v, ConceptVariable)
         ]
@@ -502,7 +502,7 @@ class TestTrainingAndGeneration:
         model = build_model(binary_annotations, plate=False, input_size=image_shape)
         model.eval()
 
-        engine = AncestralSamplingInference(model.pgm, p_int=1.0)
+        engine = AncestralSamplingInference(model.pgm)
         out = engine.query(query=["input", "a", "b"], evidence={}, n_samples=3)
         assert out.value["input"].shape == (3, 64)
         assert out.logits["a"].shape == (3, 1)

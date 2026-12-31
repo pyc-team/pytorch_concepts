@@ -443,7 +443,7 @@ class TestDeltaObservation:
 
         concepts = [v for v in model.pgm.variables.values() if isinstance(v, ConceptVariable)]
         query = ["input", *(v.name for v in concepts)]
-        engine = AncestralSamplingInference(model.pgm, p_int=1.0)
+        engine = AncestralSamplingInference(model.pgm)
 
         out = engine.query(query=query, evidence={}, n_samples=3)
         flat_size = image_shape[0] * image_shape[1] * image_shape[2]

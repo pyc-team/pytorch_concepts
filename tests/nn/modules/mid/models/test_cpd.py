@@ -152,6 +152,10 @@ class TestParametricCPDConstruction:
         with pytest.raises(ValueError, match="not a supported family"):
             ParametricCPD(_bernoulli_var(), object, nn.Identity())
 
+    def test_plain_categorical_raises(self):
+        with pytest.raises(ValueError, match="'Categorical' is not a supported family.*OneHotCategorical"):
+            ParametricCPD(_cat_var(), dist.Categorical, nn.Identity())
+
     @pytest.mark.parametrize(
         "make_var, family",
         [(_bernoulli_var, Delta), (_cat_var, dist.Bernoulli), (_normal_var, dist.Bernoulli)],

@@ -1,8 +1,6 @@
-"""build_relaxed_pyro_distribution: family dispatch, and the clear error for a
-family Pyro cannot sample unobserved."""
+"""build_relaxed_pyro_distribution: family dispatch."""
 import pyro
 import pyro.distributions as pyro_dist
-import pytest
 import torch
 import torch.distributions as td
 import torch.nn as nn
@@ -47,12 +45,3 @@ class TestFamilyDispatch:
         cpd = _cpd(td.OneHotCategorical, "categorical", size=4)
         d = build_relaxed_pyro_distribution(cpd, {"probs": torch.full((5, 4), 0.25)}, T)
         assert pyro.sample("o", d).shape == (5, 1, 4)
-
-
-class TestUnsamplableFamily:
-    def test_plain_categorical_raises_the_registry_reason(self):
-        """Used to return a plain torch distribution, which failed later inside
-        ``pyro.sample`` as an opaque "object is not callable"."""
-        cpd = _cpd(td.Categorical, "categorical", size=4)
-        with pytest.raises(ValueError, match="Use OneHotCategorical instead"):
-            build_relaxed_pyro_distribution(cpd, {"probs": torch.full((5, 4), 0.25)}, T)

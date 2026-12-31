@@ -42,6 +42,15 @@ def _cat(name, k):
     return ConceptVariable(name, type="categorical", size=k)
 
 
+@pytest.mark.parametrize("engine", [BeliefPropagation, PgmpyVariableElimination])
+@pytest.mark.parametrize("variable, family", [
+    (_bin("a"), dist.RelaxedBernoulli), (_cat("a", 3), dist.RelaxedOneHotCategorical)])
+def test_a_relaxed_family_raises(engine, variable, family):
+    cpd = ParametricCPD(variable, family, parametrization={"probs": LearnablePrior(variable.size)})
+    with pytest.raises(ValueError, match="does not support relaxed distributions.*'a'"):
+        engine(BayesianNetwork(variables=[variable], factors=[cpd]))
+
+
 def _energy_net(scope, conditioning=None, hidden=16):
     in_dim = sum(v.size for v in scope)
     if conditioning:

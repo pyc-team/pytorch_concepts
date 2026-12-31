@@ -70,6 +70,14 @@ def _forced_rows(sample, gt):
     return (sample == gt).all(dim=-1)
 
 
+def test_an_intermediate_rate_without_targets_raises():
+    x = torch.zeros(4, SIZE)
+    with pytest.raises(ValueError, match="the query holds no target"):
+        VariationalInference(_model(), p_int=0.5).query({"c": None}, {"x": x})
+    for p_int in (0.0, 1.0):
+        VariationalInference(_model(), p_int=p_int).query({"c": None}, {"x": x})
+
+
 class TestEndpoints:
     def test_p_int_1_forces_every_row(self):
         """The default rate, and it must match the old ``obs=`` behaviour."""
@@ -144,6 +152,23 @@ class TestValidation:
     def test_rate_outside_the_unit_interval_is_rejected(self, bad):
         with pytest.raises(ValueError, match="p_int"):
             VariationalInference(_model(), p_int=bad)
+
+
+def test_the_target_of_a_plate_member_is_forced_at_the_rate():
+    c = ConceptVariable("c", type="binary", members=["c1", "c2"])
+    echo = EmbeddingVariable("echo", size=2)
+    first = EmbeddingVariable("first", size=1)  # child of a single member
+    pgm = BayesianNetwork(variables=[c, echo, first], factors=[
+        ParametricCPD(c, dist.Bernoulli, parametrization={"probs": FixedPrior(torch.full((2,), 0.5))}),
+        ParametricCPD(echo, Delta, parametrization={"value": nn.Identity()}, parents=[c]),
+        ParametricCPD(first, Delta, parametrization={"value": nn.Identity()}, parents=[c.member("c1")]),
+    ])
+    for p_int in (0.0, 0.5, 1.0):
+        torch.manual_seed(0)
+        out = VariationalInference(pgm, p_int=p_int).query({"c1": torch.ones(512, 1)}, {})
+        c1, c2 = (out.params["value"]["echo"] == 1).float().mean(0)
+        assert c1 == pytest.approx(p_int, abs=0.08) and c2 == 0
+        assert torch.equal(out.params["value"]["first"], out.params["value"]["echo"][:, :1])
 
 
 class TestCategoricalTarget:

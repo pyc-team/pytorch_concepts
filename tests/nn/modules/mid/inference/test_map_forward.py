@@ -377,8 +377,8 @@ class TestModeValue:
         value = torch.tensor([[7.0, 8.0]])
         assert torch.equal(mode_value(d, {"value": value}), value)
 
-    def test_plain_categorical_is_one_hot_of_width_size(self):
-        c = _cpd(dist.Categorical, "categorical", size=3)
+    def test_categorical_is_one_hot_of_width_size(self):
+        c = _cpd(dist.OneHotCategorical, "categorical", size=3)
         out = mode_value(c, {"probs": torch.tensor([[0.1, 0.2, 0.7]])})
         assert out.shape == (1, 3)
         assert torch.equal(out, torch.tensor([[0.0, 0.0, 1.0]]))
