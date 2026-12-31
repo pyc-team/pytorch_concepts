@@ -108,6 +108,11 @@ def model_from_run(run: Run | str, target_device: str = None) -> LightningModule
         run = run_from_id(run)
     checkpoint = checkpoint_from_run(run, target_device=target_device)
     config = OmegaConf.create(run.config["hydra_cfg"])
+    if "engine" not in config:
+        raise NotImplementedError(
+            "Only runs whose config has an `engine` can be rebuilt. Build the model "
+            "yourself and load the weights returned by checkpoint_from_run()."
+        )
     model = instantiate(config.engine, _convert_="all")
     model.load_state_dict(checkpoint["state_dict"])
     model.eval()
@@ -134,7 +139,7 @@ def dataset_from_run(run: Run | str) -> LightningDataModule:
     if isinstance(run, str):
         run = run_from_id(run)
     config = OmegaConf.create(run.config["hydra_cfg"])
-    datamodule = instantiate(config.dataset, _convert_="all")
+    datamodule = instantiate(config.dataset.datamodule, _convert_="all")
     return datamodule
 
 

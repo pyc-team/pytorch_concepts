@@ -35,7 +35,7 @@ def parse_hyperparams(cfg: DictConfig) -> dict[str, any]:
     
     Returns:
         dict[str, any]: Dictionary containing:
-            - dataset: Datamodule class name (lowercase, without the "Dataset" suffix)
+            - dataset: Name of the dataset, from ``dataset.name``
             - model: Model class name (lowercase)
             - lr: Learning rate
             - seed: Random seed
@@ -43,17 +43,17 @@ def parse_hyperparams(cfg: DictConfig) -> dict[str, any]:
             
     Example:
         >>> cfg = OmegaConf.create({
-        ...     "dataset": {"datamodule": {"_target_": "torch_concepts.data.CUBDataModule"}},
+        ...     "dataset": {"name": "cub"},
         ...     "model": {"model_cls": {"_target_": "torch_concepts.nn.ConceptBottleneckModel",
         ...                             "optim_kwargs": {"lr": 0.001}}},
         ...     "seed": 42
         ... })
         >>> parse_hyperparams(cfg)
-        {'dataset': 'cubdatamodule', 'model': 'conceptbottleneckmodel',
+        {'dataset': 'cub', 'model': 'conceptbottleneckmodel',
          'lr': 0.001, 'seed': 42, 'hydra_cfg': {...}}
     """
     hyperparams = {
-        "dataset": target_classname(cfg.dataset.datamodule).replace("Dataset", "").lower(),
+        "dataset": cfg.dataset.name,
         "model": target_classname(cfg.model.model_cls).lower(),
         "lr": cfg.model.model_cls.optim_kwargs.lr,
         "seed": cfg.get("seed"),

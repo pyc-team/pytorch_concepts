@@ -1,5 +1,6 @@
 defaults:
   - _commons
+  - cub
   - _self_
 
 # We generated the CUB incomplete dataset following the same procedure as in 

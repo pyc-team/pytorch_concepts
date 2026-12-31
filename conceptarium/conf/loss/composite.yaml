@@ -1,19 +1,27 @@
 # =============================================================
-# A list of loss terms, summed with weight 1.0 each by the
-# learner. Terms needing `annotations` get it injected by
-# run_experiment.py. For per-term weights, use a CompositeLoss
-# with its own `weights:` instead (see conf/loss/cbvae.yaml).
+# Weighted sum of two terms: the concept loss and an L1 penalty
+# on the logits of the binary and categorical concepts.
+# `weights` follows the order of `terms`.
 # =============================================================
-- _target_: "torch_concepts.nn.WeightedConceptLoss"
-  concept_weight: 10 # weight applied to concepts
-  task_weight: 1 # weight applied to tasks
-  task_names: ${dataset.default_task_names}
-  binary:
-    _target_: "torch.nn.BCEWithLogitsLoss"
-  categorical: 
-    _target_: "torch.nn.CrossEntropyLoss"
-  continuous:
-    _target_: "torch.nn.MSELoss"
+_target_: "torch_concepts.nn.CompositeLoss"
 
-- _target_: 'torch_concepts.nn.L1LogitRegularizer'
-  scale: 0.1
+weights: [1.0, 0.1]
+names: [concept, l1]
+
+terms:
+  - _target_: "torch_concepts.nn.WeightedConceptLoss"
+    concept_weight: 10 # weight applied to concepts
+    task_weight: 1 # weight applied to tasks
+    task_names: ${dataset.default_task_names}
+    binary:
+      _target_: "torch.nn.BCEWithLogitsLoss"
+    categorical:
+      _target_: "torch.nn.CrossEntropyLoss"
+    continuous:
+      _target_: "torch.nn.MSELoss"
+
+  - _target_: "torch_concepts.nn.ConceptLoss"
+    binary:
+      _target_: "torch_concepts.nn.L1LogitRegularizer"
+    categorical:
+      _target_: "torch_concepts.nn.L1LogitRegularizer"
