@@ -143,8 +143,9 @@ def concat_datasets(*datasets):
 
     Raises:
         ValueError: If fewer than two datasets are given, if their concept
-            annotations, input feature shapes or precisions differ, or if only
-            some of them hold precomputed embeddings.
+            annotations, input feature shapes or precisions differ, if only
+            some of them hold precomputed embeddings, or if any holds generated
+            concepts.
 
     Example:
         >>> import torch
@@ -184,6 +185,12 @@ def concat_datasets(*datasets):
         raise ValueError(
             "concat_datasets: cannot mix datasets whose inputs are precomputed "
             "embeddings with datasets holding raw inputs."
+        )
+
+    if any(d.has_generated_concepts for d in datasets):
+        raise ValueError(
+            "concat_datasets: generated concepts cannot be concatenated. "
+            "Concatenate the datasets first, then generate the concepts."
         )
 
     merged = copy.copy(reference)  # shallow: annotations and graph are shared
