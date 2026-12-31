@@ -506,13 +506,12 @@ class Variable:
         self._require_member_layout(value)
         if not observed:
             return value
-        stacked = value.clone()
         axis = value.dim() + self.member_axis
-        for member, obs in observed.items():
-            index = self.index_of(member)
-            slot = stacked.select(axis, index)
-            slot.copy_(obs.to(value.dtype).reshape(slot.shape))
-        return stacked
+        shape = value.select(axis, 0).shape
+        position = {member: i for i, member in enumerate(self.members)}
+        index = torch.tensor([position[member] for member in observed], device=value.device)
+        block = torch.stack([obs.to(value).reshape(shape) for obs in observed.values()], axis)
+        return value.index_copy(axis, index, block)
 
     def __repr__(self) -> str:
         s = (

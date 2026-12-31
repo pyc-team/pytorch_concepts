@@ -152,6 +152,7 @@ model = DynamicBayesianNetwork(
     ],
 )
 engine = UnrolledInference(model, DeterministicInference, p_int=1.0)
+test_engine = UnrolledInference(model, DeterministicInference)
 
 # %%
 # Training
@@ -188,14 +189,14 @@ for epoch in range(25):
 # row is an intervention on the health, with the true health given at ``t = 4``
 # by the key ``health_4``, from which the forecast and the alarm go on (the
 # row still reports the prediction at ``t = 4``).
-queries = {  # label: query
-    "sensors only": {"health": None, "alarm": None},
-    "true health at t = 4": {"health": None, "health_4": c_test[:, 4], "alarm": None},
+queries = {  # label: engine, query
+    "sensors only": (test_engine, {"health": None, "alarm": None}),
+    "true health at t = 4": (engine, {"health": None, "health_4": c_test[:, 4], "alarm": None}),
 }
 print(f"{'':22s} health RMSE at t = 0, 4, 8, 12   alarm accuracy at t = 0, 4, 8, 12")
 with torch.no_grad():
-    for label, query in queries.items():
-        out = engine.query(query, evidence={"sensors": x_test}, horizon=H)
+    for label, (eng, query) in queries.items():
+        out = eng.query(query, evidence={"sensors": x_test}, horizon=H)
         rmse = ((out.loc["health"] - c_test) ** 2).mean((0, 2)).sqrt()[::4]
         correct = (out.logits["alarm"] > 0).float() == y_test
         accuracy = correct.float().mean((0, 2))[::4]
@@ -214,7 +215,7 @@ with torch.no_grad():
 # ``alarm_4`` is the alarm at step 4 only; the windows are those whose
 # forecast leaves the alarm at step ``H`` uncertain.
 with torch.no_grad():
-    forecast = engine.query([f"alarm_{H}"], evidence={"sensors": x_test}, horizon=H)
+    forecast = test_engine.query([f"alarm_{H}"], evidence={"sensors": x_test}, horizon=H)
 p_last = torch.sigmoid(forecast.logits["alarm"]).flatten()
 x_open = x_test[(p_last > 0.2) & (p_last < 0.8)]
 ones, zeros = torch.ones(len(x_open), 1), torch.zeros(len(x_open), 1)
@@ -229,7 +230,7 @@ print(f"{'evidence':14s} {'DeterministicInference':>24s} {'RejectionSampling':>2
 with torch.no_grad():
     for label, given in evidence.items():
         given = {"sensors": x_open, **given}
-        logits = engine.query([f"alarm_{H}"], given, horizon=H).logits["alarm"]
+        logits = test_engine.query([f"alarm_{H}"], given, horizon=H).logits["alarm"]
         sampled = sampler.query({f"alarm_{H}": ones}, given, horizon=H).probabilities
         forward = torch.sigmoid(logits)
         print(f"{label:14s} {forward.mean():24.3f} {sampled.mean():20.3f}")

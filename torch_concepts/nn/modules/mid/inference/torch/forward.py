@@ -46,8 +46,9 @@ class ForwardInference(TorchBaseInference, ABC):
         :class:`~torch_concepts.nn.modules.mid.inference.base.BaseInference`.
         ``1.0`` recovers independent CBM training, ``0.0`` joint training, and
         an intermediate value the CEM-style random-intervention (RandInt)
-        regime. Only applies to the variables and plates whose target is in the
-        query; the target of a single plate member is ignored.
+        regime. A variable, plate or plate member is forced only if the query holds
+        its ground truth, as ``{"c": target}``; with ``{"c": None}`` its predicted value
+        is propagated. If ``p_int > 0.0``, a query without any target raises an error.
     initial_temperature : float, optional
         Starting temperature of the relaxed-discrete distributions. Ignored by
         the deterministic engines, which never sample.
@@ -197,17 +198,19 @@ class ForwardInference(TorchBaseInference, ABC):
         leading: torch.Size,
         temperature: torch.Tensor,
         evidence: Dict[str, torch.Tensor],
-        query: Dict[str, Optional[torch.Tensor]],
+        query: Dict[str, torch.Tensor],
         evidence_names: set,
         layer_kwargs: Dict,
         member_evidence: Dict[str, torch.Tensor],
+        member_query: Dict[str, torch.Tensor],
     ) -> Tuple[str, Optional[Dict[str, torch.Tensor]], torch.Tensor]:
         """Evaluate one variable's CPD, applying evidence / teacher forcing.
 
         A fully-observed variable is clamped and its CPD is skipped (``params``
         is ``None``). ``member_evidence`` carries any individually-observed plate
         members (precomputed by the caller), which are spliced over the computed
-        value (partial observation). Returns ``(name, params, value)``.
+        value (partial observation). ``member_query`` holds the targets of single
+        plate members. Returns ``(name, params, value)``.
         """
         name = variable.name
         if name in evidence_names:
@@ -234,6 +237,10 @@ class ForwardInference(TorchBaseInference, ABC):
             value = teacher_force(
                 value, variable.from_event(target), self.p_int, len(leading), name
             )
+        if member_query:
+            # Only the members with a target are forced.
+            forced = cpd.clamp_members(value, member_query)
+            value = teacher_force(value, forced, self.p_int, len(leading), name)
         # Partial-plate observation: splice the observed members over the computed
         # value (the CPD owns the column write). ``member_evidence`` is {} unless
         # this variable has individually-observed members.
@@ -247,17 +254,18 @@ class ForwardInference(TorchBaseInference, ABC):
         leading: torch.Size,
         temperature: torch.Tensor,
         evidence: Dict[str, torch.Tensor],
-        query: Dict[str, Optional[torch.Tensor]],
+        query: Dict[str, torch.Tensor],
         evidence_names: set,
         layer_kwargs: Dict[str, Dict],
-        observed_members: Dict[str, Dict[str, torch.Tensor]],
+        member_evidence: Dict[str, Dict[str, torch.Tensor]],
+        member_query: Dict[str, Dict[str, torch.Tensor]],
     ) -> List[Tuple[str, Optional[Dict[str, torch.Tensor]], torch.Tensor]]:
         """Evaluate every variable in a topological level.
 
         Returns one ``(name, params, value)`` tuple per variable; ``params`` is
         ``None`` for fully-observed variables (their CPD is skipped).
-        ``observed_members`` maps a variable name to its individually-observed
-        plate members (precomputed once per query).
+        ``member_evidence`` and ``member_query`` map the name of a plate to the
+        observed values and to the targets of its members.
 
         When :attr:`parallelize_levels` is enabled and the level holds more than
         one variable, each call is dispatched with :func:`torch.jit.fork`.
@@ -270,7 +278,7 @@ class ForwardInference(TorchBaseInference, ABC):
                 self.predict_variable(
                     var, cache, leading, temperature, evidence, query,
                     evidence_names, layer_kwargs.get(var.name, {}),
-                    observed_members.get(var.name, {}),
+                    member_evidence.get(var.name, {}), member_query.get(var.name, {}),
                 )
                 for var in level
             ]
@@ -280,7 +288,7 @@ class ForwardInference(TorchBaseInference, ABC):
                 self.predict_variable,
                 var, cache, leading, temperature, evidence, query,
                 evidence_names, layer_kwargs.get(var.name, {}),
-                observed_members.get(var.name, {}),
+                member_evidence.get(var.name, {}), member_query.get(var.name, {}),
             )
             for var in level
         ]
@@ -355,7 +363,8 @@ class ForwardInference(TorchBaseInference, ABC):
 
         # Whole-variable evidence clamps-and-skips its CPD; member evidence is
         # threaded to ``clamp_members`` (a no-op for the empty dict).
-        evidence, observed_members = self._split_evidence(evidence)
+        evidence, member_evidence = self._split_evidence(evidence)
+        query, member_query = self._split_query(query) if self.p_int > 0.0 else ({}, {})
         evidence_names = set(evidence)
 
         required = self._required_variables(set(query_names), evidence_names)
@@ -379,7 +388,7 @@ class ForwardInference(TorchBaseInference, ABC):
                 continue
             for name, params, value in self.predict_level(
                 active, cache, leading, temperature, evidence, query,
-                evidence_names, layer_kwargs, observed_members,
+                evidence_names, layer_kwargs, member_evidence, member_query,
             ):
                 cache[name] = value
                 if params is None:

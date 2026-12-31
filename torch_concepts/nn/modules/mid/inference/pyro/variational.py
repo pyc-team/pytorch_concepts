@@ -56,9 +56,9 @@ class VariationalInference(PyroBaseInference):
         ground truth after the draw, which is how a generative concept model
         gets CEM's RandInt. Set it on the *train* engine only.
 
-        It applies to the value of **every** variable or plate in ``query``: an
-        input passed there is replaced by a model draw just like a concept. The
-        value of a single plate member is always forced, at any rate. Pass
+        It applies to **every** variable, plate or plate member in ``query``: an
+        input passed there is replaced by a model draw just like a concept. Between
+        ``0.0`` and ``1.0``, a query without any target raises an error. Pass
         inputs (and anything else that must always stay observed) as
         ``evidence``, which is never forced.
     """
@@ -273,7 +273,7 @@ class VariationalInference(PyroBaseInference):
         # entries: they never collide with a variable name (so the ``obs=``
         # lookup ignores them) and a guide whose parent is a plate member
         # resolves them by exact name.
-        _, member_evidence = self._split_evidence(data)
+        _, member_evidence = self._split_evidence(data if self.p_int == 1.0 else evidence)
 
         supplied_latents = [name for name in self._latent_names if name in data]
         if supplied_latents and not self._warned_latent_evidence:
@@ -304,20 +304,19 @@ class VariationalInference(PyroBaseInference):
         # targets, as in ``ForwardInference``. Empty at the default ``p_int=1.0``,
         # where every target is an ``obs=`` site. ``data`` keeps its entries
         # either way, since the guide conditions on them.
-        teacher_forced = (
-            {n: v for n, v in query.items() if v is not None}
-            if self.p_int < 1.0 else {}
+        teacher_forced, member_forced = (
+            self._split_query(query) if self.p_int < 1.0 else ({}, {})
         )
 
         if latent_names:
             guide_fn = lambda: self.guide_fn(data, temperature, latent_names, layer_kwargs, member_evidence)
             guide_tr = poutine.trace(guide_fn).get_trace()
-            model_fn = lambda: self.model_fn(data, temperature, latent_names, layer_kwargs=layer_kwargs, member_evidence=member_evidence, teacher_forced=teacher_forced)
+            model_fn = lambda: self.model_fn(data, temperature, latent_names, layer_kwargs=layer_kwargs, member_evidence=member_evidence, teacher_forced=teacher_forced, member_forced=member_forced)
             replayed = poutine.replay(model_fn, trace=guide_tr)
             model_tr = poutine.trace(replayed).get_trace()
             guide_params = trace_to_params(guide_tr, self.pgm.guides)
         else:
-            model_fn = lambda: self.model_fn(data, temperature, latent_names, layer_kwargs=layer_kwargs, member_evidence=member_evidence, teacher_forced=teacher_forced)
+            model_fn = lambda: self.model_fn(data, temperature, latent_names, layer_kwargs=layer_kwargs, member_evidence=member_evidence, teacher_forced=teacher_forced, member_forced=member_forced)
             model_tr = poutine.trace(model_fn).get_trace()
             guide_params = {}
 

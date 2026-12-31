@@ -82,8 +82,8 @@ class BaseInference(nn.Module):
         metrics measure the model unaided.
 
         The draw is per variable. With one variable per concept
-        (``plate=False``) it is per sample and per concept, as in RandInt; a
-        plate is forced or not as a whole.
+        (``plate=False``) it is per sample and per concept, as in RandInt; the
+        members of a plate that have a target are forced together.
 
     Warns
     -----
@@ -436,6 +436,23 @@ class BaseInference(nn.Module):
         if isinstance(query, list):
             return {name: None for name in query}
         return query
+
+    def _split_query(
+        self, query: Dict[str, Optional[torch.Tensor]]
+    ) -> Tuple[Dict[str, torch.Tensor], Dict[str, Dict[str, torch.Tensor]]]:
+        """Split the targets in ``query`` into whole variables and plate members.
+
+        Raises if ``p_int > 0`` and there are no targets, or if both a plate and
+        one of its members have one.
+        """
+        targets = {name: value for name, value in query.items() if value is not None}
+        if not targets and self.p_int > 0.0:
+            raise ValueError(
+                f"{self.name}: p_int={self.p_int} needs ground truth to force, but the query "
+                "holds no target. Pass it as {name: target}, or set p_int=0."
+            )
+        self._reject_plate_and_members(targets, "query")
+        return self._split_evidence(targets)
 
     # Uniform plate routing — the only plate awareness outside the models. Each
     # call is an identity/no-op for ordinary variables, so engines run the same

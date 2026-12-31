@@ -15,8 +15,8 @@ class IndependentInference(DeterministicInference):
     ``p_int=1.0``, so ground-truth concepts are always propagated to downstream
     predictors instead of the model's own predictions. Equivalent to
     ``DeterministicInference(..., p_int=1.0)``. The query must hold the ground
-    truth, as ``{name: target}``: a variable queried without a target propagates
-    its prediction.
+    truth, as ``{name: target}``. Variables without a target propagate their
+    prediction, and a query without any target raises an error.
 
     Parameters
     ----------

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import ChainMap
 from typing import Dict, List, Optional
 
 import torch
@@ -71,6 +70,7 @@ class PyroBaseInference(BaseInference):
         layer_kwargs: Dict[str, Dict] = {},
         member_evidence: Dict[str, Dict[str, torch.Tensor]] = {},
         teacher_forced: Dict[str, torch.Tensor] = {},
+        member_forced: Dict[str, Dict[str, torch.Tensor]] = {},
     ) -> Dict[str, torch.Tensor]:
         """Pyro stochastic function for the generative model.
 
@@ -92,7 +92,8 @@ class PyroBaseInference(BaseInference):
         is a **latent** site — there is nothing to pass as ``obs=`` when only
         some rows will take the ground truth — and the blend happens after the
         draw. The caller supplies it only when ``p_int < 1``; at ``p_int == 1``
-        every site keeps the plain ``obs=`` path.
+        every site keeps the plain ``obs=`` path. ``member_forced`` does the same
+        for single plate members.
         """
         pyro, _, _ = _import_pyro()
         pgm = self.pgm
@@ -116,10 +117,8 @@ class PyroBaseInference(BaseInference):
                     if cpd.is_root:
                         params = cpd.root_params(B)
                     else:
-                        # cache (sampled/observed values) wins over raw data; the
-                        # CPD resolves member-handle parents from the plate value.
-                        # ChainMap avoids an O(#variables) dict copy per site.
-                        params = cpd(parent_values=ChainMap(cache, data), **layer_kwargs.get(var.name, {}))
+                        # All the parents are in ``cache``, already forced.
+                        params = cpd(parent_values=cache, **layer_kwargs.get(var.name, {}))
 
                     # A stochastically-forced variable must be *sampled* — only
                     # some rows will take the ground truth — so it never becomes
@@ -139,6 +138,9 @@ class PyroBaseInference(BaseInference):
                         sample = teacher_force(
                             sample, var.from_event(gt), self.p_int, 1, var.name,
                         )
+                    if var.name in member_forced:
+                        forced = cpd.clamp_members(sample, member_forced[var.name])
+                        sample = teacher_force(sample, forced, self.p_int, 1, var.name)
                     # The realisation is already in the member layout the cache
                     # holds. Partial-plate evidence is forced on here.
                     cache[var.name] = cpd.clamp_members(
