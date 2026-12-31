@@ -39,8 +39,7 @@ class ParametricCPD(ParametricFactor):
         to describe the variable's ``type``, and determines which
         parameters ``parametrization`` must produce and how engines propagate
         and sample the variable. Use ``OneHotCategorical`` for a categorical
-        variable: a plain ``Categorical`` is not supported, and some engines
-        return wrong results with it. A list gives one family per
+        variable: a plain ``Categorical`` is not supported. A list gives one family per
         variable, only when ``variable`` is a list.
     parametrization : nn.Module or dict[str, nn.Module] or list of dict
         Required — no default is inferred. Accepts:
@@ -81,8 +80,8 @@ class ParametricCPD(ParametricFactor):
         ``{'temperature': torch.tensor(0.5)}``. Its samples are drawn at the
         temperature of the inference engine instead. The score is the relaxed
         density, not the probability of a hard value, so
-        :class:`BeliefPropagation`, :class:`PgmpyVariableElimination` and the
-        evidence of :class:`ImportanceSampling` need the exact family.
+        :class:`BeliefPropagation` and :class:`PgmpyVariableElimination` do not
+        support relaxed families.
 
     Raises
     ------

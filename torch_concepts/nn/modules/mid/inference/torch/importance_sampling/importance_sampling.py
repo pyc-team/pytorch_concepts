@@ -43,7 +43,7 @@ from typing import Callable, Dict, List, Set, Union
 import torch
 
 from ....graph.bayesian_network import BayesianNetwork
-from ...utils import build_distribution
+from ...utils import EXACT_FAMILY, build_distribution
 from .....outputs import InferenceOutput
 from ..base import TorchBaseInference
 from ..utils import build_relaxed_distribution
@@ -167,11 +167,9 @@ class ImportanceSampling(TorchBaseInference):
     ) -> torch.Tensor:
         """``log p(z, e)`` over all variables, evidence clamped.
 
-        Evidence variables are scored with the distribution of their CPD, which
-        should be an exact family: with a relaxed one the score is a density and
-        not the likelihood that the weight requires. Non-evidence variables are scored with the **relaxed**
-        distribution, matching the proposal's family so the ``p / q`` ratio is
-        consistent. Returns a ``(batch_size,)`` tensor.
+        Evidence variables are scored with the **exact** distribution, even if
+        their CPD is relaxed. The other variables are scored with the **relaxed**
+        distribution, as in the proposal. Returns a ``(batch_size,)`` tensor.
         """
         pgm = self.pgm
         log_p = torch.zeros(batch_size, device=temperature.device)
@@ -194,7 +192,7 @@ class ImportanceSampling(TorchBaseInference):
             # axis too — a flat (batch, size) row would not broadcast.
             value = var.to_member(samples[name])
             if name in evidence_names:
-                d = build_distribution(cpd, params)
+                d = build_distribution(cpd, params, family=EXACT_FAMILY.get(cpd.distribution))
             else:
                 # validate_args=False: relaxed samples may sit on the support
                 # boundary at low temperature (see build_relaxed_distribution).

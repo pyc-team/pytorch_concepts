@@ -59,8 +59,6 @@ def build_relaxed_distribution(
             variable, spec, params,
             lambda p: spec.relaxed(p, temperature, validate_args),
         )
-    if spec.no_relaxed_reason is not None:
-        raise ValueError(f"Variable {variable.name!r}: {spec.no_relaxed_reason}")
     # Continuous families are already reparameterisable — use the exact one.
     return build_distribution(cpd, params)
 

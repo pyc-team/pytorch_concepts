@@ -4,7 +4,6 @@ from __future__ import annotations
 from typing import Dict
 
 import torch
-import torch.distributions as td
 
 from ...factors.cpd import ParametricCPD
 from ...graph.bayesian_network import BayesianNetwork
@@ -80,12 +79,6 @@ class AncestralSamplingInference(ForwardInference):
         """A draw from the variable: relaxed and reparameterised, or exact and hard."""
         if not self.exact:
             return sample_from(cpd, params, temperature)
-        D, variable = cpd.distribution, cpd.variable
-        if issubclass(D, td.Categorical):
-            # Plain Categorical samples *indices*, not a one-hot, so it is built
-            # on the flat parameters and read back into the member layout.
-            flat = {k: variable.to_event(v, k) for k, v in params.items()}
-            return variable.to_member(td.Categorical(**flat).sample())
         return build_distribution(
-            cpd, params, family=EXACT_FAMILY.get(D)
+            cpd, params, family=EXACT_FAMILY.get(cpd.distribution)
         ).sample()

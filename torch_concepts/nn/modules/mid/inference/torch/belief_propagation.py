@@ -10,7 +10,8 @@ from ...graph.probabilistic_model import ProbabilisticModel
 from ...variable import Variable
 from ....outputs import InferenceOutput
 from ..utils import (
-    enumerable_cardinality, factor_table, query_targets, unpack_plates,
+    enumerable_cardinality, factor_table, query_targets, require_exact_families,
+    unpack_plates,
 )
 from .base import TorchBaseInference
 
@@ -43,8 +44,8 @@ class BeliefPropagation(TorchBaseInference):
     discrete with finite cardinality; continuous variables are supported as
     **observed evidence** feeding the factors' energies (the CRF case).
     A discrete variable needs a CPD with an exact family, ``Bernoulli`` or
-    ``OneHotCategorical``. Relaxed families are not supported yet: the marginals
-    are wrong, and no error is raised.
+    ``OneHotCategorical``. Relaxed families are not supported yet and raise an
+    error.
 
     Parameters
     ----------
@@ -82,6 +83,7 @@ class BeliefPropagation(TorchBaseInference):
             raise TypeError(
                 f"BeliefPropagation requires a ProbabilisticModel, got {type(pgm).__name__}."
             )
+        require_exact_families(pgm, self.name)
         super().__init__(pgm)
         if int(iters) < 1:
             raise ValueError(f"iters must be >= 1, got {iters!r}.")

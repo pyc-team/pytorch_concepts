@@ -211,11 +211,7 @@ class DistributionSpec:
         ``(params, temperature, validate_args) -> Distribution`` building the
         reparameterisable surrogate, without the ``Independent`` wrapper, which
         the caller adds. ``None`` means that the exact distribution is already
-        reparameterisable and is used directly, unless ``no_relaxed_reason`` is
-        set.
-    no_relaxed_reason : str, optional
-        Set when the family has no usable surrogate; the message explains what
-        to do instead.
+        reparameterisable and is used directly.
     default_dist_kwargs : mapping, optional
         Constructor kwargs this family needs but cannot infer — currently the
         relaxation ``temperature`` of the Concrete families. Collected across
@@ -235,7 +231,6 @@ class DistributionSpec:
     event_ndims: int = 1
     param_event_ndims: Mapping[str, int] = field(default_factory=dict)
     relaxed: Optional[Callable[..., dist.Distribution]] = None
-    no_relaxed_reason: Optional[str] = None
     default_dist_kwargs: Mapping[str, object] = field(default_factory=dict)
 
     @property
@@ -313,23 +308,6 @@ SPECS: Dict[type, DistributionSpec] = {
         param_activations={"probs": _softmax_activation},
         mode=_argmax_one_hot,
         relaxed=_relaxed_one_hot,
-    ),
-    dist.Categorical: DistributionSpec(
-        types=("categorical",),
-        param_sizes={"probs": _per_element, "logits": _per_element},
-        valid_param_sets=_PROBS_OR_LOGITS,
-        default_params=("probs",),
-        primary_param="probs",
-        param_activations={"probs": _softmax_activation},
-        # A plain Categorical's *value* is encoded as a one-hot of width
-        # ``size`` here, not as a class index — the same encoding
-        # ``inference.utils.encode_states`` uses — so that it matches the
-        # ``(*leading, size)`` layout every cached value and child CPD expects.
-        mode=_argmax_one_hot,
-        no_relaxed_reason=(
-            "plain Categorical cannot be sampled with gradient flow. Use "
-            "OneHotCategorical instead, or always supply this variable as evidence."
-        ),
     ),
     dist.Normal: DistributionSpec(
         types=("continuous",),

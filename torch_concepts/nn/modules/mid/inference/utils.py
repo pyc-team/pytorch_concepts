@@ -372,6 +372,17 @@ else:
     EXACT_FAMILY[_pyro_dist.RelaxedOneHotCategoricalStraightThrough] = dist.OneHotCategorical
 
 
+def require_exact_families(pgm, engine: str) -> None:
+    """Raise if a CPD of ``pgm`` has a relaxed family: its density is not a probability."""
+    relaxed = [name for name, factor in pgm.factors.items()
+               if getattr(factor, "distribution", None) in EXACT_FAMILY]
+    if relaxed:
+        raise ValueError(
+            f"{engine} does not support relaxed distributions, found in the CPDs of "
+            f"{relaxed}. Use Bernoulli or OneHotCategorical instead."
+        )
+
+
 def build_in_member_layout(
     variable: Variable,
     spec,

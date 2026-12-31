@@ -13,7 +13,8 @@ from ...graph.probabilistic_model import ProbabilisticModel
 from ...variable import Variable
 from ....outputs import InferenceOutput
 from ..utils import (
-    enumerable_cardinality, factor_table, query_targets, unpack_plates,
+    enumerable_cardinality, factor_table, query_targets, require_exact_families,
+    unpack_plates,
 )
 from .base import PgmpyBaseInference, _import_pgmpy
 
@@ -49,8 +50,8 @@ class PgmpyVariableElimination(PgmpyBaseInference):
     finite cardinality; continuous variables are supported as **observed
     evidence** feeding the factors' tables (the CRF case).
     A discrete variable needs a CPD with an exact family, ``Bernoulli`` or
-    ``OneHotCategorical``. Relaxed families are not supported yet: the marginals
-    are wrong, and no error is raised.
+    ``OneHotCategorical``. Relaxed families are not supported yet and raise an
+    error.
 
     Parameters
     ----------
@@ -71,6 +72,7 @@ class PgmpyVariableElimination(PgmpyBaseInference):
                 f"{self.name} requires a ProbabilisticModel, "
                 f"got {type(pgm).__name__}."
             )
+        require_exact_families(pgm, self.name)
         super().__init__(pgm)
 
     def __repr__(self) -> str:

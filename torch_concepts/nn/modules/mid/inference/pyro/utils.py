@@ -49,8 +49,8 @@ def build_relaxed_pyro_distribution(
     Raises
     ------
     ValueError
-        If the family has no relaxed counterpart (a plain ``Categorical``). Such
-        a variable can only be an observed site.
+        If the family has no relaxed counterpart. Such a variable can only be an
+        observed site.
     """
     # Reached only during inference, after a Pyro engine was constructed, so
     # Pyro is guaranteed importable here.
@@ -89,10 +89,10 @@ def build_relaxed_pyro_distribution(
         return pyro_dist.Delta(params["value"], event_dim=n_event)
     else:
         # No relaxation that Pyro can sample.
-        reason = spec.no_relaxed_reason or (
-            f"{D.__name__} has no relaxed counterpart that Pyro can sample."
+        raise ValueError(
+            f"Variable {variable.name!r}: {D.__name__} has no relaxed counterpart "
+            "that Pyro can sample."
         )
-        raise ValueError(f"Variable {variable.name!r}: {reason}")
     return d.to_event(n_event)
 
 
@@ -110,7 +110,6 @@ _PARAM_NAMES: Dict[type, Tuple[str, ...]] = {
     td.Normal: ("loc", "scale"),
     td.MultivariateNormal: ("loc", "scale_tril"),
     td.Bernoulli: _PROBS_AND_LOGITS,
-    td.Categorical: _PROBS_AND_LOGITS,
     td.OneHotCategorical: _PROBS_AND_LOGITS,
     td.RelaxedBernoulli: _PROBS_AND_LOGITS,
     td.RelaxedOneHotCategorical: _PROBS_AND_LOGITS,
