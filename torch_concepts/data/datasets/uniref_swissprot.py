@@ -195,8 +195,8 @@ class UniRefSwissProtDataset(ConceptDataset):
     - the representative of each cluster that is not in Swiss-Prot is added as
       an extra sample with only the name and the taxon of its cluster (its GO
       terms and organism are UNKNOWN);
-    - when several records have the same complete sequence (compared before
-      truncation), only one is kept, preferring the Swiss-Prot one.
+    - when several records have the same sequence after truncation to
+      ``max_seq_length``, only one is kept, preferring the Swiss-Prot one.
 
     ``inputs['x']`` contains the amino-acid sequence as a string, truncated to
     ``max_seq_length``. To embed it, use a
@@ -207,10 +207,13 @@ class UniRefSwissProtDataset(ConceptDataset):
 
     - 14 continuous properties computed with Biopython (molecular weight,
       aromaticity, instability index, isoelectric point, ...), rescaled to
-      [0, 1] with fixed limits.
+      [0, 1] with fixed limits. They are computed on the sequence truncated
+      to ``max_seq_length``, as in the original.
     - 6 descriptors, each a categorical concept: UniRef50 cluster name, GO
       biological process, GO cellular component, GO molecular function,
-      organism and taxon. By default each category is a binary column, as in
+      organism and taxon. They come from the Swiss-Prot and UniRef50
+      records of the original, complete sequence, not from the truncated one.
+      By default each category is a binary column, as in
       the repository of the paper, so a sample has the 14 properties followed
       by one indicator per category.
 
@@ -229,8 +232,9 @@ class UniRefSwissProtDataset(ConceptDataset):
         Only the Swiss-Prot records whose cluster is among the UniRef50
         records read get its name and taxon.  ``None`` reads everything.
     max_seq_length : int, optional
-        Sequences are truncated to this length before the properties are
-        calculated and the sequence is stored.  Defaults to 512.
+        Sequences are truncated to this length first: the 14 properties are
+        calculated on the truncated sequence, as in the original, and the
+        duplicates are removed after truncation.  Defaults to 512.
     concept_subset : list of str, optional
         Subset of concept names to retain.  ``None`` keeps all.
     one_hot_encoding : bool, optional
@@ -372,7 +376,7 @@ class UniRefSwissProtDataset(ConceptDataset):
             for count, (sequence, fields) in enumerate(
                 tqdm(proteins, desc="Importing Swiss-Prot", unit="proteins"), start=1
             ):
-                sequence = sequence.upper()
+                sequence = sequence.upper()[:self.max_seq_length]
                 if not sequence:
                     continue
                 connection.execute("""
@@ -380,7 +384,7 @@ class UniRefSwissProtDataset(ConceptDataset):
                         sequence, digest, accession,
                         biological_process, cellular_component, molecular_function, organism
                     ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (sequence[:self.max_seq_length], self._digest(sequence), fields["accession"],
+                """, (sequence, self._digest(sequence), fields["accession"],
                       fields["biological_process"] or None,
                       fields["cellular_component"] or None,
                       fields["molecular_function"] or None, fields["organism"] or None))
@@ -417,10 +421,11 @@ class UniRefSwissProtDataset(ConceptDataset):
                         UPDATE proteins SET cluster_name = ?, taxon = ? WHERE id = ?
                     """, (fields["cluster_name"], fields["taxon"], row_id))
                 if sequence and not matched:
+                    sequence = sequence[:self.max_seq_length]
                     connection.execute("""
                         INSERT INTO proteins (sequence, digest, accession, cluster_name, taxon, swissprot)
                         VALUES (?, ?, ?, ?, ?, 0)
-                    """, (sequence[:self.max_seq_length], self._digest(sequence), accessions[0],
+                    """, (sequence, self._digest(sequence), accessions[0],
                           fields["cluster_name"], fields["taxon"]))
                     added += 1
                     if added == limit:
@@ -428,7 +433,7 @@ class UniRefSwissProtDataset(ConceptDataset):
         return len(matched_clusters), added
 
     def _digest(self, sequence):
-        """Identity of the complete sequence, which is stored truncated."""
+        """Identity of the stored (truncated) sequence."""
         return hashlib.md5(sequence.encode()).digest()
 
     def _remove_duplicates(self, connection):
@@ -484,7 +489,13 @@ class UniRefSwissProtDataset(ConceptDataset):
         )
 
     def _save_concepts(self):
-        """Write mapped concept rows and their annotations in the selected encoding."""
+        """Build the concept matrix, with one row per protein, and save it to disk.
+
+        Each row has the 14 stored properties (normalized if requested) followed by
+        the 6 descriptors, whose category names become 0/1 indicators or class
+        indices, as set by one_hot_encoding. Saves the protein IDs, the matrix and
+        the annotations (concept names, types and cardinalities) in the processed folder.
+        """
         database, id_path, concept_path, annotation_path = self.processed_paths
         with closing(sqlite3.connect(database)) as connection:
             count = connection.execute("SELECT COUNT(*) FROM proteins").fetchone()[0]

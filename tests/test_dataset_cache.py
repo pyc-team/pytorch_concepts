@@ -194,7 +194,7 @@ def test_functions_are_keyed_by_their_code():
 # offline, or processed from fixed raw files that need a download.
 
 FIXED_RAW_FILES = {"AWA2Dataset", "CBISDDSMDataset", "CUBDataset", "CelebADataset",
-                   "HAM10000Dataset", "PneumothoraxDataset"}
+                   "HAM10000Dataset", "PneumothoraxDataset", "UniRefSwissProtDataset"}
 
 
 def _fake_mnist(root, n=40, name="MNIST"):
