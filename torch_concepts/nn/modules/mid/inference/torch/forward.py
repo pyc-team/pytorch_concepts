@@ -183,6 +183,11 @@ class ForwardInference(TorchBaseInference, ABC):
         for pname, t in params.items():
             got = t.shape[: t.dim() - len(variable.param_trailing_shape(pname))]
             if got != leading:
+                if not leading:
+                    raise ValueError(
+                        f"{self.name}: the tensors of the query have no batch dimension. "
+                        "For a single example, add one with x[None]."
+                    )
                 raise ValueError(
                     f"{self.name}: the CPD of {variable.name!r} returned {pname!r} "
                     f"with leading shape {tuple(got)}, but the query's is "

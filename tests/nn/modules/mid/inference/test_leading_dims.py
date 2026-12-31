@@ -12,10 +12,11 @@ import torch
 import torch.distributions as dist
 import torch.nn as nn
 
+from torch_concepts.annotations import Annotations
 from torch_concepts.distributions.delta import Delta
 from torch_concepts.nn import (
-    ImportanceSampling, LearnablePrior, MAPForwardInference, PgmpyVariableElimination,
-    RejectionSampling,
+    ConceptBottleneckModel, ImportanceSampling, LearnablePrior, MAPForwardInference,
+    PgmpyVariableElimination, RejectionSampling,
 )
 from torch_concepts.nn.modules.low.priors import FixedPrior
 from torch_concepts.nn.modules.mid.factors.cpd import ParametricCPD
@@ -166,6 +167,14 @@ class TestForwardLeadingDims:
             p.grad is not None and torch.isfinite(p.grad).all() and p.grad.abs().sum() > 0
             for p in net.parameters()
         )
+
+    def test_a_missing_batch_dimension_is_named(self):
+        annotations = Annotations(labels=["c", "y"], cardinalities=[1, 1], types=["binary"] * 2)
+        model = ConceptBottleneckModel(input_size=4, annotations=annotations, task_names=["y"])
+        x = torch.randn(4)
+        assert model(query=["y"], input=x[None]).logits.shape == (1, 1)
+        with pytest.raises(ValueError, match="no batch dimension"):
+            model(query=["y"], input=x)
 
     def test_mismatched_leading_shapes_raise(self, net):
         eng = _engine(DeterministicInference, net, p_int=0.0)

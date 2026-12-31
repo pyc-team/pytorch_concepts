@@ -40,7 +40,8 @@ def _canonical(value):
     """Return a JSON-ready copy of ``value``, identical for equal configurations.
 
     Mappings become dicts with string keys; sequences, arrays and tensors become
-    lists. A function (e.g. a transform) is represented by its name and source code.
+    lists. A function (e.g. a transform) is represented by its name, its source code, and
+    the values of its default arguments and of the outer variables it uses.
     """
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
@@ -61,8 +62,12 @@ def _canonical(value):
         except (OSError, TypeError):
             raise TypeError(f"function {value.__qualname__!r} has no source code "
                             "to key a cache with") from None
+        source += json.dumps(_canonical([value.__defaults__, value.__kwdefaults__] + [
+            cell.cell_contents for cell in value.__closure__ or ()]))
         return f"{value.__module__}.{value.__qualname__}:{hashlib.sha1(source.encode()).hexdigest()[:10]}"
     text = repr(value)
+    if "Lambda(" in text:  # torchvision prints it without the code of its function
+        raise TypeError("a Lambda transform does not show its function, needed to key a cache")
     if " at 0x" in text or "..." in text:  # a memory address, or abbreviated (a DataFrame)
         raise TypeError(f"{text[:60]!r} has no stable, complete text form to key a cache with")
     return text
@@ -639,7 +644,7 @@ class ConceptDataset(Dataset):
                             recorded[key] = _canonical(bound.arguments[key])
                         except TypeError as error:
                             raise TypeError(f"{type(self).__name__}: argument {key!r}: {error}. "
-                                            "Pass a plain value instead.") from None
+                                            "Pass a plain value or function instead.") from None
                 init(self, *args, **kw)
 
             cls.__init__ = __init__

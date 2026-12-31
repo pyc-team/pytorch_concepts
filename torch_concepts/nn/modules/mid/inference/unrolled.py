@@ -261,7 +261,9 @@ class UnrolledInference(BaseInference):
                 )
 
             # --- Value at each step ---
-            value = getattr(value, "tensor", value)  # an AnnotatedTensor as its tensor
+            if isinstance(value, AnnotatedTensor):  # read by name, as in a static engine
+                var = dbn._templates[name]
+                value = value[list(var.members) if name == var.name else name].tensor
             if t is not None:  # a single step
                 per_step[t][name] = value
             elif value is None or steps == range(1):  # no tensor, or no time axis (step 0 only)

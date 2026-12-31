@@ -247,6 +247,20 @@ def test_an_annotated_tensor_is_read_as_its_tensor():
     assert torch.equal(out.value["c"].tensor, engine.query({"c": targets}, {"x": x}, horizon=H).value["c"].tensor)
 
 
+@pytest.mark.parametrize("name, plain", [
+    ("c", lambda t: t), ("c_a", lambda t: t[..., :1]),  # a plate and a member, at every step
+    ("c_2", lambda t: t[:, 2]), ("c_a_2", lambda t: t[:, 2, :1]),  # and at one step
+])
+def test_an_annotated_tensor_is_read_by_name(name, plain):
+    engine, x, c = UnrolledInference(_model()), torch.randn(B, 3), torch.randn(B, H + 1, 2)
+    swapped = c[:, 2, [1, 0]] if name.endswith("_2") else c[..., [1, 0]]
+    annotations = Annotations(labels=["c_b", "c_a"], cardinalities=[1, 1], types=["continuous"] * 2)
+    given = AnnotatedTensor(swapped, annotations, axis=-1)
+    out = engine.query(["y"], {"x": x, name: given}, horizon=H)
+    expected = engine.query(["y"], {"x": x, name: plain(c)}, horizon=H)
+    assert torch.equal(out.logits.tensor, expected.logits.tensor)
+
+
 # ------------------------------------------------------------- engines ----
 
 def test_ancestral_sampling():

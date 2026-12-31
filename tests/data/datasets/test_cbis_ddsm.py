@@ -363,6 +363,26 @@ def test_plain_function_transform_is_accepted(root):
     assert CBISDDSMDataset(root=root, transform=preprocess)[0]["inputs"]["x"].shape == (1, 3, 4)
 
 
+def test_function_transform_is_keyed_by_the_values_it_uses(root):
+    def scale(k):
+        return lambda image: image * k
+
+    def scale_default(k):
+        def transform(image, k=k):
+            return image * k
+        return transform
+    for make in (scale, scale_default):
+        two, again, three = [CBISDDSMDataset(root=root, transform=make(k)).config_id for k in (2, 2, 3)]
+        assert two == again != three
+
+
+def test_lambda_transform_is_refused(root):
+    transforms = pytest.importorskip("torchvision.transforms")
+    transform = transforms.Compose([transforms.Lambda(lambda image: image * 2)])
+    with pytest.raises(TypeError, match="Lambda transform does not show its function"):
+        CBISDDSMDataset(root=root, transform=transform)
+
+
 class MeanPixel(torch.nn.Module):
     filename = "mean_pixel.pt"
 
