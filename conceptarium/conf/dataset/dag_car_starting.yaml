@@ -7,8 +7,6 @@ name: car_starting
 datamodule:
   _target_: torch_concepts.data.datamodules.categorical_toy_dag.ToyDAGDataModule
 
-  generation_seed: ${dataset.datamodule.seed}    # dataset generation seed
-
   # ===== DAG Structure Configuration =====
   # Car Starting Scenario: engine and wheels determine if car starts
 

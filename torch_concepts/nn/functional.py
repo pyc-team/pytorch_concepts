@@ -27,13 +27,14 @@ from .modules.low.semantic import CMRSemantic
 
 def _default_concept_names(n_concepts: int) -> Dict[int, List[str]]:
     """
-    Generate default concept names for a given shape.
+    Generate default concept names.
 
     Args:
-        shape: List of integers representing the shape of concept dimensions.
+        n_concepts: Number of concepts, also used as the number of dimensions.
 
     Returns:
-        Dict mapping dimension index to list of concept names.
+        Dict mapping each dimension index, from 1 to ``n_concepts``, to a list of
+        ``n_concepts`` names ``concept_{dim}_{i}``.
     """
     concept_names = {}
     for dim in range(n_concepts):
@@ -45,6 +46,8 @@ def _default_concept_names(n_concepts: int) -> Dict[int, List[str]]:
 
 def replace_expand_cols(c_emb: torch.Tensor, idx, c_emb_split: torch.Tensor):
     """
+    Replace each selected column of ``c_emb`` with a block of ``k`` columns.
+
     Works for:
       c_emb: [B, D]        with c_emb_split: [B, m, k]
       c_emb: [B, D, E]     with c_emb_split: [B, m, k, E]
@@ -115,23 +118,24 @@ def grouped_concept_exogenous_mixture(c_emb: torch.Tensor,
                                       c_scores: torch.Tensor,
                                       groups: list[int]) -> torch.Tensor:
     """
-    Vectorized version of grouped concept exogenous mixture.
+    Mix embeddings within groups: sum the embeddings of each group, weighted by
+    their scores.
 
-    Extends  to handle grouped concepts where
-    some groups may contain multiple related concepts. Adapted from "Concept Embedding Models:
+    A group usually holds the states of one concept, with one embedding per state
+    and the state probabilities as scores. Adapted from "Concept Embedding Models:
     Beyond the Accuracy-Explainability Trade-Off" (Espinosa Zarlenga et al., 2022).
 
     Args:
-        c_emb: Concept exogenous of shape (B, n_concepts, emb_size).
-        c_scores: Concept scores of shape (B, sum(groups)).
+        c_emb: Embeddings of shape (B, n_concepts, emb_size), where n_concepts is
+            the total number of columns over all groups.
+        c_scores: Scores of shape (B, n_concepts), used as given.
         groups: List of group sizes (e.g., [3, 4] for two groups).
 
     Returns:
-        Tensor: Mixed exogenous of shape (B, len(groups), emb_size // 2).
+        Tensor: Mixed embeddings of shape (B, len(groups), emb_size).
 
     Raises:
         AssertionError: If group sizes don't sum to n_concepts.
-        AssertionError: If exogenous dimension is not even.
 
     References:
         Espinosa Zarlenga et al. "Concept Embedding Models: Beyond the
@@ -143,7 +147,7 @@ def grouped_concept_exogenous_mixture(c_emb: torch.Tensor,
         >>> from torch_concepts.nn.functional import grouped_concept_exogenous_mixture
         >>>
         >>> # 10 concepts in 3 groups: [3, 4, 3]
-        >>> # Embedding size = 20 (must be even)
+        >>> # Embedding size = 20
         >>> batch_size = 4
         >>> n_concepts = 10
         >>> emb_size = 20
@@ -184,9 +188,9 @@ def concept_orthogonality(
 ) -> torch.Tensor:
     """Mean absolute cosine similarity between ``residual`` and each context.
 
-    One score per sample in ``[0, 1]``: ``0`` when the residual is orthogonal to
-    every concept context, ``1`` when collinear with all of them. Reducing the
-    batch is the caller's; summing it gives Eq. 5 of the paper.
+    Returns one score per sample in ``[0, 1]``: ``0`` when the residual is
+    orthogonal to every concept context, ``1`` when collinear with all of them.
+    The sum over the batch is Eq. 5 of the paper.
 
     Args:
         contexts: ``(*batch, n_concepts, emb_size)`` concept contexts.
@@ -218,12 +222,16 @@ def selection_eval(
     """
     Evaluate concept selection by computing weighted predictions.
 
+    Multiplies the weights and all the predictions elementwise, then sums over
+    the last dimension.
+
     Args:
         selection_weights: Weights for selecting between predictions.
-        *predictions: Variable number of prediction tensors to combine.
+        *predictions: One or more prediction tensors, with the same shape as
+            ``selection_weights``.
 
     Returns:
-        Tensor: Weighted combination of predictions.
+        Tensor: Weighted combination of predictions, without the last dimension.
     """
     if len(predictions) == 0:
         raise ValueError("At least one prediction tensor must be provided.")
@@ -275,16 +283,23 @@ def linear_equation_expl(
     concept_names: Dict[int, List[str]] = None,
 ) -> List[Dict[str, Dict[str, str]]]:
     """
-    Extract linear equations from decoded equations embeddings as strings.
+    Write the linear equations defined by a set of weights as strings.
+
+    Weights whose absolute value, rounded to two decimals, is at most 0.1 are
+    left out.
+
     Args:
-        concept_weights: Equation embeddings with shape (batch_size,
+        concept_weights: Equation weights with shape (batch_size,
             memory_size, n_concepts, n_tasks).
         bias: Bias term to add to the linear models (batch_size,
-            memory_size, n_tasks).
-        concept_names: Concept and task names. If the bias is included, the
-            concept names should include the bias name.
+            memory_size, n_tasks). It appears in the equations as ``bias``.
+        concept_names: Dictionary with the list of concept names under key 1
+            (without the bias) and the list of task names under key 2. Defaults
+            to ``c_0, c_1, ...`` and ``t_0, t_1, ...``.
+
     Returns:
-        List[Dict[str, Dict[str, str]]]: List of predicted equations as strings.
+        List[Dict[str, Dict[str, str]]]: For each sample, a dictionary
+            ``{task name: {"Equation i": equation}}``.
     """
     if len(concept_weights.shape) != 4:
         raise ValueError(
@@ -353,7 +368,9 @@ def logic_rule_eval(
 
     Args:
         concept_weights: concept weights with shape (batch_size,
-            memory_size, n_concepts, n_tasks, n_roles) with n_roles=3.
+            memory_size, n_concepts, n_tasks, n_roles) with n_roles=3. The
+            roles are, in order, the probabilities that the concept appears in
+            the rule as it is, that it appears negated and that it is irrelevant.
         c_pred: concept predictions with shape (batch_size, n_concepts).
         memory_idxs: Long tensor of rule indices with shape (batch_size,
             n_tasks), on the same device as concept_weights. Selects one rule
@@ -421,17 +438,21 @@ def logic_memory_reconstruction(
     y_true: torch.Tensor,
 ) -> torch.Tensor:
     """
-    Reconstruct tasks based on concept reconstructions, ground truth concepts
-    and ground truth tasks.
+    Score how well each logic rule reconstructs the ground truth concepts.
+
+    A rule predicts each concept with probability 1 if it appears in the rule, 0
+    if it appears negated and 0.5 if it is irrelevant. The score of a rule is the
+    probability it gives to the ground truth concepts. It is 1 for the tasks that
+    are false.
 
     Args:
-        concept_weights: concept reconstructions with shape (batch_size,
-            memory_size, n_concepts, n_tasks).
+        concept_weights: rule weights with shape (batch_size, memory_size,
+            n_concepts, n_tasks, 3), as in :func:`logic_rule_eval`.
         c_true: concept ground truth with shape (batch_size, n_concepts).
         y_true: task ground truth with shape (batch_size, n_tasks).
 
     Returns:
-        torch.Tensor: Reconstructed tasks with shape (batch_size, n_tasks,
+        torch.Tensor: Reconstruction scores with shape (batch_size, n_tasks,
             memory_size).
     """
     pos_polarity, neg_polarity, irrelevance = (
@@ -462,12 +483,16 @@ def logic_rule_explanations(
     Extracts rules from rule concept weights as strings.
 
     Args:
-        concept_logic_weights: Rule embeddings with shape
-            (batch_size, memory_size, n_concepts, n_tasks, 3).
-        concept_names: Concept and task names.
+        concept_logic_weights: Rule weights with shape
+            (batch_size, memory_size, n_concepts, n_tasks, 3), as in
+            :func:`logic_rule_eval`.
+        concept_names: Dictionary with the list of concept names under key 1 and
+            the list of task names under key 2. Defaults to ``c_0, c_1, ...`` and
+            ``t_0, t_1, ...``.
 
     Returns:
-        List[Dict[str, Dict[str, str]]]: Rules as strings.
+        List[Dict[str, Dict[str, str]]]: For each sample, a dictionary
+            ``{task name: {"Rule i": rule}}``, with rules such as ``"c_0 & ~ c_1"``.
     """
     if len(concept_logic_weights.shape) != 5 or (
         concept_logic_weights.shape[-1] != 3
@@ -520,14 +545,16 @@ def selective_calibration(
     target_coverage: float,
 ) -> torch.Tensor:
     """
-    Selects concepts based on confidence scores and target coverage.
+    Compute the confidence threshold of each concept for a target coverage.
+
+    Pass the result to :func:`confidence_selection`.
 
     Args:
-        c_confidence: Concept confidence scores.
-        target_coverage: Target coverage.
+        c_confidence: Concept confidence scores of shape (n_samples, n_concepts).
+        target_coverage: Fraction of the samples to select, in [0, 1].
 
     Returns:
-        Tensor: Thresholds to select confident predictions.
+        Tensor: Thresholds of shape (1, n_concepts).
     """
     theta = torch.quantile(
         c_confidence, 1 - target_coverage,
@@ -556,18 +583,19 @@ def confidence_selection(
 
 def soft_select(values, temperature, dim=1) -> torch.Tensor:
     """
-    Soft selection function, a special activation function for a network
-    rescaling the output such that, if they are uniformly distributed, then we
-    will select only half of them. A higher temperature will select more
-    concepts, a lower temperature will select fewer concepts.
+    Turn the outputs of a network into soft selection scores in (0, 1).
+
+    With ``temperature=1``, the entries whose log-softmax is above the average
+    along ``dim`` score more than 0.5. A higher temperature selects more
+    concepts, a lower temperature selects fewer.
 
     Args:
         values: Output of the network.
-        temperature: Temperature for the softmax function [-inf, +inf].
+        temperature: Real number controlling how many concepts are selected.
         dim: dimension to apply the softmax function. Default is 1.
 
     Returns:
-        Tensor: Soft selection scores.
+        Tensor: Soft selection scores, with the shape of ``values``.
     """
 
     softmax_scores = torch.log_softmax(values, dim=dim)
@@ -590,6 +618,11 @@ def completeness_score(
 
     Main reference: `"On Completeness-aware Concept-Based Explanations in
     Deep Neural Networks" <https://arxiv.org/abs/1910.07969>`_
+
+    Note: this function returns the ratio of the two scores. The original
+    definition also subtracts the score of a random prediction from both terms,
+    so that an uninformative whitebox model scores 0. This baseline is omitted
+    here.
 
     Args:
         y_true (torch.Tensor): True labels.
@@ -697,19 +730,19 @@ def tcav_score(
     positive value means an infinitesimal step towards the concept
     increases the target output. The TCAV score is the fraction of inputs
     with positive sensitivity; scores far from 0.5 indicate the concept is
-    relevant to the target. The paper's statistical significance test
-    against CAVs fit on random labels is experiment protocol and is shown
-    in ``examples/utilization/0_layer/5_tcav.py``.
+    relevant to the target. ``examples/low_level/08_tcav.py`` shows how to
+    test the significance of the scores against CAVs fit on random labels, as
+    in the paper.
 
     Main reference:
     Kim et al. "Interpretability Beyond Feature Attribution: Quantitative
     Testing with Concept Activation Vectors (TCAV)", ICML 2018.
     https://proceedings.mlr.press/v80/kim18d
 
-    Note: the sensitivity follows the paper's definition (gradient of the
+    Note: the sensitivity follows the definition of the paper (gradient of the
     target output). The official TCAV code differentiates the softmax
-    cross-entropy loss of the target class instead; to reproduce it
-    exactly, pass a ``head`` returning minus that loss per sample.
+    cross-entropy loss of the target class instead. To reproduce it, pass a
+    ``head`` that returns minus that loss for each sample.
 
     Args:
         embeddings (torch.Tensor): Activations of shape (batch_size,
@@ -717,24 +750,20 @@ def tcav_score(
             CAVs were fit.
         head (Callable): The part of the model downstream of these
             activations, mapping (batch_size, n_features) embeddings to
-            outputs of shape (batch_size, n_outputs) or (batch_size,). The
-            output is the explanandum (e.g. a task class or a downstream
-            concept) — distinct from the ``cavs`` concepts being tested.
-            The head must process samples independently for the per-sample
-            gradients to be exact — put modules that mix the batch (e.g.
-            BatchNorm) in eval mode.
+            outputs of shape (batch_size, n_outputs) or (batch_size,), e.g. the
+            task logits. The head must process samples independently, so put
+            modules that mix the batch (e.g. BatchNorm) in eval mode.
         cavs (torch.Tensor): Concept activation vectors of shape
             (n_concepts, n_features), e.g.
             :attr:`CAVEmbeddingToConcept.cavs`.
         target (Union[int, str, Tuple[str, str]]): Which column of the
-            head output to differentiate. An integer indexes it directly;
-            ignored if the head output is 1-dimensional. A string names a
-            single-column (binary/continuous) concept; a ``(concept,
-            state)`` pair names one state logit of a categorical concept.
-            Names are resolved against the head output's annotation, which
-            requires ``head`` to return an
-            :class:`~torch_concepts.tensor.AnnotatedTensor` (e.g. via a
-            :class:`~torch_concepts.nn.Sequential` with ``out_concepts``).
+            head output to differentiate. An integer is a column index, ignored
+            if the head output is 1-dimensional. A string names a binary or
+            continuous concept. A ``(concept, state)`` pair names one state of a
+            categorical concept. Names require ``head`` to return an
+            :class:`~torch_concepts.tensor.AnnotatedTensor`, e.g.
+            ``lambda x: seq.annotate(seq(x))`` for a
+            :class:`~torch_concepts.nn.Sequential` ``seq`` with ``out_concepts``.
             Default is 0.
 
     Returns:
@@ -821,10 +850,10 @@ def number_of_effective_concepts(
 ) -> float:
     """Number of Effective Concepts (NEC) of a linear layer.
 
-    NEC measures the average number of concepts each class relies on for its
-    prediction, serving as both a **sparsity** and an **information-leakage
-    control** metric: a smaller NEC constrains how much unintended information
-    the bottleneck can encode in the downstream prediction.
+    NEC is the average number of concepts each class relies on for its
+    prediction. It measures sparsity and helps to control information leakage:
+    the fewer concepts a class uses, the less unintended information the
+    bottleneck can pass to the prediction.
 
     Formally, for a weight matrix :math:`W_F \\in \\mathbb{R}^{C \\times k}`
     with :math:`C` classes and :math:`k` concepts:
@@ -891,13 +920,12 @@ def number_of_contributing_concepts(
 ) -> float:
     """Number of Contributing Concepts (NCC) of a concept layer.
 
-    NCC is a **decision-level** sparsity (and information-leakage control)
-    metric that generalises :func:`number_of_effective_concepts` (NEC).
-    Whereas NEC counts nonzero *weights* per class, NCC counts how many
-    concepts are actually needed to *explain* each decision, by ranking
-    concepts by their **contribution** — the magnitude of the concept logit
-    times its class weight — and counting how many top contributors are
-    required to cover a fraction :math:`\\tau` of the total contribution.
+    NCC generalises :func:`number_of_effective_concepts` (NEC) from classes to
+    individual decisions. NEC counts the nonzero weights of each class. NCC
+    counts the concepts needed to explain each decision. The contribution of a
+    concept is the absolute value of its logit times the class weight. NCC is the
+    smallest number of concepts that covers a fraction :math:`\\tau` of the total
+    contribution, averaged over samples and classes.
 
     For a concept logit vector :math:`g(a^{(i)}) \\in \\mathbb{R}^{k}` for
     image :math:`i` and a weight matrix :math:`W_F \\in \\mathbb{R}^{C \\times k}`,
@@ -916,8 +944,9 @@ def number_of_contributing_concepts(
         \\sum_{s=1}^{\\kappa} u^{(i)}_{(s),r} \\geq \\tau
         \\sum_{j=1}^{k} u^{(i)}_{j,r} \\Big\\}.
 
-    At :math:`\\tau = 1` NCC reduces to NEC. Lower NCC means more concise,
-    less leakage-prone explanations.
+    At :math:`\\tau = 1` NCC equals NEC if all the concept logits are nonzero.
+    Lower values correspond to more concise explanations, which are less prone to
+    leakage.
 
     Main reference: `"Learning Concept Bottleneck Models from Mechanistic
     Explanations" (M-CBM, ICLR 2026)
@@ -937,8 +966,9 @@ def number_of_contributing_concepts(
             absolute contribution that the top concepts must cover.
             Default: ``0.95``.
         predicted_class_only (bool): If True, average only over each sample's
-            predicted class (``argmax`` of the logits) instead of over all C
-            classes. Default: ``False``.
+            predicted class (``argmax`` of ``concept_activations @ weight.T``,
+            without the bias of the layer) instead of over all C classes.
+            Default: ``False``.
         cardinalities (list of int, optional): Number of columns each concept
             occupies, in column order, summing to ``k``. Use ``1`` for scalar
             (binary/continuous) concepts and ``m`` for an ``m``-way categorical
@@ -1003,9 +1033,18 @@ def edge_type(graph, i, j):
     else:
         raise ValueError(f'invalid edge type {i}, {j}')
 
-# graph similairty metrics
+# graph similarity metrics
 def custom_hamming_distance(first, second):
-    """Compute the graph edit distance between two partially direceted graphs"""
+    """Compute a weighted edit distance between two partially directed graphs.
+
+    Args:
+        first: Adjacency matrix as a pandas DataFrame. Nodes whose name contains
+            ``#virtual_`` are ignored.
+        second: Same, over the same nodes in the same order.
+
+    Returns:
+        tuple: The distance and the number of node pairs whose edge differs.
+    """
     first = first.loc[[row for row in first.index if '#virtual_' not in row],
                       [col for col in first.columns if '#virtual_' not in col]]
     first = torch.Tensor(first.values)
@@ -1258,10 +1297,9 @@ def minimize_constr(
     .. note::
         This is a wrapper for SciPy's
         `'trust-constr' <https://docs.scipy.org/doc/scipy/reference/optimize.minimize-trustconstr.html>`_
-        method. It uses autograd behind the scenes to build jacobian & hessian
-        callables before invoking scipy. Inputs and objectivs should use
-        PyTorch tensors like other routines. CUDA is supported; however,
-        data will be transferred back-and-forth between GPU/CPU.
+        method. The jacobian and hessian are computed with autograd unless given.
+        Inputs and objectives should use PyTorch tensors. CUDA is supported;
+        however, data will be transferred back-and-forth between GPU/CPU.
 
     Parameters
     ----------
@@ -1280,7 +1318,7 @@ def minimize_constr(
         One of either `lb` or `ub` must be provided. When `lb` == `ub` it is
         interpreted as an equality constraint.
     bounds : dict, optional
-        Bounds on variables. Should a dictionary with at least one
+        Bounds on variables. Should be a dictionary with at least one
         of the following fields:
 
             * lb (Tensor or float) - Lower bounds
@@ -1289,14 +1327,13 @@ def minimize_constr(
         Bounds of `-inf`/`inf` are interpreted as no bound. When `lb` == `ub`
         it is interpreted as an equality constraint.
     max_iter : int, optional
-        Maximum number of iterations to perform. If unspecified, this will
-        be set to the default of the selected method.
+        Maximum number of iterations to perform. Default 1000.
     tol : float, optional
         Tolerance for termination. For detailed control, use solver-specific
         options.
     callback : callable, optional
-        Function to call after each iteration with the current parameter
-        state, e.g. ``callback(x)``.
+        Function to call after each iteration, as ``callback(x, state)`` with
+        the current parameters and the state of the SciPy optimizer.
     disp : int
         Level of algorithm's verbosity:
 
@@ -1305,7 +1342,13 @@ def minimize_constr(
             * 2 : display progress during iterations.
             * 3 : display progress during iterations (more complete report).
     **kwargs
-        Additional keyword arguments passed to SciPy's trust-constr solver.
+        ``jac``, alone or with ``hess``, gives the derivatives of ``f``. ``method`` selects
+        the solver, ``'trust-constr'`` (default) or ``'SLSQP'``. With ``'SLSQP'``,
+        ``constr`` is required and must also contain the jacobian ``jac``. It must
+        be a constraint around 0: ``lb = ub = 0``, ``lb = 0`` without ``ub``, or
+        ``ub = 0`` without ``lb``.
+        ``callback`` is not supported. The other arguments are passed to SciPy's
+        trust-constr solver, and are ignored with ``'SLSQP'``.
         See options `here <https://docs.scipy.org/doc/scipy/reference/optimize.minimize-trustconstr.html>`_.
 
     Returns
@@ -1398,14 +1441,15 @@ def minimize_constr(
             options=dict(verbose=int(disp), maxiter=max_iter, **kwargs),
         )
     elif method == "SLSQP":
-        if constr["ub"] == constr["lb"]:
+        if constr["ub"] == constr["lb"] == 0:
             constr["type"] = "eq"
-        elif constr["lb"] == 0:
+        elif constr["lb"] == 0 and constr["ub"] == np.inf:
             constr["type"] = "ineq"
-        elif constr["ub"] == 0:
+        elif constr["ub"] == 0 and constr["lb"] == -np.inf:
             constr["type"] = "ineq"
-            original_fun2 = constr["fun"]
+            original_fun2, original_jac2 = constr["fun"], constr["jac"]
             constr["fun"] = lambda x: -original_fun2(x)
+            constr["jac"] = lambda x: -original_jac2(x)
         else:
             raise NotImplementedError(
                 "Only equality and inequality constraints around 0 are supported"

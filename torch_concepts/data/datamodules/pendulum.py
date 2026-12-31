@@ -8,8 +8,7 @@ class PendulumDataModule(ConceptDataModule):
     """DataModule for Pendulum dataset with concept-based learning support.
 
     Handles data loading, splitting, and batching for the procedurally generated
-    pendulum scene dataset. Supports
-    flexible train/val/test splitting strategies.
+    pendulum scene dataset.
 
     Parameters
     ----------
@@ -34,8 +33,12 @@ class PendulumDataModule(ConceptDataModule):
         Number of samples per batch. Default: 512
     concept_subset : list of str, optional
         Subset of concept names to use. Default: None
+    label_descriptions : dict, optional
+        Dictionary mapping concept names to descriptions.
     workers : int, optional
         Number of data loading workers. Default: 0
+    **kwargs
+        Additional arguments of :class:`ConceptDataModule`.
 
     Examples
     --------

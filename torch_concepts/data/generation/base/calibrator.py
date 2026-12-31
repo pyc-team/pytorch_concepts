@@ -4,7 +4,8 @@ from torch_concepts.tensor import AnnotatedTensor
 
 
 class Calibrator(ABC):
-    """Change the semantics of raw annotation scores."""
+    """Base class for calibrators, which map raw annotation scores to another
+    scale, such as probabilities."""
 
     @abstractmethod
     def calibrate(self, scores: AnnotatedTensor) -> AnnotatedTensor:

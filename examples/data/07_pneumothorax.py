@@ -3,8 +3,9 @@ SIIM-ACR Pneumothorax
 ======================
 
 SIIM-ACR contains chest radiographs with a native binary ``pneumothorax``
-concept. Downloading requires Kaggle credentials; a community DICOM re-host is
-several GB, even when this example uses only 256 samples.
+concept. The example uses 256 samples, but the complete dataset (several GB) is
+downloaded from Kaggle on first run, which requires Kaggle credentials and
+accepting the rules of the competition.
 
 The example also scores a small set of concepts with CXR-CLIP, a CLIP pretrained
 on chest radiographs and their reports. Its checkpoint (``r50_mcc.tar``, CC BY-NC
@@ -70,6 +71,6 @@ pipeline = ConceptGenerationPipeline(
 generated = pipeline(dm.dataset)["CXRCLIPAnnotator"]
 print(f"Generated: {tuple(generated.shape)}")
 
-for index, label in enumerate(generated.annotation.labels):
+for index, label in enumerate(generated.annotations.labels):
     scores = generated.tensor[:, index]
     print(f"  '{label}': mean={scores.mean():.2f}, range={scores.min():.2f}-{scores.max():.2f}")

@@ -6,7 +6,7 @@ Contributing Guide
 ==================
 
 We welcome contributions to |pyc_logo| PyC! This guide covers the workflow and standards for contributing to the library.
-The links below walk you through contributing a specific new component — a model, dataset, loss, or metric.
+The links below explain how to contribute a new layer, model, dataset, loss, or metric.
 
 .. grid:: 1 1 2 2
     :margin: 3 0 0 0
@@ -92,7 +92,7 @@ How to Contribute
 
 4. **Write documentation & tests** — Update docstrings and ``.rst`` files, add unit tests, and verify all tests pass locally.
 
-5. **Submit a Pull Request** — Push your branch and open a PR to the ``dev`` branch:
+5. **Submit a Pull Request** — Push your branch and open a PR to the ``dev`` branch.
 
 
 Development Setup
@@ -102,19 +102,21 @@ Prerequisites
 ^^^^^^^^^^^^^
 
 - Python 3.10 or higher
-- PyTorch 2.6 or higher
+- PyTorch 2.6 or newer
 
 Installation
 ^^^^^^^^^^^^
-For development, you may want to install PyC in editable mode and have the complete conda environment with all dependencies to test all functionalities:
+The conda environment installs PyC in editable mode, with the dependencies needed to run the tests:
 
 .. code-block:: bash
 
    git clone https://github.com/YOUR_USERNAME/pytorch_concepts.git
    cd pytorch_concepts
-   # create and activate the conda environment (PyC in editable mode, with all extras)
+   # create and activate the conda environment (PyC in editable mode, with the data, tests and conceptarium extras)
    conda env create -f environment.yml
    conda activate pyc
+
+To build the documentation, also run ``pip install -e ".[docs]"``.
 
 
 Reporting Issues

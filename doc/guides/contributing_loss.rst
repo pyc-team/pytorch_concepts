@@ -10,20 +10,19 @@
 Contributing a New Loss
 =======================
 
-This guide explains how to add a new loss term to |pyc_logo| PyC. Terms are plain
-|pytorch_logo| ``nn.Module`` subclasses with no registration boilerplate: declare
-the arguments you need in ``forward`` and return a scalar.
+This guide explains how to add a new loss term to |pyc_logo| PyC. A term is a
+|pytorch_logo| ``nn.Module`` whose ``forward`` declares the arguments it needs and
+returns a scalar.
 
-Read :doc:`Losses <using_loss>` first — it covers the term contract (which
-arguments exist, how they are matched, where a term belongs). This page is only
-about getting a term into the library.
+Read :doc:`Losses <using_loss>` first. It describes the arguments a term can
+declare, how they are matched, and where a term belongs.
 
 
 .. dropdown:: Example: a custom entropy regularizer
    :icon: flame
 
-   An entropy bonus on concept logits, pushing the model towards confident
-   predictions. It declares ``padding_mask`` so it is also safe as a categorical
+   This term penalizes the entropy of the concept predictions, which favors
+   confident predictions. It declares ``padding_mask`` so it is also safe as a categorical
    term, where logits are padded with ``-inf``.
 
    .. code-block:: python
@@ -55,9 +54,9 @@ about getting a term into the library.
                   return self.scale * entropy[mask].mean()
               return torch.zeros((), device=input.device)
 
-   Check it against predictions and a target built by hand — predictions live in
-   logit-space (one column per class), the target in concept-space (one column
-   per concept), and both carry annotations so they can be aligned by name:
+   Check it on random predictions and targets. The predictions have one column per
+   class, and the target one column per concept. Both are annotated, so that they
+   can be aligned by name:
 
    .. code-block:: python
 
@@ -95,8 +94,7 @@ about getting a term into the library.
       EntropyRegularizer`` works.
 
    3. **API reference** — add the class name to the autosummary table in
-      ``doc/modules/nn.loss.rst``, and a row to the built-in terms table in
-      ``doc/guides/using_loss.rst`` if it is generally useful.
+      ``doc/modules/nn.loss.rst``.
 
    4. **Tests** — add a case to ``tests/nn/modules/test_loss.py`` that builds a
       :class:`~torch_concepts.nn.ConceptLoss` with your term, runs a forward pass,

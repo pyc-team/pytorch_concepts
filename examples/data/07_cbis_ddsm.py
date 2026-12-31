@@ -2,12 +2,13 @@
 CBIS-DDSM
 =========
 
-CBIS-DDSM holds mammograms with native categorical concepts. This example uses
+CBIS-DDSM contains mammograms with native categorical concepts. This example uses
 breast density and lesion subtlety as concepts to predict the dataset's three
 pathology classes: benign, benign without callback, and malignant.
 
-A fine-tuned ResNet-18 and Lightning handle training and testing. Data: the
-official splits, downloaded on first run.
+The concept bottleneck model has a fine-tuned ResNet-18 as backbone and is trained
+with Lightning on the mass crops. Data: the official splits, downloaded on first
+run. See :doc:`/guides/cbis_ddsm` for a description of the dataset.
 """
 
 # %%
@@ -44,7 +45,7 @@ def preprocess(image):
 # %%
 # Data
 # ----
-# Native categorical concepts; no label conversion is needed.
+# The three concepts are categorical and are used without conversion.
 dm = CBISDDSMDataModule(
     root=str(DATA_ROOT / "cbis_ddsm"),
     concept_subset=["breast_density", "subtlety", "pathology"],

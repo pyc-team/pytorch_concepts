@@ -1,4 +1,4 @@
-"""Native CBIS-DDSM abnormality/view observations and distributed DICOM images."""
+"""CBIS-DDSM dataset of digitized film mammograms."""
 import os
 import shutil
 import zipfile
@@ -38,9 +38,8 @@ CATEGORICAL_STATES = {
     "subtlety": ("0", "1", "2", "3", "4", "5"),
     "pathology": ("BENIGN", "BENIGN_WITHOUT_CALLBACK", "MALIGNANT"),
 }
-# Atomic vocabularies verified against all four official CSVs and TFDS's
-# cbis_ddsm_{mass_shapes,mass_margins,calc_types,calc_distributions}.txt.
-# N/A and both legacy LUCENT_CENTER spellings remain distinct source values.
+# Values found in the four official CSVs. N/A and the two spellings LUCENT_CENTER
+# and LUCENT_CENTERED are distinct source values.
 DESCRIPTOR_STATES = {
     "mass_shape": (
         "N/A", "ARCHITECTURAL_DISTORTION", "ASYMMETRIC_BREAST_TISSUE",
@@ -75,42 +74,43 @@ IDENTITY_COLUMNS = (
 
 
 class CBISDDSMDataset(ConceptDataset):
-    """CBIS-DDSM, a curated subset of scanned-film DDSM mammography.
+    """CBIS-DDSM, a curated subset of the DDSM collection of digitized film
+    mammograms.
 
-    One sample is one official CSV observation: an abnormality on a breast/view.
-    Multiple abnormalities can share a full mammogram; no rows are deduplicated.
-    The selected CSV determines train/test membership. Mass and calcification
-    have separate descriptor axes, alongside categorical density, assessment,
-    subtlety, and the three original pathology states.
+    One sample is one row of an official CSV file, that is, one abnormality in one
+    view of a breast. Several samples can share the same full mammogram. The
+    concepts are breast density, assessment, subtlety and pathology (categorical),
+    and one binary indicator per state of each descriptor. The descriptors are shape
+    and margin for masses, and type and distribution for calcifications.
 
-    Missing CSVs and image series are downloaded from TCIA automatically. If
-    acquisition fails or downloaded instances cannot be matched unambiguously,
-    an error asks for manual acquisition using the NBIA Data Retriever. Put
-    CSVs in ``root/raw`` and DICOMs below ``root``, keeping the source
-    ``StudyUID/SeriesUID/filename.dcm`` suffixes. Prefix directories may differ.
+    Missing CSVs and image series are downloaded from The Cancer Imaging Archive
+    (TCIA). If a download fails or a downloaded file cannot be matched to its CSV
+    row, an error asks to download the files with the NBIA Data Retriever. Place
+    CSVs in ``root/raw`` and DICOMs below ``root``, in directories ending with the
+    ``StudyUID/SeriesUID/filename.dcm`` path given in the CSV.
 
-    Pixels are float32 tensors of shape ``(1, H, W)`` at native resolution and
-    stored dynamic range. MONOCHROME1 is linearly inverted using the declared
-    BitsStored range, not observed image extrema. No modality/VOI LUT, resizing,
-    normalization, or channel replication is applied. ``transform`` receives
-    this tensor and can supply any downstream preprocessing.
+    Images are float32 tensors of shape ``(1, H, W)``, at native resolution and with
+    the stored pixel values. MONOCHROME1 images are inverted using the range given
+    by their BitsStored attribute. No lookup table, resizing, or normalization is
+    applied. Use ``transform`` for further preprocessing.
 
-    Raw CSV cell strings (including blanks and literal N/A) are retained in
-    ``metadata`` with normalized column names, source row, split, sample ID,
-    and the selected resolved image path. Missing concepts use NaN. Explicit
-    descriptor N/A gets its own indicator; medical descriptor indicators are
-    unknown (NaN) for N/A, rather than asserted absent.
+    The original CSV values are available in ``metadata`` as strings, with
+    normalized column names, together with the source row, split, sample ID, and
+    image path. Missing concept values are NaN. If a descriptor is ``N/A`` in the
+    CSV, its ``N/A`` indicator is 1 and its other indicators are NaN.
 
-    See :doc:`/guides/cbis_ddsm` for acquisition, exact state ordering, known
-    source ambiguities, and the source metadata audit.
+    See :doc:`/guides/cbis_ddsm` for the download, the order of the states, and
+    the statistics and known ambiguities of the source files.
 
     Args:
-        root: Dataset directory. Defaults to ``data/cbis_ddsm``.
+        root: Dataset directory. Defaults to ``~/.cache/pyc/cbis_ddsm`` (or
+            ``$PYC_CACHE/cbis_ddsm``).
         abnormality_type: ``"mass"`` or ``"calcification"``.
-        split: Official ``"train"`` or ``"test"`` CSV membership.
-        image_type: Distributed ``"full"``, ``"cropped"``, or ``"mask"``.
-        transform: Optional callable applied to decoded image tensors.
-        concept_subset: Concept labels or PyC annotation group names.
+        split: Official split, ``"train"`` or ``"test"``.
+        image_type: ``"full"`` mammogram, ``"cropped"`` abnormality, or ``"mask"``
+            of the abnormality.
+        transform: Optional callable applied to the image tensors.
+        concept_subset: Names of concepts or of annotation groups.
 
     References:
         Lee et al., Scientific Data 4, 170177 (2017),
@@ -170,7 +170,7 @@ class CBISDDSMDataset(ConceptDataset):
         )]
 
     def maybe_download(self) -> None:
-        """Download only when the selected CSV or referenced images are missing."""
+        """Download only if the selected CSV or some of its images are missing."""
         if not Path(self.raw_paths[0]).is_file():
             self.download()
             return
@@ -184,7 +184,8 @@ class CBISDDSMDataset(ConceptDataset):
                 return
 
     def download(self) -> None:
-        """Fetch missing selected sources, falling back to manual instructions."""
+        """Download the missing files of this selection. If this fails, raise an error
+        with instructions for a manual download."""
         csv_path = Path(self.raw_paths[0])
         try:
             if not csv_path.is_file():
@@ -228,7 +229,7 @@ class CBISDDSMDataset(ConceptDataset):
 
     @staticmethod
     def _download_file(url: str, destination: Path) -> None:
-        """Stream to a temporary file so interrupted transfers are not reused."""
+        """Download ``url`` to ``destination``, through a temporary file."""
         destination.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=destination.parent) as directory:
             temporary = Path(directory) / destination.name
@@ -271,9 +272,8 @@ class CBISDDSMDataset(ConceptDataset):
                     if not matches and len(members) == 1 and len(requested) == 1:
                         matches = members
                     elif not matches and len(requested) == 1:
-                        # NBIA can rename instances in a mixed crop/mask series.
-                        # Use an explicit product label, never archive position,
-                        # InstanceNumber (often identical), or image dimensions.
+                        # NBIA can rename the files of a series holding both a crop
+                        # and a mask: identify the image by its SeriesDescription.
                         matches = [
                             member for member in members
                             if " ".join(str(read_header(member).get("SeriesDescription", "")).lower().split())
@@ -397,7 +397,7 @@ class CBISDDSMDataset(ConceptDataset):
         return pd.DataFrame(values).astype(np.float32), annotations
 
     def build(self) -> None:
-        """Cache only source metadata, resolved paths, and concept annotations."""
+        """Save the source metadata, image paths, concepts, and annotations to disk."""
         self.maybe_download()
         metadata = self._read_metadata(self.raw_paths[0], self.abnormality_type)
         metadata["split"] = self.split

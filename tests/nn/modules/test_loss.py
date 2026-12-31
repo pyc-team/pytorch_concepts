@@ -145,6 +145,20 @@ class TestConceptLoss(unittest.TestCase):
         self.assertIsNotNone(endogenous.grad)
         self.assertTrue(torch.any(endogenous.grad != 0))
 
+    def test_scale_is_that_of_the_scored_concepts(self):
+        """``scale`` holds only the concepts that have a target."""
+        ann = Annotations(labels=['x', 'v'], cardinalities=[1, 1], types=['continuous'] * 2)
+        loc, scale = AnnotatedTensor(torch.randn(6, 2), ann), AnnotatedTensor(torch.rand(6, 2) + 1, ann)
+        received = {}
+
+        class Spy(nn.Module):
+            def forward(self, input, target, scale):
+                received['scale'] = scale
+                return input.sum()
+
+        ConceptLoss(continuous=Spy())(InferenceOutput(loc=loc, scale=scale), loc['v'])
+        self.assertTrue(torch.equal(received['scale'], scale['v'].tensor))
+
     # ------------------------------------------------------------------
     # __repr__
     # ------------------------------------------------------------------
@@ -1441,4 +1455,18 @@ class TestKLDivergenceLoss:
         expected = dist.kl_divergence(
             dist.Normal(loc, scale), dist.Normal(torch.zeros(8, 3), torch.ones(8, 3))
         ).mean(0).sum()
+        assert torch.allclose(loss, expected)
+
+    def test_normal_prior_and_multivariate_normal_guide(self):
+        """Mixed families are compared as two MultivariateNormals."""
+        torch.manual_seed(0)
+        loc_q, loc_p = torch.randn(8, 3), torch.randn(8, 3)
+        tril = torch.randn(8, 3, 3).tril(-1) + torch.diag_embed(torch.rand(8, 3) + 0.5)
+        scale = torch.rand(8, 3) + 0.5
+        loss = KLDivergenceLoss(["z"])(_kl_output(
+            {"loc": loc_q, "scale_tril": tril}, {"loc": loc_p, "scale": scale}, "continuous"))
+        expected = dist.kl_divergence(
+            dist.MultivariateNormal(loc_q, scale_tril=tril),
+            dist.MultivariateNormal(loc_p, scale_tril=torch.diag_embed(scale)),
+        ).mean()
         assert torch.allclose(loss, expected)

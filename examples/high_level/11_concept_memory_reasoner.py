@@ -2,11 +2,11 @@
 Concept-based Memory Reasoner
 =============================
 
-A Concept-based Memory Reasoner (CMR) predicts each task with a rule picked
-from a learned rulebook instead of a black-box head. A memory decodes, for
-every task and rule, the role each concept plays in the rule (positive literal,
-negative literal, or irrelevant), and a selector picks the rule per sample, so
-every prediction comes with the rule that made it.
+A Concept-based Memory Reasoner (CMR) predicts each task with logic rules from
+a learned rulebook. A memory decodes, for every task and rule, the role each
+concept plays in the rule (positive literal, negative literal, or irrelevant).
+For each sample, a selector assigns a probability to every rule, and the task
+prediction is the average of the rule predictions under these probabilities.
 
 Two things set CMR apart from the other models:
 
@@ -99,8 +99,8 @@ trainer.test(model, datamodule=datamodule)
 # Reading the rules
 # -----------------
 # ``rule_roles`` holds, per task, rule and concept, the probabilities of the
-# three roles; their argmax is the rule. ``rule_selector`` gives how often each
-# rule is used on the test set.
+# three roles; their argmax is the rule. The usage of a rule is its probability
+# under ``rule_selector``, averaged over the test set.
 concepts = model.intermediate_concept_names
 x_test = datamodule.dataset.input_data[datamodule.testset.indices].to(model.device)
 model.eval()

@@ -7,8 +7,9 @@ by Steerling:
 
 ``input_ids -> hidden -> concept logits -> concept features -> token logits``.
 
-The model returns intermediate tensors as a dictionary so callers can inspect
-known concepts, unknown concepts, and reconstructed latent features.
+The known concepts are supervised and have a name. The unknown concepts are
+unsupervised. The model returns a dictionary with the token logits and all
+intermediate tensors.
 """
 
 import logging
@@ -47,9 +48,7 @@ _ALL_COMPONENTS = ("backbone", "known_head", "unknown_head", "lm_head")
 def _default_dtype(dtype: torch.dtype):
     """Temporarily set the global default float dtype, then restore it.
 
-    Used to build the (large) Steerling modules directly in their target dtype
-    so that loading the bf16 checkpoint does not transiently allocate a float32
-    copy of the 8B backbone.
+    Used to build the Steerling modules in the dtype of the checkpoint.
     """
     prev = torch.get_default_dtype()
     torch.set_default_dtype(dtype)
@@ -62,40 +61,31 @@ def _default_dtype(dtype: torch.dtype):
 class SteerlingLowLevelModel(nn.Module):
     """Low-level Steerling concept-bottleneck language model.
 
-    Instantiates and wires all low-level Steerling modules internally.
-    Use :meth:`forward` for end-to-end prediction or the convenience methods
-    for intermediate representations.
+    The hidden state ``h`` of the backbone is reconstructed from the concepts as
+    ``h_bar = k_hat + u_hat + epsilon``. ``k_hat`` and ``u_hat`` are the sums of the
+    embeddings of the top-k known and unknown concepts, weighted by the concept
+    probabilities. ``epsilon`` is an optional residual. The language-model head reads
+    ``h_bar``.
 
     Args:
-        pretrained_components: List of component names to load from the
-            Steerling Hub checkpoint, a subset of ``"backbone"``,
-            ``"known_head"``, ``"unknown_head"``, ``"lm_head"``. ``None``
-            loads nothing.
-        freeze_components: List of component names to freeze after loading;
-            ``None`` freezes nothing.
-        use_unknown: Whether to build the unsupervised "unknown" concept head.
-            When ``False``, the wrapper mirrors upstream's no-unknown-head
-            path (``composed ≈ hidden``) so the LM head sees the raw
-            backbone state.
-        model_id: Hugging Face model id or local path for Steerling weights.
-        config_source: Config source passed to ``resolve_steerling_configs``.
-        n_concepts, n_unknown_concepts, concept_dim, use_epsilon_correction:
-            Common concept-config knobs.  ``None`` (the default) reads the
-            value from the resolved config; any non-``None`` value wins over
-            ``concept_config_overrides``.
-        model_config_overrides: Optional model config overrides.
-        concept_config_overrides: Optional concept config overrides — the
-            escape hatch for any concept key without a dedicated kwarg (e.g.
-            ``factorize_unknown``, ``use_attention_known``).  Passing top-k
-            keys here (``topk_known``, ``unknown_topk``, ...) raises
-            :class:`NotImplementedError` — top-k inference is not implemented
-            yet.
-        dtype: dtype the modules are built in. ``None`` (default) resolves to
-            the config's ``torch_dtype``, then to ``bfloat16`` (Steerling ships
-            bf16 weights), so loading does not allocate a transient float32 copy.
+        model_id: Hugging Face Hub model id of the weights, the config and the
+            tokenizer.
+        config_source: ``"hub"`` (default) reads the config of ``model_id`` from the
+            Hub. ``"steerling"`` uses the defaults of the installed ``steerling``
+            package. The config sets, among others, the number of concepts, the
+            top-k values, the dtype, and whether the model has an unknown head
+            (``use_unknown``).
+        pretrained_components: Names of the components to load from the checkpoint,
+            a subset of ``"backbone"``, ``"known_head"``, ``"unknown_head"``,
+            ``"lm_head"``. Defaults to all. ``None`` loads nothing.
+        freeze_components: Names of the components to freeze after loading. Defaults
+            to all. ``None`` freezes nothing.
+        use_epsilon_correction: Whether ``epsilon`` is the reconstruction error
+            ``h - k_hat - u_hat``, which makes ``h_bar`` equal to ``h``. With
+            ``False`` (default) ``epsilon`` is zero, and the tokens depend only on the
+            concepts. The value in the config is ignored.
 
-    Modules are constructed and loaded on CPU; move the model afterward with
-    the standard ``model.to(device)`` pattern.
+    The modules are built and loaded on CPU. Move the model with ``model.to(device)``.
 
     Example::
 
@@ -105,8 +95,8 @@ class SteerlingLowLevelModel(nn.Module):
         out = model(input_ids)
         logits = out["out_tokens"]                  # (B, T, vocab)
 
-        # Just concept activations
-        concepts = model.encode_concepts(input_ids) # (B, T, n_known)
+        # Logits of the known concepts
+        concepts = out["known_concepts"]            # (B, T, n_known)
 
         # Concept-based hidden-state reconstruction
         h_bar = out["reconstructed_latent"]         # (B, T, D)
@@ -119,8 +109,6 @@ class SteerlingLowLevelModel(nn.Module):
         pretrained_components: list[str] | None = _ALL_COMPONENTS,
         freeze_components: list[str] | None = _ALL_COMPONENTS,
         use_epsilon_correction: bool = False,
-        # ---------- individual config overrides ----------
-        # (win over default config from 'config_source') 
     ):
         super().__init__()
         self.model_id = model_id
@@ -129,7 +117,7 @@ class SteerlingLowLevelModel(nn.Module):
         self.freeze_components = list(freeze_components or [])
         self.use_epsilon_correction = use_epsilon_correction
 
-        # fetch steerling configs (hub JSON or local file)
+        # fetch steerling configs (Hub config or package defaults)
         self.model_cfg, self.concept_cfg, self.other_cfg = resolve_steerling_configs(
             config_source=config_source,
             model_id=model_id,
@@ -137,15 +125,8 @@ class SteerlingLowLevelModel(nn.Module):
         
         self.vocab_size = self.other_cfg.get("vocab_size")
 
-        # put here the code to override the config with the kwargs passed to the constructor
-        #
-        #
-        #
-
-        # Build the Steerling modules directly in the target dtype.
-        # Steerling ships bf16 weights; constructing in float32 and loading the
-        # bf16 checkpoint would transiently allocate a float32 copy of the 8B
-        # backbone (~2x peak memory) plus a redundant down-cast afterwards.
+        # Build the modules in the dtype of the checkpoint. Building them in float32
+        # would double the peak memory.
         dtype = getattr(torch, self.other_cfg.get("torch_dtype", "bfloat16"))
         with _default_dtype(dtype):
             self._build_modules()
@@ -156,11 +137,7 @@ class SteerlingLowLevelModel(nn.Module):
 
 
     def _build_modules(self,) -> None:
-        """Instantiate, load, and freeze all Steerling submodules.
-
-        Called from :meth:`__init__` inside a :func:`_default_dtype` context so
-        every parameter is created in ``self.dtype`` (bf16 by default).
-        """
+        """Instantiate all Steerling submodules, without pretrained weights."""
         # Backbone: tokens -> hidden states.
         self.backbone = CausalDiffusionTextBackbone(
             config=self.model_cfg,
@@ -170,7 +147,6 @@ class SteerlingLowLevelModel(nn.Module):
 
         # Concept encoders.
         # known (supervised): h → k dense concept logits
-        # dense + linear + topk
         self.known_head = SteerlingEmbeddingToConcept(
             in_embeddings=self.model_cfg['n_embd'],
             out_concepts=self.concept_cfg['n_concepts'],
@@ -183,11 +159,10 @@ class SteerlingLowLevelModel(nn.Module):
             pad_multiple=self.concept_cfg['pad_multiple'],
             store_unknown_weights=False,
             apply_topk_to_unknown=False,
-            topk_on_logits=False, # differently from Steerling original implementation, we don't support topk on logits as the activation is a inference concern.
+            topk_on_logits=False, # top-k on logits is not supported
         )
 
         # Unknown concept head (optional)
-        # factorized + linear + topk
         if self.concept_cfg['use_unknown']:
             if self.concept_cfg['n_unknown_concepts'] is None:
                 raise ValueError("n_unknown_concepts must be set when use_unknown=True")
@@ -203,15 +178,15 @@ class SteerlingLowLevelModel(nn.Module):
                 pad_multiple=self.concept_cfg['pad_multiple'],
                 store_unknown_weights=False,
                 apply_topk_to_unknown=self.concept_cfg['apply_topk_to_unknown'],
-                topk_on_logits=False, # differently from Steerling original implementation, we don't support topk on logits as the activation is a inference concern.
+                topk_on_logits=False, # top-k on logits is not supported
                 factorize=self.concept_cfg['factorize_unknown'],
                 factorize_rank=self.concept_cfg['factorize_rank'],
             )
         else:
             self.unknown_head = None
 
-        # Concept-logit + embedding mixing: reconstruct the latent feature from the
-        # concept logits and embeddings, reusing each head's blocked_mix / top-k config.
+        # Mixers: reconstruct the latent feature from the concept probabilities and
+        # embeddings, with the top-k values of each head.
         self.known_concept_mixer = SteerlingConceptEmbeddingMixer(
             n_concepts=self.concept_cfg['n_concepts'],
             head=self.known_head.head,
@@ -225,12 +200,10 @@ class SteerlingLowLevelModel(nn.Module):
             self.unknown_concept_mixer = None
 
         # Epsilon correction term for h_bar = k_hat + (u_hat) + epsilon.
-        # `use_epsilon` toggles whether the residual recovers `h` exactly
-        # (`block_parts`) or leaves `h_bar` as the pure concept
-        # reconstruction (`off`).  `stop_grad_parts` detaches `u_hat`
-        # specifically when unknown concepts are present and epsilon is
-        # off, so the unknown branch doesn't backprop into the backbone.
-        #   (has_unknown, use_epsilon)  →  (mode,           stop_grad_parts)
+        # With `use_epsilon_correction`, `h_bar` equals `h` (`block_parts`).
+        # Without it, `h_bar` is the reconstruction from the concepts (`off`), and
+        # `u_hat` is detached: the token loss gives no gradient to the unknown branch.
+        #   (has_unknown, use_epsilon_correction)  →  (mode, stop_grad_parts)
         #   (True,  True)               →  ("block_parts",  ())
         #   (True,  False)              →  ("off",          (1,))  stop-grad on u_hat
         #   (False, True)               →  ("block_parts",  ())
@@ -242,18 +215,14 @@ class SteerlingLowLevelModel(nn.Module):
             stop_grad_parts=(1,) if self.unknown_head is not None and not self.use_epsilon_correction else (),
         )
 
-        # LM head: reconstructed latent → next-token logits
-        # Alias the backbone's LM head.  Under upstream ``weight_sharing=True``
-        # (Steerling and hub default) its weight is tied to ``transformer.tok_emb.weight``
-        # via ``_tie_weights``, so a single underlying Parameter is shared by
-        # ``self.backbone.transformer.lm_head``, and the backbone's input embedding.
+        # LM head: reconstructed latent → next-token logits. With `weight_sharing` in
+        # the config, loading the pretrained backbone and LM head ties this weight to
+        # the token embedding of the backbone.
         assert self.model_cfg['n_embd'] == self.concept_cfg['concept_dim'], (
             "Steerling constrains concept_dim == n_embd (both 4096 by default)."
         )
         self.lm_head = LinearEmbeddingToConcept(
             in_embeddings=self.concept_cfg['concept_dim'], 
-                # Steerling constrains concept_dim == n_embd (both 4096 by default), so either key
-                # works here. We use concept_dim to stay in the concept-feature space.
             out_concepts=self.vocab_size,
             bias=False
         )
@@ -281,8 +250,7 @@ class SteerlingLowLevelModel(nn.Module):
             )
             self._discard_state_dict(backbone_sd)
             if weight_sharing:
-                # Re-tie defensively in case the upstream module rebuilt
-                # `lm_head.weight` during construction without sharing.
+                # Tie the weights if the transformer has not done it.
                 transformer = self.backbone.transformer
                 if (
                     hasattr(transformer, "lm_head")
@@ -335,14 +303,11 @@ class SteerlingLowLevelModel(nn.Module):
         explicitly requested via ``allow_partial`` (or for keys that are
         documented as legitimately missing, via ``expected_missing``).
 
-        A non-empty missing/unexpected list almost always means the wrapper
-        was built with a config that doesn't match the checkpoint
-        (factorize_unknown, use_attention_*).  Failing loudly is better than
-        silent weight corruption.
+        Missing or unexpected keys usually mean that the config does not match the
+        checkpoint (``factorize_unknown``, ``use_attention_*``).
 
-        ``expected_missing`` covers known exceptions (e.g. weight-tied
-        ``lm_head.weight`` inside the backbone, where the checkpoint stores
-        only ``tok_emb.weight``).
+        ``expected_missing`` lists keys that the checkpoint omits, e.g. the
+        ``lm_head.weight`` of the backbone when it is tied to ``tok_emb.weight``.
         """
         incompatible = module.load_state_dict(state_dict, strict=False)
         expected = set(expected_missing)
@@ -438,11 +403,16 @@ class SteerlingLowLevelModel(nn.Module):
         return self.concept_cfg['concept_dim']
 
     def known_embeddings(self) -> torch.Tensor:
-        """Known concept embeddings ``(n_known, embedding_dim)``."""
+        """Known concept embeddings ``(n_known, embedding_size)``."""
         return self.known_head.embeddings()
 
     def unknown_embeddings(self, cat_factorized: bool = False) -> torch.Tensor | None:
-        """Unknown concept embeddings (packed factorized when applicable)."""
+        """Unknown concept embeddings, or ``None`` without an unknown head.
+
+        A dense head returns ``(n_unknown, embedding_size)``. A factorized head
+        returns the tuple ``(coef, basis)``, or both packed into one tensor with
+        ``cat_factorized=True``. See :meth:`SteerlingEmbeddingToConcept.embeddings`.
+        """
         if self.unknown_head is None:
             return None
         return self.unknown_head.embeddings(cat_factorized=cat_factorized)
@@ -473,22 +443,23 @@ class SteerlingLowLevelModel(nn.Module):
         self,
         input_ids: torch.Tensor,
     ) -> dict[str, torch.Tensor | None]:
-        """End-to-end forward through the concept bottleneck.
-
-        Mirrors the upstream Steerling reference path
-        (``InterpretableCausalDiffusionLM.forward``) by decomposing the
-        reconstructed latent as ``h_bar = k_hat + u_hat + epsilon``, where
-        ``epsilon`` is computed by a :class:`SteerlingResidualCorrection`
-        configured at construction from the ``use_unknown`` and
-        ``use_epsilon_correction`` concept-config flags.
+        """Compute the token logits and the intermediate tensors.
 
         Args:
             input_ids: Token ids, shape ``(B, T)``.
 
         Returns:
-            Dict with ``out_tokens``, ``known_concepts``,
-            ``unknown_concepts``, ``known_mixed``, ``unknown_mixed``,
-            ``epsilon``, and ``reconstructed_latent``.
+            Dictionary with the following entries, where ``D`` is the hidden size:
+
+            - ``out_tokens``: token logits, ``(B, T, vocab)``.
+            - ``known_concepts``: logits of the known concepts, ``(B, T, n_known)``.
+            - ``unknown_concepts``: logits of the unknown concepts,
+              ``(B, T, n_unknown)``, or ``None`` without an unknown head.
+            - ``known_mixed``: ``k_hat``, ``(B, T, D)``.
+            - ``unknown_mixed``: ``u_hat``, ``(B, T, D)``, or ``None`` without an
+              unknown head.
+            - ``epsilon``: residual, ``(B, T, D)``.
+            - ``reconstructed_latent``: ``h_bar``, ``(B, T, D)``.
         """
         h = self.backbone(input_ids)
         k = self.known_head(h)
@@ -527,10 +498,8 @@ class SteerlingLowLevelModel(nn.Module):
     ) -> tuple[torch.Tensor, torch.BoolTensor, torch.BoolTensor]:
         """Build the ``[prompt | MASK × N]`` input tensor for generation.
 
-        Mirrors the reference Steerling generation setup: a single prompt, no
-        padding (Steerling generates one prompt at a time — its backbone has no
-        attention-mask input, so batched/unequal-length prompts are not
-        supported).
+        Only a single prompt is supported, since the backbone has no attention mask
+        for padded batches.
 
         Returns:
             input_ids: Shape ``(1, T)``.
@@ -586,10 +555,8 @@ class SteerlingLowLevelModel(nn.Module):
         tokenizer = self.tokenizer
         mask_id = tokenizer.mask_token_id
 
-        # Special tokens that must never be generated (they would otherwise be
-        # picked as the argmax — the mask token in particular, which a masked
-        # diffusion LM scores highly at unfilled positions, leaving the slot
-        # still masked). Mirrors the reference Steerling generation loop.
+        # Special tokens that must not be generated. The model gives a high score to
+        # the mask token at masked positions.
         banned_ids = [mask_id]
         if tokenizer.pad_token_id is not None:
             banned_ids.append(tokenizer.pad_token_id)
@@ -608,8 +575,7 @@ class SteerlingLowLevelModel(nn.Module):
             token_logits = out["out_tokens"]                           # (1, T, vocab)
 
             # 2. Pick the most confident masked position, take argmax.
-            # Confidence = max softmax probability per position — the
-            # standard masked-diffusion convention (MaskGIT and successors).
+            # Confidence = max softmax probability per position.
             masked_positions = (input_ids[0] == mask_id).nonzero(as_tuple=False).squeeze(-1)
             if masked_positions.numel() == 0:
                 break

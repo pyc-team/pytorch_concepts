@@ -37,12 +37,12 @@ logger = logging.getLogger(__name__)
 
 
 def _canonical(value):
-    """A JSON-ready copy of ``value``, equal for equal configurations: arrays and
-    tensors become lists and dict keys strings, so that tuple keys (e.g. ToyDAG's
-    probability tables) and large arrays, which ``str`` abbreviates, are compared
-    by value. Any mapping or sequence counts as a dict or list, so that a
-    configuration loaded by Hydra keys the same folder as the same values in Python.
-    A function (e.g. a transform) is keyed by its name and source code."""
+    """Return a JSON-ready copy of ``value``, identical for equal configurations.
+
+    Mappings become dicts with string keys; sequences, arrays and tensors become
+    lists. A function (e.g. a transform) is represented by its name, its source code, and
+    the values of its default arguments and of the outer variables it uses.
+    """
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, Mapping):
@@ -62,23 +62,29 @@ def _canonical(value):
         except (OSError, TypeError):
             raise TypeError(f"function {value.__qualname__!r} has no source code "
                             "to key a cache with") from None
+        source += json.dumps(_canonical([value.__defaults__, value.__kwdefaults__] + [
+            cell.cell_contents for cell in value.__closure__ or ()]))
         return f"{value.__module__}.{value.__qualname__}:{hashlib.sha1(source.encode()).hexdigest()[:10]}"
     text = repr(value)
+    if "Lambda(" in text:  # torchvision prints it without the code of its function
+        raise TypeError("a Lambda transform does not show its function, needed to key a cache")
     if " at 0x" in text or "..." in text:  # a memory address, or abbreviated (a DataFrame)
         raise TypeError(f"{text[:60]!r} has no stable, complete text form to key a cache with")
     return text
 
 
-#: Constructor arguments no dataset lists in ``cache_keys`` or ``cache_ignore``: they
-#: never change the stored data, being where it lives or applied by
-#: :class:`ConceptDataset` after loading.
+#: Constructor arguments that no dataset lists in ``cache_keys`` or ``cache_ignore``.
+#: They never change the stored data: ``root`` is its location, and the others are
+#: applied after loading.
 _UNKEYED = ("root", "concept_subset", "label_descriptions")
 
 
 def _cache_contract_problems(cls) -> List[str]:
-    """How dataset class ``cls`` breaks the caching contract, if it does: when it
-    takes a ``root``, each other constructor argument is in its ``cache_keys`` or
-    ``cache_ignore``, and those name only constructor arguments."""
+    """List the ways in which dataset class ``cls`` breaks the caching contract.
+
+    A class that takes a ``root`` must list each of its other constructor arguments
+    in either ``cache_keys`` or ``cache_ignore``, and may list nothing else there.
+    """
     parameters = inspect.signature(cls.__init__).parameters
     arguments = {name for name, p in parameters.items() if name != "self"
                  and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)}
@@ -113,10 +119,9 @@ def _write_atomically(path: str, text: str) -> None:
 
 
 def _write_catalogue(directory: str) -> None:
-    """Write ``directory/catalogue.json``: the ``config.json`` of each configuration
-    folder in ``directory``, by folder name, to find a folder without opening each.
-    It is rebuilt from those files rather than updated, so a folder deleted by hand
-    drops out, and one missed by a concurrent run returns at the next rebuild."""
+    """Write ``directory/catalogue.json``, which maps the name of each configuration
+    folder in ``directory`` to the content of its ``config.json``. The file is rebuilt
+    from the folders present at each call."""
     catalogue = {}
     for name in sorted(os.listdir(directory)):
         try:
@@ -159,19 +164,18 @@ class ConceptDataset(Dataset):
         graph: Optional concept graph, a pandas DataFrame adjacency matrix
             indexed by concept names.
         concept_names_subset: Optional list to select subset of concepts.
-        reorder_by_type: Group same-type concepts contiguously -- binary, then
-            categorical (ascending cardinality), then continuous (default:
-            True), so type-based slicing on the resulting AnnotatedTensor is a
-            view instead of a copy. Ties keep their relative order.
+        reorder_by_type: Whether to order the concepts by type: binary, then
+            categorical (by ascending cardinality), then continuous. Concepts
+            that tie keep their relative order. Since columns may move, select
+            concepts by name (default: True).
         precision: Numerical precision (16, 32, or 64, default: 32).
-        exogenous: Optional exogenous variables (not yet implemented).
+        name: Name of the dataset (default: the class name).
 
     Raises:
         TypeError: If concepts uses an unsupported input type.
-        ValueError: If both an AnnotatedTensor and separate annotations are
-            supplied; annotations are supplied without concepts; annotated
-            values do not describe the concept columns (last axis) of the
-            tensor, or an invalid concept shape or subset is requested.
+        ValueError: If annotations are supplied together with an AnnotatedTensor
+            or without concepts, if they do not match the concept columns (last
+            axis), or if the concept shape or the requested subset is invalid.
         RuntimeError: If concept values and inputs have different sample counts.
 
     Example:
@@ -193,8 +197,8 @@ class ConceptDataset(Dataset):
         ['c1', 'c2', 'c3', 'c4', 'c5']
     """
 
-    # Set by ``ConceptDataModule(max_samples=...)``: the rows are a random draw,
-    # and which draw (None = from the global RNG, so not reproducible).
+    # Set by ``ConceptDataModule(max_samples=...)``: whether the rows are a random
+    # subset of the dataset, and the seed of the draw (None = global RNG).
     is_subset: bool = False
     subset_seed: Optional[int] = None
 
@@ -251,9 +255,8 @@ class ConceptDataset(Dataset):
             # maybe reduce annotations based on subset of concept names
             self._maybe_reduce_annotations(annotations,
                                            concept_names_subset)
-            # group same-type concepts contiguously (stable within each type) so
-            # AnnotatedTensor.binary()/.categorical()/.continuous() resolve to a
-            # view instead of a per-batch advanced-index copy
+            # With the concepts grouped by type, AnnotatedTensor.binary(),
+            # .categorical() and .continuous() return views instead of copies.
             if reorder_by_type:
                 self._annotations = self._maybe_reorder_by_type(self._annotations)
 
@@ -367,10 +370,12 @@ class ConceptDataset(Dataset):
         return self.n_samples
     
     def __getitem__(self, item):
-        """Return a sample using the common concept-dataset dictionary shape.
+        """Return one sample as a dictionary with keys ``'inputs'`` and ``'concepts'``.
 
-        ``concepts['c']`` is the sole learner-facing supervision key and is
-        indexed directly from the dataset's currently selected concepts.
+        ``inputs['x']`` is the input. ``concepts['c']`` holds the concept values
+        selected for training, ``concepts['native']`` the native values, and
+        ``concepts['generated']`` a dictionary with the generated values by name.
+        ``'c'`` and ``'native'`` are None when the dataset does not have them.
         """
         x = self.input_data[item]
         # Plain rows, for default_collate; collate re-annotates the batch.
@@ -399,17 +404,15 @@ class ConceptDataset(Dataset):
         }
 
     def collate(self, samples):
-        """Collate samples into a batch, re-annotating the ground-truth concepts.
+        """Collate samples into a batch with the same structure as a sample.
 
-        Per-sample (plain) concept rows are stacked into
-        ``(batch, ..., n_concepts)`` tensors and re-wrapped as
-        :class:`~torch_concepts.tensor.AnnotatedTensor` carrying the same
-        metadata as their selected, native, or generated source. Unavailable
-        selected/native views remain ``None``. Any fitted scalers are attached
-        under ``'scalers'`` (a reference to the dataset-level dict, so the
-        learner can transform in scaled space and report metrics in the
-        original scale). Used as the DataLoader ``collate_fn`` by
-        :class:`ConceptDataModule`.
+        Concept values are stacked into tensors of shape
+        ``(batch, ..., n_concepts)`` and returned as
+        :class:`~torch_concepts.tensor.AnnotatedTensor` with the annotations of
+        the dataset. Values that are None in the samples stay None. The fitted
+        scalers of the dataset, if any, are added under the key ``'scalers'``.
+        :class:`ConceptDataModule` uses this method as the ``collate_fn`` of its
+        DataLoaders.
         """
         def collate_optional(values, annotations, name):
             if all(value is None for value in values):
@@ -513,11 +516,13 @@ class ConceptDataset(Dataset):
 
     @property
     def annotations(self) -> Optional[Annotations]:
-        """The concept schema: a categorical concept keeps its cardinality, so a
-        model can size its variables. Native ground truth returns the declared
-        schema, a generated one the annotation its pipeline produced.
-        ``concepts.annotations`` describes the stored tensor instead — one column
-        per concept when native, whatever the pipeline shipped when generated."""
+        """Annotations of the concepts selected for training, or None without concepts.
+
+        For native concepts these are the declared annotations, in which a
+        categorical concept keeps its cardinality. Models use them to size their
+        variables. ``concepts.annotations`` describes the stored tensor, where each
+        native concept takes one column. For generated concepts the two coincide.
+        """
         if self._ground_truth_source == "native" and self._annotations is not None:
             return self._annotations
         return self.concepts.annotations if self.concepts is not None else None
@@ -541,7 +546,7 @@ class ConceptDataset(Dataset):
 
     @property
     def graph(self) -> Optional[ConceptGraph]:
-        """Adjacency matrix of the causal graph between concepts."""
+        """Causal graph between the concepts, or None."""
         return self._graph
 
     # Dataset flags #####################################################
@@ -559,7 +564,7 @@ class ConceptDataset(Dataset):
 
     @property
     def has_generated_concepts(self) -> bool:
-        """Whether generated concept vocabularies are available."""
+        """Whether generated concept values are available."""
         return bool(self.generated_concepts)
 
     @property
@@ -612,15 +617,15 @@ class ConceptDataset(Dataset):
     #: cached embeddings (e.g. ``("seed", "n_gen")``). Each combination of their
     #: values gets its own folder, ``root_dir/<hash>`` (see :attr:`processed_dir`).
     cache_keys: Tuple[str, ...] = ()
-    #: Constructor arguments that do not, beyond ``root``, ``concept_subset`` and
-    #: ``label_descriptions``. A dataset taking a ``root`` lists each of its other
-    #: arguments in one of the two; a class that does not is warned when defined.
+    #: Constructor arguments that do not change the stored data. A dataset that takes
+    #: a ``root`` lists each constructor argument either here or in :attr:`cache_keys`,
+    #: except ``root``, ``concept_subset`` and ``label_descriptions``. Otherwise a
+    #: warning is issued when the class is defined.
     cache_ignore: Tuple[str, ...] = ()
 
     def __init_subclass__(cls, **kwargs):
-        """Record the values a dataset's constructor receives for its
-        :attr:`cache_keys`, before it runs: the dataset need not keep them, and
-        what it later does to its attributes cannot move its cache."""
+        """Wrap the constructor of each subclass, to record the values it receives
+        for its :attr:`cache_keys` before it runs."""
         super().__init_subclass__(**kwargs)
         init = cls.__dict__.get("__init__")
         if init is not None:
@@ -639,7 +644,7 @@ class ConceptDataset(Dataset):
                             recorded[key] = _canonical(bound.arguments[key])
                         except TypeError as error:
                             raise TypeError(f"{type(self).__name__}: argument {key!r}: {error}. "
-                                            "Pass a plain value instead.") from None
+                                            "Pass a plain value or function instead.") from None
                 init(self, *args, **kw)
 
             cls.__init__ = __init__
@@ -650,10 +655,9 @@ class ConceptDataset(Dataset):
     def build_config(self) -> dict:
         """The values of :attr:`cache_keys` the dataset was constructed with.
 
-        Data built with other values is never read in place of this, and each
-        configuration's processed files and cached embeddings go to its own folder
-        (see :attr:`processed_dir`). Empty for a dataset without ``cache_keys``,
-        whose files sit directly in ``root_dir``.
+        The processed files and cached embeddings of each configuration are stored
+        in a separate folder (see :attr:`processed_dir`). Empty for a dataset
+        without ``cache_keys``, whose files are stored directly in ``root_dir``.
         """
         return dict(self.__dict__.get("_cache_args", {}))
 
@@ -681,10 +685,9 @@ class ConceptDataset(Dataset):
         return os.path.join(self.root_dir, self.config_id) if self.config_id else self.root_dir
 
     def _make_dir(self, directory: str) -> None:
-        """Create ``directory``; in a configuration folder, also write the
-        configuration to ``config.json``, so the folder can be told apart by eye
-        (and, in ``processed_dir``, marks the build finished), and list it in the
-        ``catalogue.json`` of the folder above."""
+        """Create ``directory``. For a configuration folder, also write its
+        ``config.json`` and update ``catalogue.json`` in the parent folder. In
+        ``processed_dir``, ``config.json`` marks the build as finished."""
         os.makedirs(directory, exist_ok=True)
         if self.config_id:
             path = os.path.join(directory, "config.json")
@@ -702,8 +705,8 @@ class ConceptDataset(Dataset):
             self.download()
 
     def maybe_build(self):
-        # config.json is written once build() returns: a folder without it holds
-        # an interrupted build, which is redone.
+        # config.json is written after build() returns. A folder without it holds
+        # an interrupted build, which is repeated.
         finished = not self.config_id or os.path.exists(os.path.join(self.processed_dir, "config.json"))
         if not (finished and files_exist(self.processed_paths)):
             logger.info(f"Building {type(self).__name__} in {self.processed_dir}")
@@ -712,12 +715,12 @@ class ConceptDataset(Dataset):
             self._make_dir(self.processed_dir)
 
     def download(self) -> None:
-        """Downloads dataset's files to the :obj:`self.root_dir` folder."""
+        """Download the raw files to :obj:`self.root_dir`."""
         raise NotImplementedError
 
     def build(self) -> None:
-        """Eventually build the dataset from raw data to :obj:`self.processed_dir`
-        folder."""
+        """Build the dataset from the raw files and save it to
+        :obj:`self.processed_dir`. Does nothing by default."""
         pass
 
     def load_raw(self, *args, **kwargs):
@@ -725,8 +728,8 @@ class ConceptDataset(Dataset):
         raise NotImplementedError
 
     def load(self, *args, **kwargs):
-        """Loads raw dataset and preprocess data.
-        Default to :obj:`load_raw`."""
+        """Load the dataset and preprocess it. By default, the same as
+        :obj:`load_raw`."""
         return self.load_raw(*args, **kwargs)
 
     # Embedding precomputation #############################################
@@ -740,38 +743,35 @@ class ConceptDataset(Dataset):
         cache_dir: Optional[str] = None,
         force: bool = False,
     ) -> None:
-        """Precompute backbone embeddings and swap them in as ``input_data``.
+        """Replace the inputs by their embeddings under a frozen backbone.
 
-        Runs the (frozen) ``backbone`` over the whole dataset once. Afterwards
-        ``input_data`` holds the ``(n_samples, backbone.out_features)``
-        embeddings and ``embs_precomputed`` is True, so ``__getitem__`` serves
-        embeddings.
+        The ``backbone`` is run once over the whole dataset. Afterwards
+        ``input_data`` holds the embeddings, of shape
+        ``(n_samples, backbone.out_features)``, and ``embs_precomputed`` is True.
 
-        With ``cache=True`` (default) the embeddings are persisted under
-        ``cache_dir`` (by default ``root_dir``) and reloaded on later calls;
-        ``force=True`` recomputes anyway. The file name identifies the backbone
-        and the rows it covers -- e.g. ``bkb_embs_resnet18_n4000_seed7.pt`` -- so
-        the full dataset and each ``max_samples`` subset keep separate caches. A
-        dataset with a :attr:`build_config` keeps them in its configuration folder
-        ``<cache_dir>/<config_id>``, apart from those of other configurations. An
-        unseeded subset redraws its rows every run, and is never cached.
+        With ``cache=True`` (default) the embeddings are saved to disk and reloaded
+        on later calls. The file name contains the backbone, the number of samples
+        and, for a subset drawn with ``max_samples``, its seed, e.g.
+        ``bkb_embs_resnet18_n4000_seed7.pt``. For a dataset with a
+        :attr:`build_config`, the file is stored in ``<cache_dir>/<config_id>``.
+        The embeddings of a subset drawn without a seed are not cached.
 
         Parameters
         ----------
         backbone : Backbone
-            Feature extractor, called on batches of inputs. Its ``filename``
-            names the cache file: give a custom or retrained backbone its own.
+            Feature extractor, called on batches of inputs. The cache file is
+            named after its ``filename``, which must therefore differ between
+            backbones with different weights.
         batch_size : int, default 64
             Batch size for the extraction pass.
         workers : int, default 0
             DataLoader workers for the extraction pass.
         cache : bool, default True
-            Persist the embeddings to disk and reuse them across calls. Pass
-            False to compute in memory only.
+            Whether to save the embeddings to disk and reuse them across calls.
         cache_dir : str, optional
-            Directory for the cache file. Defaults to the dataset's
-            ``root_dir``; set it when the data lives on read-only/shared
-            storage and the cache should go elsewhere (e.g. local scratch).
+            Directory for the cache file (default: the dataset's ``root_dir``).
+            A dataset without a ``root`` requires either ``cache_dir`` or
+            ``cache=False``.
         force : bool, default False
             Recompute even if a cache file exists.
         """
@@ -786,7 +786,7 @@ class ConceptDataset(Dataset):
         if cache:
             if cache_dir is None:
                 cache_dir = self.root_dir
-            if self.config_id:  # apart from the embeddings of other configurations
+            if self.config_id:  # one folder per configuration
                 cache_dir = os.path.join(cache_dir, self.config_id)
             self._make_dir(cache_dir)
             # Key the cache by the rows it holds, so no two sets share a file.
@@ -825,8 +825,8 @@ class ConceptDataset(Dataset):
             collate_fn=collate_fn,
         )
 
-        # Force eval so BatchNorm/Dropout stay deterministic (embeddings are
-        # cached); restore the caller's mode afterwards.
+        # Use eval mode, so that BatchNorm and Dropout are deterministic, and
+        # restore the previous mode afterwards.
         was_training = backbone.training
         backbone.eval()
         embeddings_list = []
@@ -839,7 +839,7 @@ class ConceptDataset(Dataset):
         return torch.cat(embeddings_list, dim=0)
 
     def _subset_rows(self, indices) -> None:
-        """Subset every row-aligned source and rebuild selected supervision."""
+        """Keep only the given rows of the inputs and of all concept values."""
         row_indices = (
             indices.tolist()
             if hasattr(indices, "tolist")
@@ -896,29 +896,25 @@ class ConceptDataset(Dataset):
         generated_gt_name: Optional[str] = None,
         **kwargs,
     ) -> Dict[str, AnnotatedTensor]:
-        """Generate concepts aligned one-to-one with and attach them to this dataset.
+        """Generate concept values for every sample and attach them to this dataset.
 
-        Call :class:`ConceptGenerationPipeline` directly for split-specific
-        tensors or annotation of multiple target datasets.
+        To annotate other datasets or a single split, call the
+        :class:`ConceptGenerationPipeline` directly.
 
         Args:
             concept_pipeline: Pipeline that generates and annotates concepts.
-            class_names: Optional task labels forwarded to the concept
-                generator prompt. For example, an LLM generator can use
-                ``["cat", "dog"]`` to discover properties that distinguish
-                cats from dogs. Annotators do not use these labels.
-            use_as_gt: Select generated concepts as the learner-facing
-                ``dataset.concepts``. If ``True`` and the pipeline returns
-                multiple named sources, ``generated_gt_name`` is required.
-            generated_gt_name: Name of the generated source to use as
-                ``dataset.concepts`` when ``use_as_gt=True``. A pipeline can
-                return several sources, for example one output per annotator
-                plus an aggregated output; this argument chooses exactly one.
-                It must exactly match one key in the dictionary returned by
-                the pipeline. Inspect ``generated.keys()`` to see the valid
-                names (for example, ``"aggregated"`` or
-                ``"train_aggregated"``). Omit it when there is only one
-                generated source.
+            class_names: Optional names of the task classes, passed to the
+                concept generators. For example, an LLM generator can use
+                ``["cat", "dog"]`` to propose properties that distinguish
+                cats from dogs. Annotators do not receive them.
+            use_as_gt: Whether to use generated concepts as ``dataset.concepts``,
+                the concept values used for training. A dataset without native
+                concepts uses its generated concepts in any case.
+            generated_gt_name: Name of the generated output to use as
+                ``dataset.concepts``. It must be a key of the dictionary returned
+                by the pipeline, such as ``"aggregated"``. Required when generated
+                concepts are used for training and the pipeline returns several
+                outputs, for example one per annotator.
             **kwargs: Additional keyword arguments forwarded to
                 ``concept_pipeline``.
 
@@ -974,7 +970,15 @@ class ConceptDataset(Dataset):
         use_as_gt: bool = False,
         generated_gt_name: Optional[str] = None,
     ) -> None:
-        """Store generated concept values together with their metadata."""
+        """Attach generated concept values to this dataset, replacing those already
+        attached.
+
+        Args:
+            concepts: Generated values by name, each of shape
+                ``(n_samples, n_columns)``.
+            use_as_gt: See :meth:`generate_concepts`.
+            generated_gt_name: See :meth:`generate_concepts`.
+        """
         normalized = {}
         for name, values in concepts.items():
             if not isinstance(values, AnnotatedTensor):
@@ -1029,7 +1033,7 @@ class ConceptDataset(Dataset):
         self._resolve_ground_truth()
 
     def _resolve_ground_truth(self) -> None:
-        """Resolve the tensor and annotation used as training supervision."""
+        """Select the concept values and annotations used for training."""
         if self.use_as_gt and self.generated_concepts:
             name = self._resolve_generated_gt_name()
             selected = self.generated_concepts[name]
@@ -1050,7 +1054,7 @@ class ConceptDataset(Dataset):
         )
 
     def _resolve_generated_gt_name(self) -> str:
-        """Return the generated source selected for ground-truth supervision."""
+        """Return the name of the generated concepts used for training."""
         if not self.generated_concepts:
             raise ValueError("No generated concepts are available.")
         if self.generated_gt_name is None:
@@ -1128,22 +1132,21 @@ class ConceptDataset(Dataset):
         )
         
     def set_concepts(self, concepts: AnnotatedTensor):
-        """Replace native values using the metadata established at construction.
+        """Replace the native concept values, keeping the annotations given at
+        construction.
 
-        This does not define a new native schema; datasets constructed without
-        native concepts must use generated-concept APIs to attach generated data.
+        Use :meth:`set_generated_concepts` to attach generated concepts.
 
         Args:
-            concepts: Annotated native values of shape (n_samples, ..., n_concepts),
-                with one column per concept and categorical values stored as
-                class indices. Must contain all selected native labels; columns
-                are selected/reordered by name. Plain values are accepted only
-                by the constructor, which attaches their metadata first.
+            concepts: AnnotatedTensor of native values, of shape
+                (n_samples, ..., n_concepts), with one column per concept and
+                categorical values stored as class indices. It must contain all
+                concepts of the dataset, whose columns are selected by name.
 
         Raises:
             TypeError: If concepts is not an AnnotatedTensor.
-            ValueError: If the native schema is unavailable, the tensor layout
-                is invalid, or required native labels are missing.
+            ValueError: If the dataset was constructed without native concepts,
+                the tensor shape is invalid, or some concepts are missing.
             RuntimeError: If the number of samples differs from the dataset.
         """
         self._validate_native_concepts(concepts)

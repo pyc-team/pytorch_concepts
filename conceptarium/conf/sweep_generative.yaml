@@ -1,6 +1,6 @@
 # =============================================================
-# Generative models (CB-VAE, and CVAE as its baseline), matching
-# examples/utilization/2_model/15.2_concept_bottleneck_vae_lightning.py.
+# Generative models (CB-VAE, and CVAE as its baseline). See also
+# examples/high_level/09_concept_bottleneck_vae.py.
 # =============================================================
 defaults:
   - _default
@@ -25,7 +25,7 @@ hydra:
 
 seed: 42
 
-# The guide reads raw pixels
+# The variational guide reads raw pixels
 precompute_embeddings: False
 
 dataset:

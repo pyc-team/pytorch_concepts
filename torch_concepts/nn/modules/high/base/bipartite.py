@@ -1,18 +1,15 @@
 """Bipartite-graph mixin and abstract base for concept→task models.
 
-A *bipartite* concept model splits its variables into two layers — concepts and
-tasks — with edges only from concepts to tasks (no concept→concept edges). This
+A *bipartite* concept model splits its variables into two layers, concepts and
+tasks, with edges only from concepts to tasks (no concept→concept edges). This
 module provides:
 
-* :class:`BipartiteMixin` — derives the bipartite :class:`ConceptGraph` from a
+* :class:`BipartiteMixin`, which derives the bipartite :class:`ConceptGraph` from a
   list of ``task_names`` (the rest of the annotation labels become the concept
-  layer). Shared by every bipartite model so the graph-building logic lives in
-  one place.
-* :class:`BipartiteModel` — abstract bipartite model (a ``DirectedGraphModel``
-  using the mixin) and the parent of the concrete bipartite models (CBM, CEM).
-  It builds the bipartite graph but leaves ``_build_probabilistic_model``
-  abstract, so each concrete model assembles its own probabilistic model
-  explicitly.
+  layer);
+* :class:`BipartiteModel`, the abstract parent of the bipartite models (CBM, CEM,
+  CMR). It builds the bipartite graph, and each concrete model builds its own
+  probabilistic model.
 """
 from abc import ABC
 from typing import List, Union
@@ -68,14 +65,9 @@ class BipartiteMixin:
 
 
 class BipartiteModel(BipartiteMixin, DirectedGraphModel, ABC):
-    """Abstract base for bipartite concept→task models (parent of CBM and CEM).
+    """Abstract base for bipartite concept→task models (parent of CBM, CEM and CMR).
 
-    Combines the bipartite graph assumption (:class:`BipartiteMixin`, which derives
-    the concept→task graph from ``task_names``) with the directed-graph
-    (Bayesian network) lifecycle (:class:`DirectedGraphModel`).
-
-    It deliberately does **not** assemble the probabilistic model: concrete
-    subclasses implement :meth:`_build_probabilistic_model` themselves so that the
-    mid-level elements they construct (variables, CPDs, the Bayesian network) are
-    visible directly in the model class. The shared :meth:`setup_inference` wiring is inherited.
+    A :class:`DirectedGraphModel` whose concept→task graph is derived from
+    ``task_names`` by :class:`BipartiteMixin`. Concrete subclasses build ``self.pgm``
+    in their ``__init__`` and then call :meth:`setup_inference`.
     """

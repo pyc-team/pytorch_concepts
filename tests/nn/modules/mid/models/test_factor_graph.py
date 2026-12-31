@@ -16,7 +16,7 @@ from torch_concepts.nn.modules.low.priors import LearnablePrior
 
 
 def _bin(name):
-    return ConceptVariable(name, distribution=dist.Bernoulli, size=1)
+    return ConceptVariable(name, type="binary", size=1)
 
 
 class _ConcreteModel(ProbabilisticModel):
@@ -82,8 +82,8 @@ class TestProbabilisticModelGraph:
 class TestGraphKind:
     def _cpd_pair(self):
         a, b = _bin("a"), _bin("b")
-        cpd_a = ParametricCPD(variable=a, parametrization={"logits": LearnablePrior(1)})
-        cpd_b = ParametricCPD(variable=b, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
+        cpd_a = ParametricCPD(variable=a, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(1)})
+        cpd_b = ParametricCPD(variable=b, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
         return a, b, cpd_a, cpd_b
 
     def test_is_directed(self):
@@ -100,7 +100,7 @@ class TestGraphKind:
     def test_is_mixed(self):
         a, b, cpd_a, cpd_b = self._cpd_pair()
         c = _bin("c")
-        cpd_c = ParametricCPD(variable=c, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
+        cpd_c = ParametricCPD(variable=c, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
         pot = ParametricPotential(scope=[b, c], parametrization=LearnablePrior(4), name="phi_bc")
         pm = _ConcreteModel(variables=[a, b, c], factors=[cpd_a, cpd_b, cpd_c, pot])
         assert pm.is_mixed
@@ -130,7 +130,7 @@ class TestMarkovNetwork:
 
     def test_rejects_cpd(self):
         a, b = _bin("a"), _bin("b")
-        cpd_a = ParametricCPD(variable=a, parametrization={"logits": LearnablePrior(1)})
+        cpd_a = ParametricCPD(variable=a, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(1)})
         pot = ParametricPotential(scope=[b], parametrization=LearnablePrior(2), name="ub")
         with pytest.raises(TypeError, match="ParametricPotential"):
             MarkovNetwork(variables=[a, b], factors=[cpd_a, pot])
@@ -139,8 +139,8 @@ class TestMarkovNetwork:
 class TestBayesianNetworkReparenting:
     def _bn(self):
         a, b = _bin("a"), _bin("b")
-        cpd_a = ParametricCPD(variable=a, parametrization={"logits": LearnablePrior(1)})
-        cpd_b = ParametricCPD(variable=b, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
+        cpd_a = ParametricCPD(variable=a, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(1)})
+        cpd_b = ParametricCPD(variable=b, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
         return BayesianNetwork(variables=[a, b], factors=[cpd_a, cpd_b])
 
     def test_bn_is_probabilistic_model(self):
@@ -158,20 +158,20 @@ class TestBayesianNetworkReparenting:
 
     def test_bn_rejects_potential_factor(self):
         a, b = _bin("a"), _bin("b")
-        cpd_a = ParametricCPD(variable=a, parametrization={"logits": LearnablePrior(1)})
+        cpd_a = ParametricCPD(variable=a, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(1)})
         pot = ParametricPotential(scope=[b], parametrization=LearnablePrior(2), name="b")
         with pytest.raises(TypeError, match="ParametricCPD"):
             BayesianNetwork(variables=[a, b], factors=[cpd_a, pot])
 
     def test_bn_wrong_count_message_preserved(self):
         a = _bin("a")
-        cpd_a = ParametricCPD(variable=a, parametrization={"logits": LearnablePrior(1)})
+        cpd_a = ParametricCPD(variable=a, distribution=dist.Bernoulli, parametrization={"logits": LearnablePrior(1)})
         with pytest.raises(ValueError, match="exactly one factor per variable"):
             BayesianNetwork(variables=[a], factors=[])
 
     def test_bn_cycle_message_preserved(self):
         a, b = _bin("a"), _bin("b")
-        cpd_a = ParametricCPD(variable=a, parametrization={"logits": nn.Linear(1, 1)}, parents=[b])
-        cpd_b = ParametricCPD(variable=b, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
+        cpd_a = ParametricCPD(variable=a, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(1, 1)}, parents=[b])
+        cpd_b = ParametricCPD(variable=b, distribution=dist.Bernoulli, parametrization={"logits": nn.Linear(1, 1)}, parents=[a])
         with pytest.raises(ValueError, match="cycle"):
             BayesianNetwork(variables=[a, b], factors=[cpd_a, cpd_b])

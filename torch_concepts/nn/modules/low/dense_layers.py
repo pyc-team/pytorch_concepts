@@ -73,7 +73,7 @@ class Dense(nn.Module):
 
     where :math:`\mathbf{x} \in \mathbb{R}^{d_{in}}, \mathbf{x}^{\prime} \in
     \mathbb{R}^{d_{out}}` are the input and output features, respectively,
-    :math:`\boldsymbol{\Theta} \in \mathbb{R}^{d_{out} \times d_{in}} \mathbf{b}
+    :math:`\boldsymbol{\Theta} \in \mathbb{R}^{d_{out} \times d_{in}}, \mathbf{b}
     \in \mathbb{R}^{d_{out}}` are trainable parameters, and :math:`\sigma` is
     an activation function.
 
@@ -151,9 +151,8 @@ class MLP(nn.Module):
         else:
             self.register_parameter('readout', None)
 
-        # Declared like ``nn.Linear``/``Backbone`` do, so anything that sizes a
-        # downstream layer from its input can read it off an MLP too (a CPD
-        # trunk, ``BaseModel._setup_backbone``, ``LazyConstructor``).
+        # Output size, read when this MLP is the trunk of a CPD or the backbone of
+        # a high-level model.
         self.out_features = output_size if output_size is not None else hidden_size
 
     def reset_parameters(self) -> None:
@@ -215,7 +214,7 @@ class ResidualMLP(nn.Module):
 
         self.skip_connections = nn.ModuleList()
         for i in range(n_layers):
-            if i == 0 and input_size != output_size:
+            if i == 0 and input_size != hidden_size:
                 self.skip_connections.append(nn.Linear(input_size,
                                                        hidden_size))
             elif parametrized_skip:
@@ -284,8 +283,8 @@ class LinearEmbeddingEncoder(torch.nn.Module):
         torch.Size([4, 5, 16])
 
     See Also:
-        MLPEmbeddingEncoder: the same interface with an MLP trunk and
-            optional normalisation, for when a linear map is not enough.
+        MLPEmbeddingEncoder: a nonlinear version, with an MLP and optional
+            normalisation.
 
     References:
         Espinosa Zarlenga et al. "Concept Embedding Models: Beyond the
@@ -334,16 +333,13 @@ class LinearEmbeddingEncoder(torch.nn.Module):
 
 class MLPEmbeddingEncoder(torch.nn.Module):
     """
-    MLP-based encoder that transforms a latent into a set of embeddings.
+    MLP-based encoder that transforms its input into a set of embeddings.
 
-    Generalizes :class:`LinearEmbeddingEncoder` with an :class:`MLP` trunk
-    (hidden layers, dropout) and an optional normalisation on each output
-    embedding row. Reach for it when the input is a latent the model will
-    later sample from a *prior* rather than from the posterior it was trained
-    on, as in a concept bottleneck generative model: a linear map extrapolates
-    without bound, so an unusual latent produces embeddings that land far
-    outside anything the downstream decoder ever saw. A hidden layer gives the
-    map somewhere to bend; ``norm='layer'`` bounds what comes out of it.
+    Generalizes :class:`LinearEmbeddingEncoder` with an :class:`MLP` (hidden
+    layers, dropout) and an optional normalisation of each output embedding.
+    The normalisation is useful in generative models, where the input is a
+    latent variable. A latent sampled from the prior may differ from those seen
+    in training, and ``norm='layer'`` keeps the scale of its embeddings bounded.
 
     Args:
         in_features (int): Number of input features.
@@ -355,13 +351,12 @@ class MLPEmbeddingEncoder(torch.nn.Module):
         activation (str, optional): Activation after each hidden layer.
             (default: ``'relu'``)
         dropout (float, optional): Dropout probability. (default: 0.)
-        norm (str or None, optional): ``'layer'`` or ``'batch'``, applied to
-            each output embedding row; ``None`` for no normalisation.
-            Defaults to ``'layer'``. ``'batch'`` is a ``BatchNorm1d`` over the
-            flat projection, which accepts a single batch axis only — it
-            raises under an inference engine that adds a leading sample
-            dimension, and it makes one generated sample decode differently
-            from a batch of them. ``'layer'`` has neither problem.
+        norm (str or None, optional): ``'layer'`` applies a ``LayerNorm`` to each
+            output embedding. ``'batch'`` applies a ``BatchNorm1d`` to the
+            concatenated embeddings. It requires inputs of shape
+            ``(batch, in_features)``, and raises an error with inference engines
+            that add a leading sample dimension. ``None`` disables the
+            normalisation. (default: ``'layer'``)
 
     Example:
         >>> import torch
@@ -376,8 +371,8 @@ class MLPEmbeddingEncoder(torch.nn.Module):
         >>> encoder(torch.randn(4, 128)).shape
         torch.Size([4, 5, 16])
 
-        Extra leading axes — an inference engine's sample dimension — pass
-        through untouched:
+        Additional leading dimensions, such as the sample dimension of an
+        inference engine, are preserved:
 
         >>> encoder(torch.randn(2, 4, 128)).shape
         torch.Size([2, 4, 5, 16])
@@ -417,9 +412,8 @@ class MLPEmbeddingEncoder(torch.nn.Module):
             dropout,
         )
 
-        # 'batch' goes before the unflatten so it normalises the flat projection
-        # the way the reference does; 'layer' after it, so each embedding row is
-        # normalised on its own rather than the concatenation of all of them.
+        # 'batch' is applied before the unflatten, to the concatenated embeddings;
+        # 'layer' is applied after it, to each embedding separately.
         if norm == 'batch':
             self.norm_layer = torch.nn.BatchNorm1d(n_embeddings * resolved_out)
         elif norm == 'layer':
@@ -470,8 +464,9 @@ class SelectorEmbeddingEncoder(torch.nn.Module):
         n_embeddings: Number of output embeddings. Defaults to ``1``.
         memory_size: Number of memory slots. Defaults to ``2``.
         temperature: Temperature parameter for selection. Defaults to ``1.0``.
-        *args: Additional arguments for the linear layer.
-        **kwargs: Additional keyword arguments for the linear layer.
+        *args: Additional arguments for the last linear layer of the selector.
+        **kwargs: Additional keyword arguments for the last linear layer of the
+            selector.
 
     Example:
         >>> import torch
@@ -529,7 +524,7 @@ class SelectorEmbeddingEncoder(torch.nn.Module):
         # init memory of embeddings [n_embeddings, memory_size * out_features]
         self.memory = torch.nn.Embedding(n_embeddings, memory_size * out_features)
 
-        # init selector [B, n_embeddings]
+        # init selector [B, n_embeddings, memory_size]
         self.selector = torch.nn.Sequential(
             torch.nn.Linear(in_features, out_features),
             torch.nn.LeakyReLU(),
@@ -555,13 +550,13 @@ class SelectorEmbeddingEncoder(torch.nn.Module):
         selection via Gumbel-softmax.
 
         Args:
-            x: Input tensor of shape ``(..., in_features)``.
+            x: Input tensor of shape ``(batch_size, in_features)``.
             sampling: If True, use Gumbel-softmax for hard selection;
                      if False, use soft attention (default: False).
 
         Returns:
             torch.Tensor: Selected embeddings of shape
-                         ``(..., n_embeddings, out_features)``.
+                         ``(batch_size, n_embeddings, out_features)``.
         """
         memory = self.memory.weight.view(-1, self.memory_size, self.out_features)
         mixing_coeff = self.selector(x)

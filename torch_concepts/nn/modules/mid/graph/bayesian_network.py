@@ -12,14 +12,13 @@ from .probabilistic_model import ProbabilisticModel
 from ..variable import Variable
 
 class BayesianNetwork(ProbabilisticModel):
-    """Directed, acyclic graph wiring a list of ``Variable``s to a list of
-    ``ParametricCPD``s.
+    """Directed graphical model: a directed acyclic graph (DAG) over variables,
+    with one :class:`ParametricCPD` per variable.
 
-    A :class:`ProbabilisticModel`: whose underlying graph is a directed acyclic graph (DAG). 
-    The constructor validates the structure (one factor per variable, no duplicate names, 
-    every parent reference resolves, DAG only), runs a topological sort, and stores the graph
-    ready for inference engines. ``factors`` is keyed by child variable name
-    (which is a ``ParametricCPD``'s ``name``), preserving the historical API.
+    The constructor checks the structure (one CPD per variable, no duplicate
+    names, every parent among ``variables``, no cycle) and sorts the variables
+    in topological order. ``factors`` is keyed by the name of the child
+    variable.
 
     Parameters
     ----------
@@ -62,9 +61,8 @@ class BayesianNetwork(ProbabilisticModel):
     def _validate_factors(self) -> None:
         """Directed validation: one factor per variable, then parent checks.
 
-        Replaces :meth:`ProbabilisticModel._validate_factors` (called from
-        ``ProbabilisticModel.__init__``) so ``BayesianNetwork`` keeps its
-        DAG-specific error messages and its parent dedup.
+        Overrides :meth:`ProbabilisticModel._validate_factors`, which
+        ``ProbabilisticModel.__init__`` calls.
         """
         if set(self._factors.keys()) != set(self.variables.keys()):
             raise ValueError(

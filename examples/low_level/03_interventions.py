@@ -113,8 +113,8 @@ with torch.no_grad(), intervention(
     c_logits, y_logits = model(x_test)
 report("correct both concepts:", c_logits, y_logits)
 
-# An expert's time is limited: correct only the least confident of the two
-# concepts of each sample (``quantile=0.5``).
+# With ``quantile=0.5``, only the least confident of the two concepts of each
+# sample is corrected.
 with torch.no_grad(), intervention(
     model.concept_encoder,
     GroundTruthIntervention(c_true),
@@ -141,9 +141,9 @@ print("intervention curve:     task accuracy", " -> ".join(f"{accuracy:.3f}" for
 # %%
 # Do-interventions
 # ----------------
-# What would the model predict if ``C1`` were true? Forcing its logit to a
-# large positive value flips the XOR prediction where ``C1`` was predicted
-# false, and leaves it alone where ``C1`` was already true.
+# ``C1`` is set to true for every sample, by replacing its logit with a large
+# positive value. The XOR prediction flips for most samples where ``C1`` was
+# predicted false, and is unchanged for most samples where it was already true.
 with torch.no_grad():
     c_logits, y_logits = model(x_test)
     with intervention(

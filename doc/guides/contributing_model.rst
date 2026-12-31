@@ -10,12 +10,10 @@
 Contributing a New Model
 ========================
 
-This guide explains how to add a new high-level concept-based model to |pyc_logo| PyC.
-All high-level models extend :class:`~torch_concepts.nn.modules.high.base.bipartite.BipartiteModel`,
-which wires together the backbone, the probabilistic graphical model, and the inference
-engine for you. Your job as a contributor is to write a single ``__init__`` that
-assembles the Bayesian network specific to your model. Everything else — the forward
-pass, Lightning training, concept queries — is inherited.
+This guide explains how to add a new high-level concept-based model to |pyc_logo| PyC. The worked
+example is a *bipartite* model, in which every concept is a parent of every task, such as
+:class:`~torch_concepts.nn.ConceptBottleneckModel` and
+:class:`~torch_concepts.nn.ConceptEmbeddingModel`.
 
 
 .. dropdown:: Prerequisites
@@ -33,7 +31,7 @@ pass, Lightning training, concept queries — is inherited.
      :class:`~torch_concepts.nn.ConceptVariable`, and
      :class:`~torch_concepts.nn.EmbeddingVariable`. Skim
      :doc:`Using the Mid-Level API <using_mid_level>` if you haven't.
-   - **The |pyc_logo| PyC development setup** — see :doc:`Contributing <contributing>` for
+   - **The PyC development setup** — see :doc:`Contributing <contributing>` for
      how to install the library in editable mode and run the tests.
 
    You do **not** need to understand the inference engine internals — the base class
@@ -43,21 +41,35 @@ pass, Lightning training, concept queries — is inherited.
 .. dropdown:: Model Structure
    :icon: code
 
-   Every high-level bipartite model extends
-   :class:`~torch_concepts.nn.modules.high.base.bipartite.BipartiteModel`.
-   The class hierarchy is::
+   A high-level model wraps a mid-level model: a :class:`~torch_concepts.nn.BayesianNetwork` with
+   its inference engines. It builds the network from the :class:`~torch_concepts.Annotations`, so
+   the same class works for any set of concepts, with any number, types and cardinalities. A model
+   that does not support every concept type lists the supported ones in ``supported_concept_types``.
 
-       BipartiteModel  (BipartiteMixin + DirectedGraphModel)
-       └── YourModel
+   A new model extends one of the three classes in green, depending on the structure of its
+   graph. The base classes are in ``torch_concepts/nn/modules/high/base/``.
 
-   You only implement ``__init__``. The required steps are:
+   .. figure:: /_static/img/model_base_classes.png
+      :alt: Class diagram. GraphModel extends BaseModel. DirectedGraphModel and UndirectedGraphModel,
+            which is not implemented yet, extend GraphModel. BipartiteModel and HomogenGraphModel
+            extend DirectedGraphModel. A new model extends BipartiteModel and implements _build_model,
+            extends HomogenGraphModel and implements build_encoder and build_predictor, or extends
+            DirectedGraphModel and implements _resolve_graph and _build_model.
+      :align: center
+      :width: 100%
+      :figclass: sd-mb-4
 
-   1. Call ``super().__init__(input_size, annotations, task_names, lightning, **kwargs)``
-      to let the base class set up the backbone and annotations.
+      Base classes of the high-level models. Each arrow points to the class being extended.
+      ``_resolve_graph`` is not needed if the user provides the graph.
+
+   The rest of this guide extends ``BipartiteModel``. The required steps in ``__init__`` are:
+
+   1. Call ``super().__init__(...)`` with keyword arguments, as in the example below.
+      The base class sets up the backbone and the annotations.
    2. Build ``self.pgm`` — a :class:`~torch_concepts.nn.BayesianNetwork` whose
       variables and factors describe your model.
    3. Call ``self.setup_inference(inference, inference_kwargs, train_inference, train_inference_kwargs)``
-      to wire the inference engine.
+      to create the inference engines.
 
    **What** ``super().__init__`` **gives you**
 
@@ -66,66 +78,53 @@ pass, Lightning training, concept queries — is inherited.
    - ``self.input_size`` — raw input dimension.
    - ``self.latent_size`` — backbone output dimension (equals ``input_size`` when no
      backbone is provided).
-   - ``self.backbone`` — the backbone ``nn.Module`` (default: ``MLP(input_size, latent_size)``).
+   - ``self.backbone`` — the backbone ``nn.Module`` (default: ``nn.Identity()``).
    - ``self.concept_annotations`` — the :class:`~torch_concepts.Annotations` object.
    - ``self.intermediate_concept_names`` — concept labels that are *not* task labels.
    - ``self.task_names`` — task label names.
-   - ``self.distribution_of(name)`` — returns the distribution class for a concept.
-   - ``self.dist_kwargs_of(name)`` — returns distribution kwargs for a concept.
-   - ``self.build_concept_variables(names, plate_name)`` — the shared factory every
-     shipped model uses to turn a list of concept names into ``ConceptVariable`` objects:
-     homogeneous concepts (same type *and* cardinality) are grouped into the minimum
-     number of plates — even a lone concept becomes a single-member plate — while a
-     heterogeneous level splits into one plate per ``(type, cardinality)`` family.
-     Pass ``plate=False`` to the model constructor to instead get one individual
-     variable per concept.
+   - ``self.concept_cpd(variable, parents, first, second=None, activate=True, **kwargs)``
+     — the CPD of a concept or task variable, in the family this model gives its type
+     (see *Configuring Distributions*), so that a user can change the family.
+     ``first`` is the raw head of the family's main parameter (``logits``, ``probs``,
+     ``value`` or ``loc``); ``second`` is the scale head a continuous family needs (a
+     layer, or ``"copy"`` for a copy of ``first``). Each head gets its parameter's
+     activation. Other keyword arguments, such as ``aggregate``, go to
+     :class:`~torch_concepts.nn.ParametricCPD`. For a CPD with a fixed family, such as
+     a VAE's guide, call ``ParametricCPD`` directly.
+   - ``self.build_concept_variables(names, plate_name)`` — returns a list of
+     ``ConceptVariable`` objects for the given concept names. The concepts of the same
+     type and cardinality are grouped into a single variable, called a *plate*. If the
+     user passes ``plate=False`` to the model, each concept is an individual variable.
    - ``self.build_concept_embedding_variables(names, embedding_size, plate_name)`` —
-     the matching factory for per-concept state embeddings. Called with the *same*
-     ``names`` as ``build_concept_variables``, it returns a list that lines up
-     element-by-element: group *i*'s embedding matrix feeds group *i*'s concepts.
-     A concept contributes one embedding row per state (its cardinality).
+     returns the variables of the concept embeddings, with one embedding per state of
+     each concept. The concepts are grouped as in ``build_concept_variables``, so for the
+     same ``names`` element *i* of this list holds the embeddings of the concepts in
+     element *i* of the other list.
+   - ``self._input_latent_block()`` — returns the first variables and CPDs of the
+     network, described below.
 
    **Building the PGM**
 
-   Every PGM starts with the same ``input → latent`` block. This is **not** inherited —
-   every shipped model (CBM, CEM) defines its own copy — so write it once in your class::
+   The network starts with the ``input → latent`` block. The inherited method
+   ``self._input_latent_block()`` returns its variables and CPDs, in this order:
 
-       def _input_latent_block(self):
-           input_var = EmbeddingVariable("input", distribution=Delta, shape=self.input_size)
-           latent_var = EmbeddingVariable("latent", distribution=Delta, size=self.latent_size)
-           input_cpd = ParametricCPD(
-               input_var, parents=[], parametrization=LearnablePrior(input_var.shape),
-           )
-           latent_cpd = ParametricCPD(
-               latent_var, parents=[input_var], parametrization=self.backbone,
-           )
-           return input_var, latent_var, input_cpd, latent_cpd
+   - ``EmbeddingVariable("input", shape=self.input_size)`` — receives raw data as
+     evidence.
+   - ``EmbeddingVariable("latent", size=self.latent_size)`` — the backbone output.
+   - A ``Delta`` :class:`~torch_concepts.nn.ParametricCPD` for ``input`` (a :class:`~torch_concepts.nn.LearnablePrior`).
+   - A ``Delta`` :class:`~torch_concepts.nn.ParametricCPD` for ``latent | input`` (``self.backbone``).
 
-   This returns four objects:
-
-   - ``EmbeddingVariable("input", distribution=Delta, shape=self.input_size)`` — receives
-     raw data as evidence.
-   - ``EmbeddingVariable("latent", distribution=Delta, size=self.latent_size)`` — the
-     backbone output.
-   - A :class:`~torch_concepts.nn.ParametricCPD` for ``input`` (a :class:`~torch_concepts.nn.LearnablePrior`).
-   - A :class:`~torch_concepts.nn.ParametricCPD` for ``latent | input`` (``self.backbone``).
-
-   After that, build your concept and task variables with the shared factories above
-   and wire their CPDs — this single method (conventionally named ``_build_model``,
-   called once from ``__init__``) is the entire "build" step; there is no separate
-   constructor/lazy-build phase.
+   Then create the concept and task variables with the methods above, and define their
+   CPDs. By convention, this code is in a method named ``_build_model``, called from
+   ``__init__``.
 
    **Complete worked example**
 
-   The model below is a minimal but real bipartite model that gives each concept a
-   per-state embedding and predicts tasks by mixing concept activations with those
-   embeddings (the CEM predictor head). It mirrors
-   :class:`~torch_concepts.nn.ConceptEmbeddingModel`'s own ``_build_model`` — study
-   ``torch_concepts/nn/modules/high/models/cem.py`` directly for the shipped version —
-   and, unlike a version that hand-builds a single ``ConceptVariable`` for every
-   concept, it handles a **heterogeneous** annotation (mixed types/cardinalities)
-   correctly because it goes through the shared plate factories.  It is self-contained
-   and can serve as a copy-paste starting point.
+   The model below gives each concept one embedding per state, and predicts the tasks
+   by mixing the concept activations with these embeddings. It is a simplified version of
+   :class:`~torch_concepts.nn.ConceptEmbeddingModel`
+   (``torch_concepts/nn/modules/high/models/cem.py``) and supports concepts of different
+   types and cardinalities. You can use it as a starting point.
 
    .. code-block:: python
 
@@ -141,50 +140,45 @@ pass, Lightning training, concept queries — is inherited.
       from torch_concepts.nn.modules.low.dense_layers import LinearEmbeddingEncoder
       from torch_concepts.nn.modules.low.encoders.linear import LinearEmbeddingToConcept
       from torch_concepts.nn.modules.low.predictors.mix import MixConceptEmbeddingToConcept
-      from torch_concepts.nn.modules.low.priors import LearnablePrior
       from torch_concepts.nn.modules.low.sequential import Sequential
       from torch_concepts.nn.modules.mid.inference.base import BaseInference
       from torch_concepts.nn.modules.mid.inference.torch.deterministic import DeterministicInference
       from torch_concepts.nn.modules.mid.graph.bayesian_network import BayesianNetwork
       from torch_concepts.nn.modules.mid.factors.cpd import ParametricCPD
-      from torch_concepts.nn.modules.mid.variable import EmbeddingVariable
       from torch_concepts.nn.modules.mid.distributions import DEFAULT_DIST_KWARGS
       from torch_concepts.nn.modules.high.base.bipartite import BipartiteModel
 
 
       class MyConceptModel(BipartiteModel):
-          """Bipartite concept model: per-concept embeddings, mix-embedding task predictor.
+          """Bipartite concept model with concept embeddings.
 
           Each concept gets a per-state embedding, decoded from the latent
           representation. Tasks are predicted by mixing concept activations with
           those embeddings, following the CEM predictor head.
 
-          Parameters
-          ----------
-          input_size : int
-              Dimensionality of raw input features.
-          annotations : Annotations
-              Concept annotations (labels, cardinalities, types).
-          task_names : list of str
-              Subset of annotation labels used as task variables.
-          embedding_size : int, default 8
-              Width of each per-state concept embedding.
-          inference : BaseInference, optional
-              Evaluation inference engine class.
-          inference_kwargs : dict, optional
-              Keyword arguments for the evaluation engine.
-          train_inference : BaseInference, optional
-              Training inference engine class (defaults to ``inference``).
-          train_inference_kwargs : dict, optional
-              Keyword arguments for the training engine.
-          lightning : bool, default False
-              Set True to enable PyTorch Lightning training.
-          plate : bool or None, default None
-              Per-level plate preference. ``None``/``True`` group homogeneous
-              concepts into the minimum number of plates; ``False`` uses one
-              individual variable per concept.
-          **kwargs
-              Forwarded to :class:`BaseModel` (e.g. ``backbone``, ``latent_size``).
+          Args:
+              input_size (int): Dimensionality of raw input features.
+              annotations (Annotations): Concept annotations (labels, cardinalities,
+                  types).
+              task_names (list of str): Subset of annotation labels used as task
+                  variables.
+              embedding_size (int, optional): Width of each per-state concept embedding.
+                  Defaults to ``8``.
+              inference (BaseInference, optional): Evaluation inference engine class.
+              inference_kwargs (dict, optional): Keyword arguments for the evaluation
+                  engine.
+              train_inference (BaseInference, optional): Training inference engine class
+                  (defaults to ``inference``).
+              train_inference_kwargs (dict, optional): Keyword arguments for the
+                  training engine.
+              lightning (bool, optional): Set True to enable PyTorch Lightning training.
+                  Defaults to ``False``.
+              plate (bool or None, optional): ``None`` and ``True`` group the concepts
+                  of the same type and cardinality into a single variable, called a
+                  plate. ``False`` uses one individual variable per concept. Defaults to
+                  ``None``.
+              **kwargs: Forwarded to :class:`BaseModel` (e.g. ``backbone``,
+                  ``latent_size``).
           """
 
           supported_concept_types = frozenset({"binary", "categorical", "continuous"})
@@ -223,10 +217,10 @@ pass, Lightning training, concept queries — is inherited.
               )
               self.embedding_size = embedding_size
 
-              # Step 2 — the single builder that assembles the Bayesian network.
+              # Step 2 — build the Bayesian network.
               self.pgm = self._build_model()
 
-              # Step 3 — wire the inference engines.
+              # Step 3 — create the inference engines.
               self.setup_inference(
                   inference,
                   inference_kwargs,
@@ -234,24 +228,11 @@ pass, Lightning training, concept queries — is inherited.
                   train_inference_kwargs,
               )
 
-          def _input_latent_block(self):
-              """Raw input -> latent block (copy-pasted per model, see above)."""
-              input_var = EmbeddingVariable("input", distribution=Delta, shape=self.input_size)
-              latent_var = EmbeddingVariable("latent", distribution=Delta, size=self.latent_size)
-              input_cpd = ParametricCPD(
-                  input_var, parents=[], parametrization=LearnablePrior(input_var.shape),
-              )
-              latent_cpd = ParametricCPD(
-                  latent_var, parents=[input_var], parametrization=self.backbone,
-              )
-              return input_var, latent_var, input_cpd, latent_cpd
-
           def _build_model(self) -> BayesianNetwork:
               """Assemble the PGM: input -> latent -> embeddings -> concepts -> tasks.
 
-              Concepts and their state embeddings share the same minimum-plate
-              grouping, so the two lists line up element-by-element: group i's
-              embedding matrix produces group i's concept scores.
+              The concepts and their embeddings are grouped in the same way, so
+              ``embeddings[i]`` holds the embeddings of ``concepts[i]``.
               """
               input_var, latent_var, input_cpd, latent_cpd = self._input_latent_block()
 
@@ -261,9 +242,10 @@ pass, Lightning training, concept queries — is inherited.
               )
               tasks = self.build_concept_variables(self.task_names, plate_name="tasks")
 
-              # latent -> embeddings: one batched encoder per group.
+              # latent -> embeddings: one encoder per group.
               emb_cpd = ParametricCPD(
                   variable=embeddings,
+                  distribution=Delta,
                   parents=[latent_var],
                   parametrization=[
                       {"value": LinearEmbeddingEncoder(
@@ -277,25 +259,21 @@ pass, Lightning training, concept queries — is inherited.
 
               # embeddings -> concepts: one score per state embedding, per group.
               concept_cpd = [
-                  ParametricCPD(
-                      variable=cvar,
+                  self.concept_cpd(
+                      cvar,
                       parents=[evar],
-                      parametrization=self._flexible_parametrization(
-                          variable=cvar,
-                          first=Sequential(
-                              LinearEmbeddingToConcept(in_embeddings=self.embedding_size, out_concepts=1),
-                              nn.Flatten(start_dim=-2),
-                          ),
-                          second="copy",
+                      first=Sequential(
+                          LinearEmbeddingToConcept(in_embeddings=self.embedding_size, out_concepts=1),
+                          nn.Flatten(start_dim=-2),
                       ),
+                      second="copy",
                   )
                   for cvar, evar in zip(concepts, embeddings)
               ]
 
               # concepts + embeddings -> tasks: mix each concept's activation with its
-              # embedding. Concepts concatenate along the last axis, embeddings along
-              # the second-to-last (state) axis, so a custom `aggregate` keeps the two
-              # apart before the mixer sees them.
+              # embeddings. The custom `aggregate` concatenates the concepts along the
+              # last axis and the embeddings along the second-to-last (state) axis.
               ordered_names = [m for cvar in concepts for m in cvar.members]
               mix_axis = self.concept_annotations.subset(ordered_names)
 
@@ -305,23 +283,20 @@ pass, Lightning training, concept queries — is inherited.
                       "embeddings": torch.cat(list(embeddings.values()), dim=-2),
                   }
 
-              task_cpd = ParametricCPD(
-                  variable=tasks,
-                  parents=[*concepts, *embeddings],
-                  parametrization=[
-                      self._flexible_parametrization(
-                          variable=tvar,
-                          first=MixConceptEmbeddingToConcept(
-                              in_concepts=mix_axis,
-                              in_embeddings=self.embedding_size,
-                              out_concepts=tvar.size,
-                          ),
-                          second="copy",
-                      )
-                      for tvar in tasks
-                  ],
-                  aggregate=mix_parents,
-              )
+              task_cpd = [
+                  self.concept_cpd(
+                      tvar,
+                      parents=[*concepts, *embeddings],
+                      first=MixConceptEmbeddingToConcept(
+                          in_concepts=mix_axis,
+                          in_embeddings=self.embedding_size,
+                          out_concepts=tvar.size,
+                      ),
+                      second="copy",
+                      aggregate=mix_parents,
+                  )
+                  for tvar in tasks
+              ]
 
               return BayesianNetwork(
                   variables=[input_var, latent_var, *embeddings, *concepts, *tasks],
@@ -359,14 +334,24 @@ pass, Lightning training, concept queries — is inherited.
       tar_params      = out.params["tar"]                # {'loc': ..., 'scale': ...}
       cancer_logits   = out.params["cancer"]["logits"]   # (16, 1)
 
+   **Changing the training steps**
+
+   With ``lightning=True``, your model inherits the training, validation and test steps. If its
+   training needs something different, override ``prepare_query``, ``prepare_evidence`` or
+   ``prepare_target`` to change the inputs and targets of a step, or a Lightning method such as
+   ``training_step`` to change the step itself. :class:`~torch_concepts.nn.ConceptMemoryReasoner`
+   is an example.
+
 
 .. dropdown:: Configuring Distributions
    :icon: gear
 
    Each model class carries a ``variable_distributions`` class attribute — a dict that
    maps a concept type string (``'binary'``, ``'categorical'``, ``'continuous'``) to a
-   ``torch.distributions`` class. The base class resolves the distribution for each
-   concept at construction time using its type from the :class:`~torch_concepts.Annotations`.
+   ``torch.distributions`` class. ``self.concept_cpd`` gives each concept or task CPD
+   the family this dict holds for the variable's type (from the
+   :class:`~torch_concepts.Annotations`), and that family's keyword arguments from
+   ``variable_dist_kwargs``.
 
    **Default distributions** (same as CBM and CEM):
 
@@ -378,8 +363,8 @@ pass, Lightning training, concept queries — is inherited.
           'continuous':  Normal,
       }
 
-   **Override per type at the class level** — place this in your model class to use
-   relaxed distributions during training:
+   **Override per type at the class level** — for example, to use relaxed
+   distributions in your model:
 
    .. code-block:: python
 
@@ -410,14 +395,14 @@ pass, Lightning training, concept queries — is inherited.
           variable_dist_kwargs={RelaxedBernoulli: {"temperature": 0.7}},
       )
 
-   Both the class-level and instance-level overrides work through the base class
-   — you do not need to do anything special in your ``__init__`` to support them.
+   Your model supports both overrides if its concept and task CPDs are built with
+   ``concept_cpd``.
 
 
 .. dropdown:: Registering the Model
    :icon: package
 
-   Once your model works, register it in four places.
+   Once your model works, register it as follows.
 
    **1. Module file**
 
@@ -450,14 +435,14 @@ pass, Lightning training, concept queries — is inherited.
         - _commons
         - _self_
 
-      _target_: "torch_concepts.nn.MyConceptModel"
+      model_cls:
+        _target_: "torch_concepts.nn.MyConceptModel"
+        task_names: ${dataset.default_task_names}
+        embedding_size: 8
 
-      task_names: ${dataset.default_task_names}
-      embedding_size: 8
-
-   The ``defaults: [_commons]`` line pulls in the shared backbone, optimizer,
-   inference, and distribution settings from ``_commons.yaml``. Only add keys
-   that are specific to your model.
+   The arguments of your model go under ``model_cls``. The file ``_commons.yaml``
+   provides the settings shared by all models: inference engines, optimizer,
+   scheduler, and latent encoder.
 
    **4. API reference page**
 
@@ -472,17 +457,14 @@ pass, Lightning training, concept queries — is inherited.
          :nosignatures:
 
          ConceptBottleneckModel
-         ConceptEmbeddingModel
-         GraphConceptBottleneckModel
-         CausallyReliableConceptBottleneckModel
-         BlackBoxModel
+         ...
          MyConceptModel
 
    **5. Tests**
 
    Add a test in ``tests/`` that constructs your model, runs a forward pass, and
    checks the output shapes. Mirror the existing tests in
-   ``tests/test_high_level.py`` for the expected structure.
+   ``tests/nn/modules/high/models/test_cbm.py`` for the expected structure.
 
 
 Next Steps

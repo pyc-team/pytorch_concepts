@@ -106,8 +106,8 @@ class PendulumDataset(ConceptDataset):
 
     Each sample is a rendered image of a pendulum with a light source casting
     a shadow. The concepts are the pendulum angle (theta) and the light angle
-    (phi), both continuous. The regression task is to predict the x-coordinate
-    of the pendulum ball.
+    (phi), both continuous and in radians. The regression task is to predict the
+    x-coordinate of the pendulum ball.
 
     Parameters
     ----------
@@ -120,12 +120,14 @@ class PendulumDataset(ConceptDataset):
         Number of phi angle steps for generation. Default: 1000
     concept_subset : list of str, optional
         Subset of concept names to use. Default: None (all concepts).
+    label_descriptions : dict, optional
+        Dictionary mapping concept names to descriptions.
 
     Attributes
     ----------
     input_data : list
         List of image filenames (images loaded on-the-fly).
-    concepts : torch.Tensor
+    concepts : AnnotatedTensor
         Tensor of shape (n_samples, 3) containing [theta, phi, pendulum_x].
 
     Examples

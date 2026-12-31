@@ -1,15 +1,16 @@
-"""Prior modules for root CPDs.
+"""Prior modules for root CPDs, i.e. the distributions of variables without parents.
 
-Two types are provided:
+Three types are provided:
 
-* :class:`LearnablePrior` — a trainable ``nn.Parameter`` (optimised during
-  training);
-* :class:`FixedPrior` — values known a priori, held as a non-learnable buffer
-  (never updated by the optimizer).
+* :class:`LearnablePrior`: a trainable ``nn.Parameter``;
+* :class:`FixedPrior`: values known a priori, held as a non-learnable buffer;
+* :class:`TiedPrior`: values read from another module at every call.
 
-The output of the prior modules is an *unconstrained* parameter. 
-If the parameter that has to be learned is a probability, an activation function (e.g. ``torch.sigmoid``) 
-must be applied to the output of the prior module to map it to the correct domain.
+The prior modules return their values without any activation. The output of a
+:class:`LearnablePrior` is unconstrained. If it parametrizes a probability, compose it
+with an activation (e.g. ``torch.nn.Sigmoid``) in a :class:`~torch_concepts.nn.Sequential`.
+The argument ``broadcast`` has no effect on a prior inside a ``Sequential``: its
+values are always expanded over the batch dimensions.
 """
 
 from __future__ import annotations
@@ -24,8 +25,8 @@ class LearnablePrior(nn.Module):
     """Learnable parameter module for root (parent-less) CPDs.
 
     Wraps a single ``nn.Parameter`` of the requested ``size`` and returns it on
-    ``forward()``, making it a drop-in parametrization for a root CPD. The
-    parameter is randomly initialised from a standard normal distribution.
+    ``forward()``. The parameter is randomly initialised from a standard normal
+    distribution.
 
     Parameters
     ----------
@@ -35,9 +36,9 @@ class LearnablePrior(nn.Module):
         size the target distribution expects (e.g. ``1`` for a Bernoulli
         ``logits``, ``k`` for a ``k``-way OneHotCategorical ``logits``).
     broadcast : bool, default True
-        Whether ``root_params`` broadcasts this prior over the query's leading
-        (batch-like) dims. Set ``False`` for model state rather than a
-        per-observation quantity (e.g. a fixed matrix): it stays unbatched.
+        Whether inference engines expand the values over the batch dimensions.
+        Set to ``False`` for values that are not defined per sample and must stay
+        unbatched, e.g. a matrix shared by all samples.
     """
 
     def __init__(self, size: Union[int, Tuple[int, ...]], broadcast: bool = True) -> None:
@@ -52,12 +53,10 @@ class LearnablePrior(nn.Module):
 class FixedPrior(nn.Module):
     """Non-learnable prior module holding parameter values known a priori.
 
-    Mirrors :class:`LearnablePrior` but the parameter is **fixed**: the supplied
-    values are registered as a buffer, so they carry no gradient and are never
-    touched by the optimizer, while still moving with ``.to(device)`` and being
-    saved in the module ``state_dict``. Use this when a root distribution's
-    parameter is known in advance (e.g. a fixed prior probability) rather than
-    learned.
+    The supplied values are registered as a buffer. They are not updated by the
+    optimizer, follow ``.to(device)``, and are saved in the module ``state_dict``.
+    Use this class when the parameter of a root distribution is known in advance
+    (e.g. a fixed prior probability).
 
     Parameters
     ----------
@@ -65,9 +64,9 @@ class FixedPrior(nn.Module):
         The fixed parameter values (cloned into a buffer). Their shape must
         match the per-parameter shape the target distribution expects.
     broadcast : bool, default True
-        Whether ``root_params`` broadcasts this prior over the query's leading
-        (batch-like) dims. Set ``False`` for model state rather than a
-        per-observation quantity (e.g. a fixed matrix): it stays unbatched.
+        Whether inference engines expand the values over the batch dimensions.
+        Set to ``False`` for values that are not defined per sample and must stay
+        unbatched, e.g. a matrix shared by all samples.
     """
 
     def __init__(self, values: torch.Tensor, broadcast: bool = True) -> None:
@@ -81,22 +80,21 @@ class FixedPrior(nn.Module):
 
 
 class TiedPrior(nn.Module):
-    """Non-owning prior that borrows its values from an external source — no copy.
+    """Prior that reads its values from an external source, without copying them.
 
-    Mirrors :class:`FixedPrior`, but instead of cloning the values into a buffer
-    it holds a **callable** and returns its result on ``forward()``. Use this to
-    tie a root CPD to values that live elsewhere (e.g. a head's embedding matrix)
-    without duplicating them; calling the source each time keeps the result on the
-    model's current device/dtype. Nothing is registered, the source owns that.
+    Holds a callable and returns its result on ``forward()``. Use this class to tie
+    a root CPD to values that belong to another module (e.g. an embedding matrix).
+    The values are not registered as a parameter or buffer of this module, and always
+    have the current device and dtype of the source.
 
     Parameters
     ----------
     get_values : Callable[[], torch.Tensor]
         Returns the prior's values, typically a view of existing weights.
     broadcast : bool, default True
-        Whether ``root_params`` broadcasts this prior over the query's leading
-        (batch-like) dims. Set ``False`` for model state rather than a
-        per-observation quantity (e.g. a fixed matrix): it stays unbatched.
+        Whether inference engines expand the values over the batch dimensions.
+        Set to ``False`` for values that are not defined per sample and must stay
+        unbatched, e.g. a matrix shared by all samples.
     """
 
     def __init__(self, get_values: Callable[[], torch.Tensor], broadcast: bool = True) -> None:

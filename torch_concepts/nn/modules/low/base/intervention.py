@@ -73,29 +73,25 @@ class InterventionPolicy(nn.Module, ABC):
 
     @staticmethod
     def _ste_soft_sel(sel: torch.Tensor, eps: float, dtype: torch.dtype) -> torch.Tensor:
-        """Straight-through soft proxy for the hard mask decision, safe against
-        degenerate ties (e.g. under UniformPolicy, where every candidate scores
-        exactly 0, or any other policy forced into that regime).
+        """Differentiable proxy ``log1p(sel) / log1p(row_max)`` for the hard mask,
+        used as a straight-through estimator.
 
-        ``soft_sel = log1p(sel) / log1p(row_max)`` blows up as row_max -> 0:
-        the *value* underflows to a 0/0 NaN in low precision (float16), and
-        even where the value stays finite (float32), the *gradient* still
-        explodes to ~1/row_max (order 1e12), which overflows to inf, and then
-        combines with an upstream zero-subgradient (e.g. abs()'s subgradient
-        at 0) into NaN once cast back down to float16. Both failure modes are
-        avoided by substituting a safe dummy denominator for degenerate rows
-        before dividing (so the division itself never explodes, in value or
-        gradient), then explicitly zeroing the result for those rows -- there
-        is no informative ranking signal among candidates that are all tied.
+        The ratio and its gradient are not finite when the largest score of a row
+        approaches zero, e.g. under :class:`UniformPolicy`, which scores every
+        candidate 0. The proxy of such a row is set to zero. The denominator is
+        replaced before the division, so that the gradient stays finite as well.
+        Scores outside the domain of ``log1p`` also have a zero proxy. The scores
+        used for the hard ranking are not modified.
         """
         sel32 = sel.float()
         row_max = sel32.max(dim=1, keepdim=True).values
         degenerate = row_max < 1e-6
         safe_row_max = torch.where(degenerate, torch.ones_like(row_max), row_max + eps)
-        soft_sel = torch.log1p(sel32) / torch.log1p(safe_row_max)
+        # GradientPolicy can score a unit gradient as -1. Mask before log1p:
+        # replacing its result afterwards still leaves 0 / (1 - 1) in backward.
+        safe_sel = sel32.masked_fill(sel32 <= -1, 0.0)
+        soft_sel = torch.log1p(safe_sel) / torch.log1p(safe_row_max)
         soft_sel = torch.where(degenerate, torch.zeros_like(soft_sel), soft_sel)
-        # Belt-and-suspenders: catches anything unrelated to the tie case above,
-        # e.g. a custom policy returning scores <= -1 (log1p domain violation).
         soft_sel = torch.nan_to_num(soft_sel, nan=0.0, posinf=0.0, neginf=0.0)
         return soft_sel.to(dtype)
 
@@ -109,16 +105,17 @@ class InterventionPolicy(nn.Module, ABC):
     ) -> torch.Tensor:
         """Mask over ``policy_scores`` ``[..., F]``: 0 where the output is replaced, 1 where kept.
 
-        ``quantile`` sets how many of the selected concepts are replaced, the lowest-scoring
-        first. ``groups`` (``[K]``, ids ``0 .. G-1``) gives the concept of each selected
-        column: a concept spanning several columns (a categorical one, one column per state)
+        ``quantile`` sets how many of the ``G`` selected concepts are replaced, the
+        lowest-scoring first: ``1 + floor(quantile * (G - 1))`` of them if ``G > 1``. A single
+        selected concept is replaced only if ``quantile`` is 1.
+
+        ``groups`` (``[K]``, ids ``0 .. G-1``) gives the concept of each selected
+        column. A concept spanning several columns (a categorical one, one column per state)
         scores as its lowest column and is replaced whole. By default every column is its
         own concept.
         """
-        # Arbitrary leading dims are supported by flattening them into a single
-        # synthetic batch axis; the quantile/threshold logic below then runs
-        # independently per leading-dim slice, exactly as it did per row for
-        # plain [B, F] input.
+        # Flatten the leading dims into a single batch axis: each row is masked
+        # independently.
         *lead, F = policy_scores.shape
         device = policy_scores.device
         dtype = policy_scores.dtype
@@ -126,19 +123,14 @@ class InterventionPolicy(nn.Module, ABC):
         scores = policy_scores.reshape(-1, F)
         B = scores.shape[0]
 
-        # Normalize sel_idx to [B, K] once, up front, so the rest of the
-        # method is agnostic to how much of the leading shape was spelled out.
-        # sel_idx's leading dims are broadcast against `lead` with standard
-        # (right-aligned) rules, e.g. for lead=(Batch, Time):
+        # Broadcast sel_idx to [B, K]. Its leading dims are matched against `lead`
+        # with the standard (right-aligned) rules, e.g. for lead=(Batch, Time):
         #   - None            -> every column, shared     -> [K=F] broadcasts
         #   - [K]              -> shared across everything -> () broadcasts
         #   - [Batch, 1, K]    -> shared across Time only   -> (Batch, 1) broadcasts
         #   - [1, Time, K]     -> shared across Batch only  -> (1, Time) broadcasts
         #   - [Batch, Time, K] -> one set per element        -> exact match
-        # A bare [Batch, K] does *not* implicitly mean "broadcast Time": the
-        # trailing dim of a shorter leading-shape aligns against `lead`'s
-        # trailing dim (Time), not its leading one, under right-aligned
-        # broadcasting -- write [Batch, 1, K] to be explicit.
+        # [Batch, K] would be aligned with Time: write [Batch, 1, K] instead.
         if sel_idx is None:
             sel_idx = torch.arange(F, dtype=torch.long, device=device)
         else:
@@ -205,19 +197,25 @@ class InterventionModule(nn.Module):
     Args:
         original_module: Layer to intervene on.
         intervention_strategy: Computes the new values of the intervened outputs.
-        out_concepts_to_intervene_on: Concepts that may be intervened on: names
-            (if ``original_module.out_concepts`` is an :class:`Annotations`), one
-            ``slice(start, stop)`` of outputs per concept, positions (one output per
-            concept), or per-sample positions as a ``[*lead, K]`` nested list or
-            LongTensor.
+        out_concepts_to_intervene_on: Concepts that may be intervened on, given as
+            one of:
+
+            - names, if ``original_module.out_concepts`` is an :class:`Annotations`;
+            - one ``slice(start, stop)`` of outputs per concept;
+            - positions of outputs, each treated as one concept;
+            - positions that differ between samples, as a nested list or LongTensor
+              of shape ``[*lead, K]``, where ``lead`` are the leading dimensions of
+              the layer output.
         intervention_policy: Scores the outputs; the lowest are intervened on first,
             up to ``quantile`` of them. Defaults to :class:`UniformPolicy`, which with
             the default ``quantile=1.0`` intervenes on all of them.
         quantile: Fraction of the selected concepts to intervene on. Defaults to
-            1.0 (all of them).
+            1.0 (all of them). Out of ``G > 1`` selected concepts,
+            ``1 + floor(quantile * (G - 1))`` are intervened on, hence at least one.
+            A single selected concept is intervened on only if ``quantile=1.0``.
         eps: Numerical stability constant used when building the mask.
         build_context: Optional callable returning extra kwargs for the policy
-            and the strategy; see :meth:`build_context`.
+            and for a :class:`ConceptInterventionStrategy`; see :meth:`build_context`.
         extra_modules: Optional ``{name: module}`` registered on this module and
             passed to ``build_context``.
 
@@ -361,7 +359,8 @@ class InterventionModule(nn.Module):
             extra_modules: Dict[str, nn.Module] = None,
     ) -> dict:
         """
-        Extra kwargs for the policy and the strategy; empty by default.
+        Extra kwargs for the policy and for a :class:`ConceptInterventionStrategy`;
+        empty by default. A :class:`ModuleInterventionStrategy` does not receive them.
 
         Override it in a subclass, or pass a ``build_context`` callable at
         construction, which is called as ``build_context(original_module_predictions,
@@ -530,20 +529,23 @@ def intervention(
     - a layer: ``out_concepts_to_intervene_on`` holds names (if the layer has
       annotated ``out_concepts``), one ``slice`` of outputs per concept, or
       positions of its outputs;
-    - a :class:`ProbabilisticModel` or a high-level model: it holds names of one
-      variable or of members of one plate, which also select the layer (a
-      variable's name covers all its members). To use positions, pass the layer;
+    - a :class:`ProbabilisticModel` or a high-level model:
+      ``out_concepts_to_intervene_on`` holds names, which also select the layer.
+      They are the name of one variable, or names of concepts in the same plate (a
+      variable that groups several concepts). The name of a plate covers all its
+      concepts. To use positions, pass the layer itself;
     - an :class:`InterventionModule`: then no other argument is taken.
 
     Args:
         target: Layer, probabilistic model, high-level model, or InterventionModule.
         intervention_strategy: Computes the new values of the intervened outputs.
+            They replace the output of the layer and must be on the same scale, e.g. logits.
         out_concepts_to_intervene_on: Outputs that may be intervened on (see above).
         intervention_policy: Scores the outputs; the lowest are intervened on first,
             up to ``quantile`` of them. Defaults to :class:`UniformPolicy`, which with
             the default ``quantile=1.0`` intervenes on all of them.
-        parameter_to_intervene_on: Head of the variable's factor to intervene on
-            (e.g. ``"loc"``), needed only when the factor has more than one.
+        parameter_to_intervene_on: Distribution parameter to intervene on (e.g.
+            ``"loc"``). Needed only when the factor of the variable has more than one.
         quantile, eps, build_context, extra_modules: As in :class:`InterventionModule`.
 
     Example:
@@ -558,7 +560,7 @@ def intervention(
 
         On a probabilistic or high-level model, name the concept instead::
 
-            with intervention(model, DoIntervention(1.0), ["c1"]):
+            with intervention(model, DoIntervention(10.0), ["c1"]):  # logit: c1 is true
                 out = model(query=["c1", "y"], input=x)
     """
     if isinstance(target, InterventionModule):

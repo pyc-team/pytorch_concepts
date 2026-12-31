@@ -142,8 +142,9 @@ def load_registry(csv_path: str = DEFAULT_CSV, filters: dict = None):
     csv_path : str
         Path to the CSV file.
     filters : dict, optional
-        ``{column: value}`` or ``{column: [val1, val2, ...]}``.
-        Example: ``{"dataset": "asia", "seed": [1, 2]}``.
+        ``{column: value}`` or ``{column: [val1, val2, ...]}``. A column is
+        the dotted path of a configuration key.
+        Example: ``{"dataset.name": "asia", "seed": [1, 2]}``.
 
     Returns
     -------

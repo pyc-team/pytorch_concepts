@@ -22,34 +22,41 @@ def clone_metric(metric):
 
 
 class ConceptMetrics(nn.Module):
-    """Type-aware metric manager for concept-based models.
+    """Metrics for concept-based models, computed separately for each concept type.
 
-    Routes predictions to the correct metrics based on concept type
-    (binary / categorical / continuous), read at update time from the
-    annotated model output. The concept structure (names, types,
-    cardinalities) comes from ``annotations`` at construction, so every
-    ``torchmetrics.Metric`` submodule exists from the start. Supports
-    summary metrics (aggregated per type) and per-concept metrics, with
-    independent state for each data split (train / val / test).
+    Applies the metrics given for each type (binary / categorical / continuous)
+    to the concepts of that type. Supports summary metrics (aggregated over all
+    the concepts of a type) and per-concept metrics. Use :meth:`clone` to get
+    metrics with independent state for each data split (train / val / test).
+
+    Binary and categorical concepts are read from the same quantity: ``logits`` if
+    the model reports it, otherwise ``probs``. If a model reports both, the concepts
+    under ``probs`` are not scored.
 
     Args:
-        annotations (Annotations): Concept annotations (axis 1) with labels,
+        annotations (Annotations): Concept annotations with labels,
             cardinalities, and types (``'binary'``, ``'categorical'``, or ``'continuous'``).
-        binary: Metric specs for binary concepts (cardinality 1).
-        categorical: Metric specs for categorical concepts (cardinality > 1).
-        continuous: Metric specs for continuous concepts, scored on ``loc``.
+        binary (dict): Metrics for binary concepts.
+        categorical (dict): Metrics for categorical concepts.
+        continuous (dict): Metrics for continuous concepts, computed on ``loc``
+            or, if the model does not report it, on ``value``.
         summary (bool): Compute summary metrics aggregated across all
             concepts of each type.  Default ``True``.
         per_concept (bool | list[str]): ``False`` (default) disables
             per-concept tracking; ``True`` tracks every concept; a list
             of names tracks only those concepts.
+        prefix (str, optional): Prepended to every key of the results, followed
+            by ``/`` (e.g. ``'val'`` gives ``'val/SUMMARY-binary_accuracy'``).
 
-    Each metric spec is a dict ``{name: spec}`` where ``spec`` is:
+    The metrics of each type are a dict ``{name: spec}`` where ``spec`` is:
 
-    * A pre-instantiated ``torchmetrics.Metric``.
-    * A ``(MetricClass, kwargs)`` tuple — ``num_classes`` is injected
-      automatically for categorical concepts.
-    * A non-instantiated ``MetricClass``.
+    * A ``torchmetrics.Metric`` instance.
+    * A ``(MetricClass, kwargs)`` tuple.
+    * A ``MetricClass``.
+
+    With the last two, ``num_classes`` is set automatically for categorical
+    concepts. A ``ValueError`` is raised if ``annotations`` contain a concept type
+    with no metrics.
 
     Example::
 
@@ -58,7 +65,7 @@ class ConceptMetrics(nn.Module):
             binary={"accuracy": BinaryAccuracy()},
             categorical={"accuracy": (MulticlassAccuracy, {"average": "micro"})},
         )
-        metrics.update(model_output)
+        metrics.update(model_output, target)
         results = metrics.compute()   # {"SUMMARY-binary_accuracy": ..., ...}
         metrics.reset()
     """
@@ -277,23 +284,18 @@ class ConceptMetrics(nn.Module):
 
     @staticmethod
     def _concept_prediction(out, name, concept_type):
-        """Prediction columns for one concept, taken from the quantity its type
-        reports: ``loc`` or ``value`` for continuous, otherwise the discrete param (logits/probs).
-
-        Addressed quantity-first (``params[quantity][name]``) rather than
-        variable-first: a concept may legitimately be *named* like a distribution
-        parameter — dSprites has one called ``scale`` — and ``params[name]`` would
-        then resolve to the quantity, not to that concept's columns.
-        """
+        """Predictions of one concept: ``loc`` or ``value`` if continuous, otherwise
+        probabilities."""
+        # Read as params[quantity][name], since params[name] is ambiguous for a
+        # concept named like a quantity (dSprites has one called ``scale``).
         quantities = (
             CONTINUOUS_QUANTITIES if concept_type == 'continuous' else ('logits', 'probs')
         )
         for quantity in quantities:
             tensor = out.params.get(quantity)
             if tensor is not None and name in tensor.annotations.label_to_index:
-                # Hand torchmetrics a plain tensor; the annotation is no longer
-                # needed and would make each internal torch.* op pay the
-                # __torch_function__ cost. Discrete ones as probabilities (see update).
+                # torchmetrics is faster on a plain tensor. Discrete concepts are
+                # passed as probabilities (see update).
                 pred = tensor[name].tensor
                 if quantity == 'logits':
                     pred = pred.sigmoid() if concept_type == 'binary' else pred.softmax(-1)
@@ -306,14 +308,9 @@ class ConceptMetrics(nn.Module):
     def _prepare_categorical(self, cat_logits, cat_target):
         """Pad and stack categorical logits/targets for the summary metric.
 
-        ``cat_logits`` (logit-space) and ``cat_target`` (concept-space) are the
-        categorical slices from :meth:`AnnotatedTensor.categorical`, already in
-        the same concept order; per-concept widths come from ``cat_logits``'s own
-        annotation.
+        ``cat_logits`` (one column per state) and ``cat_target`` (one column per
+        concept) hold the categorical concepts in the same order.
         """
-        # Unwrap to plain tensors up front: past this point the annotation has
-        # served its purpose (concept ordering), and every torch.* op below on an
-        # AnnotatedTensor would otherwise re-enter its __torch_function__ hook.
         cards = list(cat_logits.annotations.cardinalities)
         # Unwrap to plain tensors and fold any leading (batch-like) dimensions
         # into one batch axis, so the layout below is always (batch, width).
@@ -333,19 +330,19 @@ class ConceptMetrics(nn.Module):
         return cat_pred, cat_target
 
     def update(self, preds, target: torch.Tensor):
-        """Update metrics by routing predictions to the correct type collection.
+        """Update the metrics with a batch of predictions.
 
-        Summary metrics receive aggregated data for all concepts of a type.
-        Per-concept metrics receive individual concept data.
+        Predictions are aligned to the target by concept name.
 
         Args:
-            preds: A ``InferenceOutput`` or a single :class:`AnnotatedTensor` of
-                discrete predictions.
-            target: Annotated concept-space ground truth.
+            preds: An ``InferenceOutput``, or an :class:`AnnotatedTensor` with the
+                **logits** of the discrete concepts. To score probabilities, pass
+                ``InferenceOutput(probs=...)``.
+            target: :class:`AnnotatedTensor` with the true values, one column per
+                concept (the class index for a categorical concept).
         """
-        # A InferenceOutput carries one AnnotatedTensor per quantity (logits/probs for
-        # discrete concepts, loc/scale for continuous); each type is scored on the
-        # quantity that represents it. A bare tensor is taken as the discrete params.
+        # Each type is scored on the quantity that represents it. A bare tensor is
+        # taken as the logits of the discrete concepts.
         if isinstance(preds, InferenceOutput):
             out = preds
         else:
@@ -374,11 +371,8 @@ class ConceptMetrics(nn.Module):
         # Summary metrics — one MetricCollection.update() per type, each scored on
         # the quantity it reports and aligned to the target by concept name.
         if self.summary:
-            # Predictions/targets are unwrapped to plain tensors before every
-            # torchmetrics update: the annotation is only used to align preds to
-            # the target by concept name, and passing an AnnotatedTensor into
-            # torchmetrics makes each internal torch.* op re-enter the
-            # __torch_function__ unwrap hook (the dominant per-update cost).
+            # torchmetrics is faster on plain tensors, so the annotation is dropped
+            # once predictions and target are aligned.
             if binary is not None and len(self.binary):
                 pred = binary.tensor.sigmoid() if from_logits else binary.tensor
                 self.binary.update(pred, target[binary.annotations].tensor.float())
@@ -450,6 +444,8 @@ def _predict_task(model: nn.Module, batch: dict, task: str, evidence: List[str])
     if isinstance(out, InferenceOutput):
         quantity = (out.logits if y.annotations.types[0] != "continuous"
                     else resolve_quantity(out.params, None, CONTINUOUS_QUANTITIES, y))
+        if quantity is None:
+            raise ValueError(f"The model does not report the logits of the task {task!r}.")
         return quantity[task].tensor, y
     return (out[-1] if isinstance(out, tuple) else out), y
 
@@ -476,8 +472,9 @@ def compute_cace(
     outputs with ``torch.logit``:
 
     - binary (default): ``prob_high=1``, ``prob_low=0``;
-    - categorical: one probability per output of the layer, e.g.
-      ``prob_high=tensor([0, 0, 1])``, ``prob_low=tensor([1, 0, 0])``.
+    - categorical: a one-hot vector over the states, e.g.
+      ``prob_high=tensor([0, 0, 1])``, ``prob_low=tensor([1, 0, 0])``. Other
+      vectors are not reproduced exactly by the softmax of these logits.
 
     Works at every level of the library, as :func:`intervention_curve`:
 
@@ -488,6 +485,10 @@ def compute_cace(
     - mid level: ``model`` is an inference engine, high level: a high-level model.
       Both are queried for the task with the input, and the names in
       ``concepts_to_intervene_on`` locate the layer (``layer_name=None``).
+
+    With an inference engine or a high-level model, a discrete task must be reported
+    under ``logits`` (:class:`ConceptMemoryReasoner` reports ``probs``), and the concepts
+    must belong to the same variable, with a single parameter (not a ``Normal``).
 
     Args:
         model: The model to evaluate.
@@ -501,8 +502,8 @@ def compute_cace(
         task: The task to measure: binary, categorical or continuous.
         prob_high: Probability of the concepts in the *high* regime (default 1.0).
         prob_low: Probability of the concepts in the *low* regime (default 0.0).
-        evidence: Concepts observed by an inference engine or a high-level model,
-            with values from the batch.
+        evidence: Binary or continuous concepts observed by an inference engine or a
+            high-level model, with values from the batch.
 
     Returns:
         The CaCE: a scalar if the task is binary or continuous, one value per state if
@@ -577,6 +578,10 @@ def intervention_curve(
       Both are queried for the task with the input, and the names in
       ``concepts_to_intervene_on`` locate the layer (``layer_name=None``).
 
+    With an inference engine or a high-level model, a discrete task must be reported
+    under ``logits`` (:class:`ConceptMemoryReasoner` reports ``probs``), and the concepts
+    must belong to the same variable, with a single parameter (not a ``Normal``).
+
     Args:
         model: The model to evaluate.
         layer_name: Attribute of ``model`` holding the layer to intervene on (low
@@ -595,8 +600,8 @@ def intervention_curve(
             :class:`AnnotatedTensor` holding the true values by name (the index
             of the true state for a categorical task).
         task: The task to score: binary, categorical or continuous.
-        evidence: Concepts observed by an inference engine or a high-level model,
-            with values from the batch.
+        evidence: Binary or continuous concepts observed by an inference engine or a
+            high-level model, with values from the batch.
         build_context: As in :func:`intervention`; e.g. the concept gradients that
             :class:`GradientPolicy` needs.
 

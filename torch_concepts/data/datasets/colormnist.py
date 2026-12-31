@@ -18,9 +18,9 @@ class ColorMNISTDataset(ConceptDataset):
         ``color``: categorical over ``colors``, the tint of the digit.
 
     ``parity`` is a deterministic function of ``digit``, which the concept graph
-    records as the single edge ``digit -> parity``. Whether ``color`` depends on
-    the digit is up to ``coloring`` and is deliberately *not* in the graph. This
-    could be used to build a distribution shift between the train and test splits.
+    records as the single edge ``digit -> parity``. The dependence of ``color`` on
+    the digit is set by ``coloring`` and is not recorded in the graph. Different
+    colourings of the train and test splits create a distribution shift.
 
     Args:
         root: Directory MNIST is downloaded to. Defaults to ``~/.cache/pyc/mnist`` (or ``$PYC_CACHE/mnist``).
@@ -29,29 +29,27 @@ class ColorMNISTDataset(ConceptDataset):
             one of ``'red'``, ``'green'``, ``'blue'``. Default ``('red', 'green')``.
         coloring: How a colour is assigned to each image.
 
-            * ``'random'`` (default): drawn uniformly, independent of the digit —
-              the unbiased setting.
-            * a dict ``{colour: [digits]}``: the colour is *determined* by the
+            * ``'random'`` (default): drawn uniformly, independently of the digit.
+            * a dict ``{colour: [digits]}``: the colour is determined by the
               digit, e.g. ``{'red': [0, 1, 2, 3, 4], 'green': [5, 6, 7, 8, 9]}``.
-              Every digit must appear exactly once. Build a distribution shift by
-              instantiating the train and test splits with different maps.
+              Every digit must appear exactly once.
         seed: Seed for the random colour assignment. Default ``42``.
         concept_subset: Optional subset of concept names.
 
     Example:
         >>> from torch_concepts.data import ColorMNISTDataset
         >>>
-        >>> # Unbiased: colour says nothing about the digit.
+        >>> # The colour is independent of the digit.
         >>> dataset = ColorMNISTDataset()                          # doctest: +SKIP
         >>> dataset.n_features                                     # doctest: +SKIP
         (3, 28, 28)
         >>>
-        >>> # Shortcut: low digits are red, high digits green in training...
+        >>> # In training, digits 0-4 are red and digits 5-9 green.
         >>> train = ColorMNISTDataset(                             # doctest: +SKIP
         ...     train=True,
         ...     coloring={'red': range(5), 'green': range(5, 10)},
         ... )
-        >>> # ...and the other way round at test time.
+        >>> # At test time, the colours are swapped.
         >>> test = ColorMNISTDataset(                              # doctest: +SKIP
         ...     train=False,
         ...     coloring={'red': range(5, 10), 'green': range(5)},
@@ -77,8 +75,7 @@ class ColorMNISTDataset(ConceptDataset):
         graph = pd.DataFrame(0, index=labels, columns=labels)
         graph.loc['digit', 'parity'] = 1
 
-        # ``colorize`` needs the RGB channel, while the concept value is the
-        # position in ``colors`` (so its cardinality follows the palette).
+        # ``colorize`` takes RGB channels; the concept value is the position in ``colors``.
         channels = torch.tensor([CHANNELS[c] for c in colors])[color_ids]
 
         super().__init__(

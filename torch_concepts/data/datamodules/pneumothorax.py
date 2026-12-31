@@ -7,10 +7,9 @@ from ..datasets.pneumothorax import PneumothoraxDataset
 class PneumothoraxDataModule(ConceptDataModule):
     """DataModule for SIIM-ACR Pneumothorax chest radiographs.
 
-    The labeled Stage 2 training set contains both Stage 1 training and test
-    images. It has no official labeled train/validation/test split, so the
-    default is a random image split. The DICOM patient IDs are unique per image,
-    so they cannot be used to group images by patient.
+    The dataset has no official labeled train/validation/test split, so the
+    default is a random split of the images. The DICOM patient IDs are unique per
+    image and cannot be used to group images by patient.
 
     Parameters
     ----------

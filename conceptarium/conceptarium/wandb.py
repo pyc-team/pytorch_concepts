@@ -47,19 +47,22 @@ def checkpoint_from_run(run: Run | str, target_device: str = None) -> dict:
     repeated downloads.
     
     Args:
-        run (Run or str): W&B run object or run ID string.
+        run (Run or str): W&B run object or run ID string. The run must have
+            been logged with ``trainer.log_model=true``.
+        target_device (str, optional): Device to load the checkpoint to.
+            Defaults to ``"cuda"`` if available, otherwise ``"cpu"``.
         
     Returns:
         dict: PyTorch checkpoint dictionary containing:
             - state_dict: Model weights
-            - optimizer_states: Optimizer state
             - epoch: Training epoch
-            - And other training metadata
+            - And other training metadata. The optimizer state is included only
+              if the run used ``trainer.save_weights_only=false``.
             
     Example:
         >>> checkpoint = checkpoint_from_run("abc12xyz")
         >>> print(checkpoint.keys())
-        dict_keys(['state_dict', 'optimizer_states', 'epoch', ...])
+        dict_keys(['epoch', 'global_step', ..., 'state_dict', 'loops'])
     """
     if isinstance(run, str):
         run = run_from_id(run)
@@ -91,6 +94,8 @@ def model_from_run(run: Run | str, target_device: str = None) -> LightningModule
     
     Args:
         run (Run or str): W&B run object or run ID string.
+        target_device (str, optional): Device to load the checkpoint to.
+            Defaults to ``"cuda"`` if available, otherwise ``"cpu"``.
         
     Returns:
         LightningModule: Trained model in evaluation mode.
@@ -103,6 +108,11 @@ def model_from_run(run: Run | str, target_device: str = None) -> LightningModule
         run = run_from_id(run)
     checkpoint = checkpoint_from_run(run, target_device=target_device)
     config = OmegaConf.create(run.config["hydra_cfg"])
+    if "engine" not in config:
+        raise NotImplementedError(
+            "Only runs whose config has an `engine` can be rebuilt. Build the model "
+            "yourself and load the weights returned by checkpoint_from_run()."
+        )
     model = instantiate(config.engine, _convert_="all")
     model.load_state_dict(checkpoint["state_dict"])
     model.eval()
@@ -129,7 +139,7 @@ def dataset_from_run(run: Run | str) -> LightningDataModule:
     if isinstance(run, str):
         run = run_from_id(run)
     config = OmegaConf.create(run.config["hydra_cfg"])
-    datamodule = instantiate(config.dataset, _convert_="all")
+    datamodule = instantiate(config.dataset.datamodule, _convert_="all")
     return datamodule
 
 
@@ -141,8 +151,10 @@ def iter_runs(
     """Iterator over W&B runs in a project with optional filtering.
     
     Args:
-        entity (str, optional): W&B entity/username. Defaults to PROJECT_ENTITY.
-        project (str, optional): W&B project name. Defaults to current project.
+        entity (str, optional): W&B entity/username. Defaults to
+            ``WANDB_ENTITY`` in ``torch_concepts/env.py``.
+        project (str, optional): W&B project name. Defaults to
+            ``PROJECT_NAME`` in ``torch_concepts/env.py``.
         filters (dict[str, str], optional): W&B API filters for querying runs.
             Examples: {"state": "finished"}, {"tags": "production"}.
             
@@ -152,9 +164,9 @@ def iter_runs(
     Example:
         >>> # Find all finished runs with specific tag
         >>> for run in iter_runs(filters={"state": "finished", "tags": "best"}):
-        ...     print(run.name, run.summary["val_accuracy"])
-        experiment-1 0.95
-        experiment-2 0.97
+        ...     print(run.name, run.summary["val_loss"])
+        experiment-1 0.31
+        experiment-2 0.28
     """
     from wandb import Api
 

@@ -22,22 +22,18 @@ from .base import PyroBaseInference, trace_to_params, _import_pyro
 
 
 def _notice(msg: str) -> None:
-    """Emit an engine notice through the standard warnings machinery.
-
-    Plain text on purpose: colouring and routing are the terminal's and the
-    logging configuration's job, and ANSI escapes corrupt captured logs and
-    notebook output.
-    """
+    """Emit an engine notice through the standard warnings machinery."""
     warnings.warn(msg, UserWarning, stacklevel=3)
 
 
 class VariationalInference(PyroBaseInference):
     """Variational inference engine.
 
-    Uses Pyro's effect handlers to trace the generative model and the
-    variational guide, intercept sample sites, and collect distribution
-    parameters.  The Pyro stochastic functions are provided by
-    :class:`PyroBaseInference`.
+    Approximates the posterior of the latent variables with a variational
+    *guide*: one additional CPD per latent variable, whose parents cannot be
+    latent. A query draws the latents from the guide, runs the model on them
+    with Pyro, and returns the distribution parameters of both, from which a loss
+    can be computed (e.g. with :class:`~torch_concepts.nn.KLDivergenceLoss`).
 
     Parameters
     ----------
@@ -50,9 +46,9 @@ class VariationalInference(PyroBaseInference):
         acts as the variational guide for that variable. If omitted or empty,
         no guides are registered and the engine warns that variational
         inference may not behave as expected.
-    initial_temperature, annealing, annealing_rate
+    initial_temperature, annealing, annealing_rate, final_temperature
         Temperature schedule for the relaxed-discrete sites; see
-        :func:`~torch_concepts.nn.modules.mid.inference.base.make_temperature_schedule`.
+        :func:`~torch_concepts.nn.modules.mid.inference.utils.make_temperature_schedule`.
     p_int : float, default 1.0
         Teacher-forcing rate for query variables that carry a target; see
         :class:`~torch_concepts.nn.modules.mid.inference.base.BaseInference`.
@@ -60,8 +56,9 @@ class VariationalInference(PyroBaseInference):
         ground truth after the draw, which is how a generative concept model
         gets CEM's RandInt. Set it on the *train* engine only.
 
-        It applies to **every** value in ``query``, whatever the variable: an
-        input passed there is replaced by a model draw just like a concept. Pass
+        It applies to **every** variable, plate or plate member in ``query``: an
+        input passed there is replaced by a model draw just like a concept. Between
+        ``0.0`` and ``1.0``, a query without any target raises an error. Pass
         inputs (and anything else that must always stay observed) as
         ``evidence``, which is never forced.
     """
@@ -241,10 +238,14 @@ class VariationalInference(PyroBaseInference):
     ) -> InferenceOutput:
         """Run variational inference and return model and guide parameters.
 
-        Query and evidence accept plate-member names. Whole-variable evidence is
-        conditioning (obs-scored); member evidence is **value forcing** — the
-        member's column is forced on the plate value and propagates to descendants,
-        contributing no likelihood of its own.
+        ``out.params`` holds the parameters of every variable under the model,
+        queried or not, and ``out.guide_params`` those of the latents under the
+        guide. No samples are returned.
+
+        Query and evidence accept plate-member names. An observed variable is an
+        observation of the model (``obs=``). Evidence on a plate member is
+        **value forcing**: it overwrites the value of the member, which the
+        descendants read, and adds no likelihood term.
 
         ``query`` values are *targets*: below ``p_int=1.0`` each one is
         teacher-forced (see ``p_int``). ``evidence`` values are always observed,
@@ -272,7 +273,7 @@ class VariationalInference(PyroBaseInference):
         # entries: they never collide with a variable name (so the ``obs=``
         # lookup ignores them) and a guide whose parent is a plate member
         # resolves them by exact name.
-        _, member_evidence = self._split_evidence(data)
+        _, member_evidence = self._split_evidence(data if self.p_int == 1.0 else evidence)
 
         supplied_latents = [name for name in self._latent_names if name in data]
         if supplied_latents and not self._warned_latent_evidence:
@@ -300,24 +301,22 @@ class VariationalInference(PyroBaseInference):
         latent_names = self._latent_names
 
         # Teacher forcing below full strength (RandInt): the *query* carries the
-        # targets, matching ``ForwardInference``'s convention. Empty at the
-        # default ``p_int=1.0``, so those sites keep the plain ``obs=`` path and
-        # nothing changes for callers that never set the rate. ``data`` keeps its
-        # entries either way, so the guide conditions on exactly what it did.
-        teacher_forced = (
-            {n: v for n, v in query.items() if v is not None}
-            if self.p_int < 1.0 else {}
+        # targets, as in ``ForwardInference``. Empty at the default ``p_int=1.0``,
+        # where every target is an ``obs=`` site. ``data`` keeps its entries
+        # either way, since the guide conditions on them.
+        teacher_forced, member_forced = (
+            self._split_query(query) if self.p_int < 1.0 else ({}, {})
         )
 
         if latent_names:
             guide_fn = lambda: self.guide_fn(data, temperature, latent_names, layer_kwargs, member_evidence)
             guide_tr = poutine.trace(guide_fn).get_trace()
-            model_fn = lambda: self.model_fn(data, temperature, latent_names, layer_kwargs=layer_kwargs, member_evidence=member_evidence, teacher_forced=teacher_forced)
+            model_fn = lambda: self.model_fn(data, temperature, latent_names, layer_kwargs=layer_kwargs, member_evidence=member_evidence, teacher_forced=teacher_forced, member_forced=member_forced)
             replayed = poutine.replay(model_fn, trace=guide_tr)
             model_tr = poutine.trace(replayed).get_trace()
             guide_params = trace_to_params(guide_tr, self.pgm.guides)
         else:
-            model_fn = lambda: self.model_fn(data, temperature, latent_names, layer_kwargs=layer_kwargs, member_evidence=member_evidence, teacher_forced=teacher_forced)
+            model_fn = lambda: self.model_fn(data, temperature, latent_names, layer_kwargs=layer_kwargs, member_evidence=member_evidence, teacher_forced=teacher_forced, member_forced=member_forced)
             model_tr = poutine.trace(model_fn).get_trace()
             guide_params = {}
 

@@ -19,7 +19,7 @@ def _dense_to_sparse_pytorch(adj_matrix: Tensor) -> Tuple[Tensor, Tensor]:
     """
     Convert dense adjacency matrix to sparse COO format using pure PyTorch.
 
-    This is a differentiable alternative to torch_geometric's dense_to_sparse.
+    The edge weights are differentiable with respect to the adjacency matrix.
 
     Args:
         adj_matrix: Dense adjacency matrix of shape (n_nodes, n_nodes)
@@ -28,7 +28,7 @@ def _dense_to_sparse_pytorch(adj_matrix: Tensor) -> Tuple[Tensor, Tensor]:
         edge_index: Tensor of shape (2, num_edges) with [source, target] indices
         edge_weight: Tensor of shape (num_edges,) with edge weights
     """
-    # Get non-zero indices using torch.nonzero (differentiable)
+    # Get non-zero indices
     indices = torch.nonzero(adj_matrix, as_tuple=False)
 
     if indices.numel() == 0:
@@ -252,8 +252,10 @@ class ConceptGraph:
         """
         Allow indexing like graph[i, j] or graph['A', 'B'].
         
-        For single edge queries (tuple of 2), uses sparse lookup.
-        For slice/advanced indexing, falls back to dense representation.
+        A pair of nodes (names or indices) returns the weight of their edge, or 0
+        if there is none. Any other key indexes the dense adjacency matrix, e.g.
+        graph[i] or graph[:2]. Pairs with a slice are not supported: use
+        graph.data[i, :] instead.
         """
         if isinstance(key, tuple) and len(key) == 2:
             # Optimized path for single edge lookup
@@ -296,7 +298,7 @@ class ConceptGraph:
         Args:
             source: Source node name or index
             target: Target node name or index
-            threshold: Minimum weight to consider as edge
+            threshold: Only absolute weights greater than this value are edges
 
         Returns:
             True if edge exists, False otherwise
@@ -337,10 +339,11 @@ class ConceptGraph:
         Convert to NetworkX directed graph.
 
         Args:
-            threshold: Minimum absolute value to consider as an edge
+            threshold: Only absolute values greater than this one are edges
 
         Returns:
-            nx.DiGraph: NetworkX directed graph
+            nx.DiGraph: NetworkX directed graph. With ``threshold=0`` it is read-only:
+                call ``.copy()`` to edit it.
         """
         # If threshold is 0.0 and we have a cache, return it
         if threshold == 0.0 and self._nx_graph_cache is not None:
@@ -369,7 +372,7 @@ class ConceptGraph:
         
         # Cache if threshold is 0.0
         if threshold == 0.0 and self._nx_graph_cache is None:
-            self._nx_graph_cache = G
+            self._nx_graph_cache = nx.freeze(G)
 
         return G
 
@@ -378,7 +381,7 @@ class ConceptGraph:
         Get sparse COO format (edge list) representation.
 
         Args:
-            threshold: Minimum value to consider as an edge (default: 0.0)
+            threshold: Only absolute values greater than this one are edges (default: 0.0)
 
         Returns:
             edge_index: Tensor of shape (2, num_edges) with source and target indices
@@ -420,7 +423,7 @@ class ConceptGraph:
             List of node names in topological order
 
         Raises:
-            nx.NetworkXError: If graph contains cycles
+            nx.NetworkXUnfeasible: If graph contains cycles
         """
         G = self._nx_graph
         return list(nx.topological_sort(G))
@@ -428,6 +431,7 @@ class ConceptGraph:
     def get_levels(self) -> List[List[str]]:
         """Group nodes by depth from the graph roots.
 
+        The depth of a node is the length of the shortest path from a root to it.
         Only valid for directed acyclic graphs (DAGs).
 
         Returns:
@@ -445,9 +449,7 @@ class ConceptGraph:
             [['A'], ['B'], ['C']]
 
         Raises:
-            ValueError: If the graph contains a cycle. Depth from the roots is
-                undefined there, and the walk below would silently return every
-                node at depth 0 rather than fail.
+            ValueError: If the graph contains a cycle.
         """
         if not self.is_dag():
             raise ValueError(
@@ -567,11 +569,9 @@ def dense_to_sparse(
     """
     Convert dense adjacency matrix to sparse COO format (edge list).
 
-    Uses PyTorch Geometric's native dense_to_sparse function.
-
     Args:
         adj_matrix: Dense adjacency matrix (ConceptGraph or Tensor) of shape (n_nodes, n_nodes)
-        threshold: Minimum absolute value to consider as an edge (only used in fallback)
+        threshold: Only absolute values greater than this one are edges
 
     Returns:
         edge_index: Tensor of shape (2, num_edges) with [source_indices, target_indices]
@@ -596,6 +596,8 @@ def dense_to_sparse(
     else:
         adj_tensor = adj_matrix
 
+    if threshold:
+        adj_tensor = adj_tensor * (adj_tensor.abs() > threshold)
     return _dense_to_sparse_pytorch(adj_tensor)
 
 
@@ -611,9 +613,9 @@ def to_networkx_graph(
 
     Args:
         adj_matrix: Adjacency matrix (ConceptGraph or Tensor)
-        node_names: Optional node names. If adj_matrix is ConceptGraph,
-                   uses its node_names. Otherwise uses integer indices.
-        threshold: Minimum absolute value to consider as an edge
+        node_names: Optional node names. Defaults to the names of the ConceptGraph,
+                   or to integer indices for a Tensor.
+        threshold: Only absolute values greater than this one are edges
 
     Returns:
         nx.DiGraph: NetworkX directed graph
@@ -744,7 +746,7 @@ def topological_sort(
         List of node names in topological order
 
     Raises:
-        nx.NetworkXError: If graph contains cycles
+        nx.NetworkXUnfeasible: If graph contains cycles
 
     Example:
         >>> import torch

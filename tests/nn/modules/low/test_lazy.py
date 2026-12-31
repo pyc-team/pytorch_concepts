@@ -10,6 +10,7 @@ Tests the LazyConstructor class for delayed module instantiation:
 import unittest
 import torch
 import torch.nn as nn
+from torch_concepts.nn import LinearConceptToConcept
 from torch_concepts.nn.modules.low.lazy import (
     LazyConstructor,
     _filter_kwargs_for_ctor,
@@ -222,6 +223,14 @@ class TestLazyConstructor(unittest.TestCase):
         # Should be different modules
         self.assertIsNot(module1, module2)
         self.assertEqual(lazy_constructor.module.out_features, 3)
+
+    def test_user_arguments_are_never_dropped(self):
+        """They reach a constructor that takes ``**kwargs``; an unknown one raises."""
+        module = LazyConstructor(LinearConceptToConcept, bias=False).build(
+            out_concepts=3, in_concepts=5)
+        self.assertIsNone(module.predictor.bias)
+        with self.assertRaises(TypeError):
+            LazyConstructor(nn.Linear, unknown=1).build(out_concepts=3, in_embeddings=5)
 
     def test_build_returns_module(self):
         """Test that build returns the module."""

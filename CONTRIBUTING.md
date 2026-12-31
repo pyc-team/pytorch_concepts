@@ -21,13 +21,13 @@ Have questions or want to discuss your ideas? Join our Slack community to connec
 
 ## Development Workflow
 
-1. **Set up your environment** — install PyC in editable mode with all dependencies:
+1. **Set up your environment** — install PyC in editable mode:
 
    ```bash
    git clone https://github.com/YOUR_USERNAME/pytorch_concepts.git
    cd pytorch_concepts
    git remote add upstream https://github.com/pyc-team/pytorch_concepts.git
-   # create and activate the conda environment (PyC in editable mode, with all extras)
+   # create and activate the conda environment (PyC in editable mode, with the data, tests and conceptarium extras)
    conda env create -f environment.yml
    conda activate pyc
    ```

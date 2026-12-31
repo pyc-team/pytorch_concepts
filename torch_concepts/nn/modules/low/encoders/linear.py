@@ -13,18 +13,17 @@ from ..base.layer import BaseConceptLayer
 
 class LinearEmbeddingToConcept(BaseConceptLayer):
     """
-    Encoder that predicts concept representations from embeddings.
+    Encoder that predicts concept representations from embeddings with a linear layer.
 
-    This encoder transforms an embedding into concept representations using 
-    a linear layer.
+    No activation is applied to the output, which is usually interpreted as logits.
 
     Attributes:
         in_embeddings (int): Number of input embedding features.
-        out_concepts (int): Number of output concept representations.
+        out_concepts (int or Annotations): Output concepts, as given.
 
     Args:
         in_embeddings: Number of input embedding features.
-        out_concepts: Number of output concept representations.
+        out_concepts: Number of output concept representations, or their annotations.
         *args: Additional arguments for torch.nn.Linear.
         **kwargs: Additional keyword arguments for torch.nn.Linear.
 

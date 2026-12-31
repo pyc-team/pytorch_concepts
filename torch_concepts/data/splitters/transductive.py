@@ -16,16 +16,17 @@ from ..utils import resolve_size
 class TransductiveSplitter(Splitter):
     """Split in time, for the windows of a :class:`DynamicConceptDataset`.
 
-    Orders the windows by their first step and gives the first ones to train, the
-    next ones to validation and the last ones to test, so every series is in every
-    split and the test set measures the forecast of later steps. Each split holds
-    the steps from its first window to the first window of the next split. A window
-    goes to the split that holds all its steps, and a window across a cut goes to
-    no split, so no step is in two splits. A split shorter than a window holds
-    none, which raises an error: each split before the last needs at least
-    ``window / stride`` window starts. The cut drops the last ``window - stride``
-    steps of train and validation, but not of test, so test holds a little more
-    than its share of the steps.
+    The windows are ordered by their first step. The first ones are assigned to
+    train, the next ones to validation and the last ones to test, so every series is
+    in every split. Each split covers the steps from its first window to the first
+    window of the next split. A window that extends beyond the steps of its split is
+    dropped, so that no step is in two splits.
+
+    The dropped windows are those that start in the last ``window - 1`` steps of
+    train or validation. Test loses no window, so its share of the remaining windows
+    is slightly larger than ``test_size``. An error is raised if a split holds no
+    window. Train and validation therefore need at least ``window / stride`` window
+    starts each.
 
     Args:
         val_size (Union[int, float], optional): Validation set size, in window

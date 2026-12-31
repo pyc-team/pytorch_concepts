@@ -25,8 +25,7 @@ from torch_concepts.nn.modules.high.models.steerling import SteerlingLowLevelMod
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 # ── 1. Instantiate the low-level model ────────────────────────────
-# The model builds itself in its native bfloat16 (see the dtype= arg to
-# override), halving the CPU-RAM peak during weight load.
+# The modules are built in the dtype given in the Steerling config (bfloat16).
 model = SteerlingLowLevelModel()
 
 model.to(device=device)

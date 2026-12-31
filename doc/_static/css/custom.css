@@ -7,26 +7,10 @@ a {
     word-wrap: break-word;
 }
 
-/* Adaptive Logo for Light/Dark Theme */
-.index-logo-cropped {
-    content: url('../img/pyc_logo_transparent.png');
-}
-
-[data-theme="dark"] .index-logo-cropped {
-    content: url('../img/pyc_logo_transparent_w.png');
-}
-
-/* Adaptive Sidebar Logo - Working solution */
-.sidebar-logo-img {
-    content: url('../img/pyc_logo_transparent.png') !important;
-}
-
-[data-theme="dark"] .sidebar-logo-img {
-    content: url('../img/pyc_logo_transparent_w.png') !important;
-}
-
 /* Index Page Logo Cropping */
 .index-logo-cropped {
+    /* Sphinx puts this class on both the link and the image: show the logo once, so it is cropped once */
+    content: url('../img/pyc_logo_transparent.png');
     display: block;
     max-width: 40%;
     height: auto;
@@ -38,6 +22,26 @@ a {
     transform: scale(1.67);
     /* Ensure proper rendering */
     padding: 0;
+}
+
+/* Lighter blue PyC logo and icon in dark mode, chosen by button or by the system */
+body[data-theme="dark"] :is(.index-logo-cropped, .sidebar-logo-img) {
+    content: url('../img/pyc_logo_transparent_dark.png');
+}
+
+@media (prefers-color-scheme: dark) {
+    body:not([data-theme="light"]) :is(.index-logo-cropped, .sidebar-logo-img) {
+        content: url('../img/pyc_logo_transparent_dark.png');
+    }
+}
+
+/* Tell the PyC icon (logos/pyc.svg) which theme was chosen by button */
+body[data-theme="dark"] img {
+    color-scheme: dark;
+}
+
+body[data-theme="light"] img {
+    color-scheme: light;
 }
 
 /* Wrapper to contain the scaled image */
@@ -252,12 +256,10 @@ section#torch-spatiotemporal h1 {
     display: flex;
     align-items: center;
     justify-content: center;
-    filter: grayscale(100%) opacity(0.7);
     transition: all 0.3s ease;
 }
 
 .funding-logo-item:hover {
-    filter: grayscale(0%) opacity(1);
     transform: scale(1.1);
 }
 
@@ -265,6 +267,20 @@ section#torch-spatiotemporal h1 {
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
+}
+
+/* Funders' logos must keep their original colours: white background in dark mode */
+body[data-theme="dark"] .funding-logo-item {
+    background: #fff;
+    border-radius: 8px;
+    padding: 8px;
+}
+@media (prefers-color-scheme: dark) {
+    body:not([data-theme="light"]) .funding-logo-item {
+        background: #fff;
+        border-radius: 8px;
+        padding: 8px;
+    }
 }
 
 @keyframes scroll-logos {
@@ -299,6 +315,15 @@ table.docutils caption {
     font-size: var(--font-size--normal);
     caption-side: bottom;
     margin-top: 1rem;
+}
+
+figcaption {
+    font-size: var(--font-size--small);
+}
+
+/* Figures are not numbered (tables are) */
+figcaption .caption-number {
+    display: none;
 }
 
 .caption-number {

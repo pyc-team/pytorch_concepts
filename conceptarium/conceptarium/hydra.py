@@ -11,22 +11,21 @@ def target_classname(cfg: DictConfig) -> str:
     
     Args:
         cfg (DictConfig): Configuration with a _target_ field 
-            (e.g., "torch_concepts.nn.models.CBM").
+            (e.g., "torch_concepts.nn.ConceptBottleneckModel").
     
     Returns:
-        str: The class name (e.g., "CBM").
+        str: The class name (e.g., "ConceptBottleneckModel").
         
     Example:
-        >>> cfg = OmegaConf.create({"_target_": "torch_concepts.nn.models.CBM"})
+        >>> cfg = OmegaConf.create({"_target_": "torch_concepts.nn.ConceptBottleneckModel"})
         >>> target_classname(cfg)
-        'CBM'
+        'ConceptBottleneckModel'
     """
     name = cfg._target_.split(".")[-1]
     return name
 
 def parse_hyperparams(cfg: DictConfig) -> dict[str, any]:
-    """Parse configuration to extract key hyperparameters for logging.
-    
+    """Convert hyperparameters from a configuration to a dict format.
     Extracts commonly logged hyperparameters like model type, dataset,
     learning rate, seed, and other training configuration. Used primarily
     for W&B logging.
@@ -36,26 +35,25 @@ def parse_hyperparams(cfg: DictConfig) -> dict[str, any]:
     
     Returns:
         dict[str, any]: Dictionary containing:
-            - dataset: Dataset name (lowercase, without "Dataset" suffix)
+            - dataset: Name of the dataset, from ``dataset.name``
             - model: Model class name (lowercase)
-            - hidden_size: Hidden layer size (if present in encoder_kwargs)
             - lr: Learning rate
             - seed: Random seed
             - hydra_cfg: Full config as nested dict
             
     Example:
         >>> cfg = OmegaConf.create({
-        ...     "dataset": {"_target_": "torch_concepts.data.dataset.MNISTDataset"},
-        ...     "model": {"_target_": "torch_concepts.nn.models.CBM",
-        ...               "encoder_kwargs": {"hidden_size": 128}},
+        ...     "dataset": {"name": "cub"},
+        ...     "model": {"model_cls": {"_target_": "torch_concepts.nn.ConceptBottleneckModel",
+        ...                             "optim_kwargs": {"lr": 0.001}}},
         ...     "seed": 42
         ... })
         >>> parse_hyperparams(cfg)
-        {'dataset': 'mnist', 'model': 'cbm', 'hidden_size': 128, 
+        {'dataset': 'cub', 'model': 'conceptbottleneckmodel',
          'lr': 0.001, 'seed': 42, 'hydra_cfg': {...}}
     """
     hyperparams = {
-        "dataset": target_classname(cfg.dataset.datamodule).replace("Dataset", "").lower(),
+        "dataset": cfg.dataset.name,
         "model": target_classname(cfg.model.model_cls).lower(),
         "lr": cfg.model.model_cls.optim_kwargs.lr,
         "seed": cfg.get("seed"),

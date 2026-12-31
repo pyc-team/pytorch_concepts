@@ -321,7 +321,7 @@ def test_pixels_keep_the_stored_range(tmp_path, pixels, photometric, bits, signe
 @pytest.mark.parametrize("data, match", [
     (_dicom([[1, 2]], "RGB"), "Expected monochrome"),
     (_dicom(np.zeros((2, 3, 4))), "single grayscale frame"),
-])
+], ids=["rgb", "volume"])
 def test_unexpected_images_are_refused(tmp_path, data, match):
     dataset = _one_image(str(tmp_path), data)
     with pytest.raises(ValueError, match=match):
@@ -361,6 +361,26 @@ def test_plain_function_transform_is_accepted(root):
     def preprocess(image):
         return image * 2
     assert CBISDDSMDataset(root=root, transform=preprocess)[0]["inputs"]["x"].shape == (1, 3, 4)
+
+
+def test_function_transform_is_keyed_by_the_values_it_uses(root):
+    def scale(k):
+        return lambda image: image * k
+
+    def scale_default(k):
+        def transform(image, k=k):
+            return image * k
+        return transform
+    for make in (scale, scale_default):
+        two, again, three = [CBISDDSMDataset(root=root, transform=make(k)).config_id for k in (2, 2, 3)]
+        assert two == again != three
+
+
+def test_lambda_transform_is_refused(root):
+    transforms = pytest.importorskip("torchvision.transforms")
+    transform = transforms.Compose([transforms.Lambda(lambda image: image * 2)])
+    with pytest.raises(TypeError, match="Lambda transform does not show its function"):
+        CBISDDSMDataset(root=root, transform=transform)
 
 
 class MeanPixel(torch.nn.Module):

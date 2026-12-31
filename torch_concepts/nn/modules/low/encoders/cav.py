@@ -3,18 +3,16 @@ Concept Activation Vectors (CAV) encoder.
 
 A Concept Activation Vector (Kim et al., 2018) is a unit vector in the
 activation space of a trained network that points towards a user-defined
-concept. It is obtained post hoc: activations of concept-positive and
-concept-negative examples are separated with a binary linear classifier, and
-the CAV is the unit normal to its decision boundary.
+concept. A binary linear classifier is trained to separate the activations of
+concept-positive and concept-negative examples. The CAV is the unit normal to
+its decision boundary.
 
 :class:`CAVEmbeddingToConcept` fits one CAV per concept and then acts as a
 frozen concept encoder: its forward pass returns the signed distance of an
 embedding to each concept boundary (positive means the concept is present).
 
-The TCAV testing machinery (the directional-derivative sensitivity of a
-downstream head along the CAVs, reduced to the TCAV score) is stateless and
-lives in :mod:`torch_concepts.nn.functional` as
-:func:`~torch_concepts.nn.functional.tcav_score`.
+The TCAV score, which measures the sensitivity of a downstream head along the
+CAVs, is computed by :func:`~torch_concepts.nn.functional.tcav_score`.
 """
 from typing import Union
 
@@ -30,18 +28,16 @@ class CAVEmbeddingToConcept(BaseConceptLayer):
     """
     Concept encoder based on Concept Activation Vectors (Kim et al., 2018).
 
-    The layer is constructed unfitted and trained post hoc with :meth:`fit`,
-    which fits one logistic-regression probe per concept on frozen
-    activations and stores the unit-normalized probe weights as CAVs. The
-    CAVs are buffers, not parameters: they are invisible to optimizers and
-    are never updated by the main loss, but they move with ``.to(device)``
-    and survive ``state_dict`` round-trips.
+    The layer must be fitted with :meth:`fit` before its first forward pass.
+    :meth:`fit` trains one logistic-regression probe per concept on frozen
+    activations and stores the unit-normalized probe weights as CAVs. The CAVs
+    are buffers: they are saved in the ``state_dict`` and follow
+    ``.to(device)``, and optimizers do not update them.
 
     The forward pass returns the signed distance of each embedding to each
-    concept's decision boundary, ``x @ cav_j + bias_j``: its sign equals the
-    probe's prediction (positive means concept present) and its gradient
-    w.r.t. the input is exactly the unit CAV, matching the directional
-    derivative used by TCAV.
+    concept's decision boundary, ``x @ cav_j + bias_j``. Its sign equals the
+    probe's prediction (positive means concept present). Its gradient with
+    respect to the embedding is the CAV.
 
     Attributes:
         cavs (torch.Tensor): Buffer of shape (out_concepts, in_embeddings)
@@ -51,7 +47,7 @@ class CAVEmbeddingToConcept(BaseConceptLayer):
 
     Args:
         in_embeddings: Number of input embedding features.
-        out_concepts: Number of output concept representations.
+        out_concepts: Number of output concept representations, or their annotations.
         **fit_kwargs: Additional keyword arguments for
             :class:`sklearn.linear_model.LogisticRegression`
             (``max_iter`` defaults to 1000).
@@ -115,11 +111,11 @@ class CAVEmbeddingToConcept(BaseConceptLayer):
         (pointing towards the concept-positive side), and the bias is the
         intercept rescaled by the same factor.
 
-        Every label column is an independent one-vs-rest probe, so
-        categorical concepts are supported by passing their one-hot state
-        columns (k columns for a k-state concept — e.g. construct the layer
-        with an :class:`~torch_concepts.Annotations` whose cardinalities
-        sum to the label width, and one CAV is fit per state).
+        One probe is fit per label column. Labels of a categorical concept
+        must be one-hot encoded, with one column per state, so that one CAV is
+        fit per state. The layer must then be built with ``out_concepts`` as
+        the total number of columns, or as :class:`~torch_concepts.Annotations`
+        whose cardinalities are the numbers of states.
 
         Args:
             embeddings: Activations of shape (..., in_embeddings).
@@ -128,9 +124,9 @@ class CAVEmbeddingToConcept(BaseConceptLayer):
                 categorical state).
 
         Returns:
-            torch.Tensor: Per-concept probe training accuracy of shape
-            (out_concepts,) — the paper's check that the concept is
-            linearly separable at this layer.
+            torch.Tensor: Training accuracy of each probe, of shape
+            (out_concepts,). A low accuracy indicates that the concept is not
+            linearly separable at this layer, and that its CAV is not reliable.
         """
         if embeddings.shape[-1] != self.in_embeddings_shape:
             raise ValueError(

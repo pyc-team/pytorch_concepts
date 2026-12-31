@@ -1,9 +1,8 @@
-"""Configuration presets for the local Steerling integration.
+"""Configuration of the Steerling models.
 
-The low-level wrapper can either follow the official Steerling package
-defaults or keep the PyC defaults that existed before config resolution was
-made explicit.  All helpers return plain dictionaries so importing this module
-does not require the optional ``steerling`` package.
+The configuration is read from the ``config.json`` of the model on the Hugging Face
+Hub, or from the defaults of the installed ``steerling`` package. Both options
+require the ``steerling`` package.
 """
 
 from __future__ import annotations
@@ -40,13 +39,18 @@ def resolve_steerling_configs(
     config_source: SteerlingConfigSource = "hub",
     model_id: str | None = None
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    """Resolve effective model/concept configs for Steerling wrappers.
+    """Return the configuration of a Steerling model.
 
-    Picks the base configs from ``config_source`` (the
-    installed ``steerling`` package defaults, or the Hub ``config.json``),
-    then applies the explicit override dictionaries, which always win.
-    To toggle the unknown concept head, pass
-    ``concept_config_overrides={"use_unknown": False}``.
+    Args:
+        config_source: ``"hub"`` (default) reads the ``config.json`` of ``model_id``
+            from the Hugging Face Hub. ``"steerling"`` uses the defaults of the
+            installed ``steerling`` package.
+        model_id: Hugging Face Hub model id. Required with ``"hub"``, ignored with
+            ``"steerling"``.
+
+    Returns:
+        Three dictionaries: the transformer config, the concept config, and the
+        remaining entries (vocabulary size, special token ids, ``torch_dtype``).
     """
     try:
         from steerling.configs.causal_diffusion import CausalDiffusionConfig

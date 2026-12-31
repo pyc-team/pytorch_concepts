@@ -25,9 +25,8 @@ def _concepts_slot(cls) -> Tuple[Optional[int], bool]:
 
 
 def _same_concepts(a: Annotations, b: Annotations) -> bool:
-    """Whether two annotations describe the same concepts: labels, types and cardinalities, in
-    order. Compared as whole sequences, in C, so an equal copy (e.g. the one a DataLoader worker
-    unpickles with every batch) costs much less than resolving its names again."""
+    """Whether two annotations describe the same concepts: same labels, types and cardinalities,
+    in the same order. Cheaper than resolving the names again."""
     return a is b or (a.label_key == b.label_key and list(a.types) == list(b.types)
                       and list(a.cardinalities) == list(b.cardinalities))
 
@@ -75,29 +74,33 @@ def _concepts_by_name(layer: "ConceptLayer", args, kwargs):
 
 class ConceptLayer(ABC, torch.nn.Module):
     """
-    Abstract base class for concept layers.
-
-    This class provides the foundation for all concept-based layers,
-    defining the interface and basic structure for concept encoders
-    and predictors.
+    Abstract base class for concept layers, such as encoders and predictors.
 
     A layer built with ``in_concepts`` as :class:`Annotations` reads an
-    :class:`AnnotatedTensor` input by name: it selects its concepts in its own
-    order (from a superset, or from columns in another order), and raises if one
-    of them comes with another type or cardinality. A plain tensor is read by
-    position. A layer that also takes ``embeddings`` raises on another order
-    instead of realigning, as it may pair them with the concepts by position.
-    This runs as a forward pre-hook, so a pre-hook of your own receives the plain
-    tensor; register it with ``prepend=True`` to receive the annotated one.
+    :class:`AnnotatedTensor` input by name. It selects its own concepts, in its
+    own order, and ignores any other concept in the input. It raises an error if
+    one of its concepts is missing or has another type or cardinality. A plain
+    tensor is read by position.
+
+    A layer whose ``forward`` also takes ``embeddings`` may pair them with the
+    concepts by position. Its annotated input must therefore contain exactly the
+    concepts of the layer, in the same order; otherwise an error is raised.
+
+    The selection by name runs in a forward pre-hook. Another pre-hook registered
+    on the layer receives the plain tensor, or the annotated one if it is
+    registered with ``prepend=True``.
 
     Attributes:
-        in_concepts (int): Number of input concept features.
+        in_concepts (int or Annotations): Input concepts, as given.
         in_embeddings (int): Number of input embedding features.
-        out_concepts (int): Number of output concept features.
+        out_concepts (int or Annotations): Output concepts, as given.
+        in_concepts_shape (int): Number of input concept columns.
+        in_embeddings_shape (int): Same as ``in_embeddings``.
+        out_concepts_shape (int): Number of output concept columns.
 
     Args:
-        out_concepts: Number of output concept features.
-        in_concepts: Number of input concept features (optional).
+        out_concepts: Number of output concept features, or their annotations.
+        in_concepts: Number of input concept features, or their annotations (optional).
         in_embeddings: Number of input embedding features (optional).
 
     Example:
@@ -183,17 +186,14 @@ class ConceptLayer(ABC, torch.nn.Module):
 
     def prune(self, mask: torch.Tensor):
         """
-        Prune the predictor by removing connections based on the given mask.
-
-        This method removes unnecessary connections in the predictor layer
-        based on a binary mask, which can help reduce model complexity and
-        improve interpretability.
+        Remove input concepts from the layer according to a binary mask.
 
         Args:
-            mask: A binary mask indicating which connections to keep (1) or remove (0).
+            mask: Binary mask of shape (in_concepts,) indicating which input
+                concepts to keep (1) or remove (0).
 
         Raises:
-            NotImplementedError: Must be implemented by subclasses that support pruning.
+            NotImplementedError: If the layer does not support pruning.
         """
         raise NotImplementedError(f"Pruning is not yet supported for {self.__class__.__name__}.")
 

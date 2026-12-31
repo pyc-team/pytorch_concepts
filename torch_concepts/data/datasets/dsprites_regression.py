@@ -23,17 +23,18 @@ class DSpritesRegressionDataset(ConceptDataset):
     """DSprites regression dataset with sympy formula-based targets.
 
     Each sample is a 64x64 grayscale image of a simple shape with known
-    generative factors (concepts), served as ``(3, 64, 64)`` (the single
-    channel is replicated so pretrained RGB backbones can consume it). A
-    per-shape sympy formula over the concept values produces the regression
-    target.
+    generative factors, which are the concepts. The single channel is repeated
+    to ``(3, 64, 64)``, the format expected by pretrained RGB backbones. The
+    regression target is computed from the concept values with one sympy formula
+    per shape.
 
     Parameters
     ----------
     formulas : dict
         Mapping from shape name ('square', 'circle', 'heart') to a sympy
-        formula string using the concept column names as variables.
-        Must be provided for all three shapes.
+        formula string. The variables are the concept names ``color``,
+        ``shape``, ``scale``, ``orientation``, ``x_position`` and
+        ``y_position``. A formula is required for each of the three shapes.
     root : str, optional
         Root directory for caching. Default: ``~/.cache/pyc/dsprites_regression`` (or ``$PYC_CACHE/dsprites_regression``).
     concept_subset : list of str, optional
@@ -110,7 +111,7 @@ class DSpritesRegressionDataset(ConceptDataset):
         ]
 
     def download(self):
-        """"Download the dSprites dataset from the original source and save to root directory."""
+        """Download the dSprites dataset from the original source and save to root directory."""
 
         url = "https://github.com/google-deepmind/dsprites-dataset/raw/master/dsprites_ndarray_co1sh3sc6or40x32y32_64x64.npz"
         filename = self.raw_filenames[0]

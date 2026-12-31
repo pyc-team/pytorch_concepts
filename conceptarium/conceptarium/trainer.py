@@ -40,7 +40,8 @@ def _get_logger(cfg: DictConfig):
         
     Note:
         Run naming format: "seed{seed}.{timestamp}"
-        Group format: "{dataset}.{model}.lr{lr}.{notes}"
+        Group format: "{dataset}.{model}.lr{lr}", followed by ".{notes}" if
+        ``notes`` is set
     """
     name = f"seed{cfg.get('seed', '')}.{int(time())}"
     group_format = (
@@ -68,18 +69,28 @@ class Trainer(_Trainer_):
     """Extended PyTorch Lightning Trainer with project-specific defaults.
     
     Automatically configures:
-    - Model checkpointing (saves best model based on monitored metric)
-    - Early stopping (if patience is specified)
+    - Model checkpointing (if a metric to monitor is specified)
+    - Early stopping (if both the monitored metric and patience are specified)
     - Learning rate monitoring
     - W&B logging (if logger is specified)
     - Device accelerator from config
     
     Args:
         cfg (DictConfig): Hydra configuration containing trainer settings:
-            - trainer.monitor: Metric to monitor for checkpointing/early stopping
+            - trainer.monitor: Metric to monitor for checkpointing/early
+              stopping. Lower values are considered better.
             - trainer.patience: Early stopping patience (epochs)
+            - trainer.save_top_k: Number of best checkpoints to keep (default: 1)
+            - trainer.save_last: Also save the last checkpoint (default: False)
+            - trainer.save_weights_only: Save the weights without the optimizer
+              state (default: True)
             - trainer.logger: Logger type ("wandb" or None for DummyLogger)
+            - trainer.log_model: Save checkpoints to W&B (default: False)
+            - trainer.callbacks: List of configurations of additional callbacks
             - Other pytorch_lightning.Trainer arguments
+
+            With the W&B logger, the ``dataset``, ``model`` and ``seed``
+            sections are also needed to name the run.
             
     Example:
         >>> cfg = OmegaConf.create({
@@ -87,14 +98,11 @@ class Trainer(_Trainer_):
         ...         "max_epochs": 100,
         ...         "monitor": "val_loss",
         ...         "patience": 10,
-        ...         "logger": "wandb"
-        ...     },
-        ...     "seed": 42,
-        ...     "dataset": {"_target_": "..."},
-        ...     "model": {"_target_": "..."}
+        ...         "logger": None
+        ...     }
         ... })
         >>> trainer = Trainer(cfg)
-        >>> trainer.fit(model, datamodule)
+        >>> trainer.fit(model, datamodule=datamodule)
     """
     def __init__(self, cfg: DictConfig):
         callbacks = []

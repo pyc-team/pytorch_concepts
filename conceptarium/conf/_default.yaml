@@ -40,6 +40,6 @@ trainer:
 
 matmul_precision: medium
 
-debug: true # whether to add run to the analysis registry 
+debug: true # if false, add each run to the registry (conceptarium/runs.csv)
 
 notes: null

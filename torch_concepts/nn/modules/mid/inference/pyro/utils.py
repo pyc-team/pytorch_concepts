@@ -21,12 +21,12 @@ import torch
 import torch.distributions as td
 
 from ...distributions import spec_for
-from ...variable import Variable
+from ...factors.cpd import ParametricCPD
 from ....outputs import ParamDict
 
 
 def build_relaxed_pyro_distribution(
-    variable: Variable,
+    cpd: ParametricCPD,
     params: Dict[str, torch.Tensor],
     temperature: torch.Tensor,
 ) -> pyro_dist.Distribution:
@@ -34,29 +34,23 @@ def build_relaxed_pyro_distribution(
 
     The Pyro counterpart of
     :func:`~torch_concepts.nn.modules.mid.inference.torch.utils.build_relaxed_distribution`.
-    It cannot simply reuse that one: an **unobserved** ``pyro.sample`` site
-    needs a ``pyro.distributions`` instance (subclass of ``TorchDistribution``),
-    while the registry's relaxed factories return plain ``torch.distributions``
-    objects for the soft families — and those are not callable, so
-    ``pyro.sample`` raises ``TypeError: 'X' object is not callable``. (An
-    *observed* site accepts a plain torch distribution, which is why
-    ``model_fn`` builds those with ``build_distribution``.)
+    An **unobserved** ``pyro.sample`` site needs a ``pyro.distributions``
+    instance (subclass of ``TorchDistribution``), while the registry's relaxed
+    factories return plain ``torch.distributions`` objects for the soft families.
+    An *observed* site accepts a plain torch distribution, so ``model_fn`` builds
+    those with ``build_distribution``.
 
-    Soft or hard is decided by the **declared family**. A variable declared
-    ``Bernoulli`` / ``RelaxedBernoulli`` gets the plain relaxed (Concrete)
-    distribution, so the sampled value stays soft — what a descendant that
-    *mixes* by that value needs, since a hard draw zeroes the gradient to
-    every state it did not select. Declaring
-    ``RelaxedBernoulliStraightThrough`` instead selects Pyro's own
-    straight-through estimator, which yields an exact bit / one-hot row and
-    registers correctly with Pyro's effect-handler stack.
+    Soft or hard is decided by the **CPD's family**. A
+    ``Bernoulli`` / ``RelaxedBernoulli`` CPD gets the plain relaxed (Concrete)
+    distribution, so the sampled value is soft.
+    ``RelaxedBernoulliStraightThrough`` selects Pyro's own straight-through
+    estimator, which yields an exact bit / one-hot row.
 
     Raises
     ------
     ValueError
-        If the family has no relaxed counterpart (a plain ``Categorical``), with
-        the registry's reason — the same error the torch backend raises. Such a
-        variable can only ever be an observed site.
+        If the family has no relaxed counterpart. Such a variable can only be an
+        observed site.
     """
     # Reached only during inference, after a Pyro engine was constructed, so
     # Pyro is guaranteed importable here.
@@ -68,7 +62,7 @@ def build_relaxed_pyro_distribution(
     # ``pyro.plate("batch", ...)`` dim lines up with. ``event_ndims`` is
     # subtracted because a family like OneHotCategorical already claims its
     # trailing class axis.
-    D = variable.distribution
+    D, variable = cpd.distribution, cpd.variable
     spec = spec_for(D, f"Variable {variable.name!r}")
     n_event = 1 + len(variable.member_shape) - spec.event_ndims
     params = {
@@ -94,21 +88,19 @@ def build_relaxed_pyro_distribution(
         # Map ``value`` (our Delta convention) to ``v`` (Pyro's).
         return pyro_dist.Delta(params["value"], event_dim=n_event)
     else:
-        # No Pyro-samplable relaxation. Returning the exact torch distribution
-        # here (as this used to) only moved the failure into ``pyro.sample``,
-        # as an opaque "object is not callable".
-        reason = spec.no_relaxed_reason or (
-            f"{D.__name__} has no relaxed counterpart that Pyro can sample."
+        # No relaxation that Pyro can sample.
+        raise ValueError(
+            f"Variable {variable.name!r}: {D.__name__} has no relaxed counterpart "
+            "that Pyro can sample."
         )
-        raise ValueError(f"Variable {variable.name!r}: {reason}")
     return d.to_event(n_event)
 
 
 # Parameter names reported per family, as ``torch.distributions`` names them.
 #
-# A discrete family reports both ``probs`` and ``logits``, each read off the
-# distribution: a traced distribution no longer says which one it was built
-# from, so :func:`trace_to_params` keeps the one its CPD was written with.
+# A discrete family reports both ``probs`` and ``logits``: a traced distribution
+# does not record which one it was built from, so :func:`trace_to_params` keeps
+# the one its CPD was written with.
 # The relaxed entries also match Pyro's relaxed families and their
 # straight-through variants, which subclass them. A relaxed site's
 # ``temperature`` is not reported: it is an engine knob
@@ -118,7 +110,6 @@ _PARAM_NAMES: Dict[type, Tuple[str, ...]] = {
     td.Normal: ("loc", "scale"),
     td.MultivariateNormal: ("loc", "scale_tril"),
     td.Bernoulli: _PROBS_AND_LOGITS,
-    td.Categorical: _PROBS_AND_LOGITS,
     td.OneHotCategorical: _PROBS_AND_LOGITS,
     td.RelaxedBernoulli: _PROBS_AND_LOGITS,
     td.RelaxedOneHotCategorical: _PROBS_AND_LOGITS,

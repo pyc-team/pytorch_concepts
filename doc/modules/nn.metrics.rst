@@ -1,7 +1,7 @@
 Metrics
 ========
 
-Concept-aware metrics with automatic routing and flexible tracking. The docstrings of each
+Metrics for concept-based models, computed for each concept or for each concept type. The docstrings of each
 class/function below document their parameters and behaviour.
 
 .. currentmodule:: torch_concepts.nn
@@ -12,5 +12,6 @@ class/function below document their parameters and behaviour.
 
    ConceptMetrics
    compute_cace
+   intervention_curve
 
 Functional metrics are documented in the :doc:`Functional API </modules/nn.functional>`.

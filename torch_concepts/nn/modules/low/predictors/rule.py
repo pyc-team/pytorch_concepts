@@ -10,15 +10,24 @@ from ..semantic import CMRSemantic, Semantic
 
 
 class RuleMemory(torch.nn.Module):
-    """Learnable rule memory decoded into categorical role probabilities.
+    """Learnable memory of logic rules, as used in the Concept-based Memory Reasoner (CMR).
 
-    Each task-rule pair owns an independent latent embedding. A decoder shared
-    by all pairs maps each embedding to the positive, negative, and irrelevant
-    role probabilities of every concept.
+    A rule assigns one of three roles to each concept: positive literal, negative
+    literal, or irrelevant. Each rule of each task has its own latent embedding. A
+    decoder shared by all rules maps the embedding to the probabilities of the three
+    roles for every concept.
 
-    During training the decoded roles remain soft probabilities. During eval,
-    ``hard_at_eval=True`` converts each 3-way role categorical to its argmax
-    one-hot mode.
+    ``forward()`` takes no input. It returns the role probabilities, of shape
+    ``(n_tasks, n_rules, n_concepts, 3)``, in the order positive, negative, irrelevant.
+
+    Args:
+        n_tasks: Number of tasks.
+        n_rules: Number of rules stored per task.
+        n_concepts: Number of concepts.
+        latent_size: Size of the rule embeddings and of the hidden layers of the decoder.
+        hidden_layers: Number of hidden layers of the decoder. With ``0`` it is linear.
+        hard_at_eval: If ``True``, in eval mode the most likely role of each concept has
+            probability 1 and the others 0. The probabilities are always soft in training.
 
     References:
         Debot et al. "Interpretable Concept-Based Memory Reasoning", NeurIPS 2024.
@@ -203,18 +212,20 @@ class DeepConceptReasoningLayer(torch.nn.Module):
 
 
 class RuleConceptEmbeddingToConcept(BaseConceptLayer):
-    """Compute CMR task probabilities from concepts and rule embeddings.
+    """Compute the task probabilities of the Concept-based Memory Reasoner (CMR).
 
-    The embedding input packs the flattened selector followed by the flattened
-    rule-role tensor. This layer inherently returns probabilities, not
-    logits.
+    Every rule is evaluated on the concept probabilities. The output is the sum of the
+    rule probabilities, weighted by the selector. It is a probability, whereas most
+    concept layers return logits.
 
-    ``rec_weight`` selects which of CMR's two task paths this layer computes.
-    At ``0`` each rule contributes its task-satisfaction probability alone --
-    the ordinary prediction. Above ``0`` that probability is additionally
-    scaled by the rule's reconstruction probability raised to ``rec_weight``,
-    penalising rules that mark concepts irrelevant; larger weights make
-    reconstruction more influential.
+    The embedding input concatenates two flattened tensors: the selector, of shape
+    ``(out_concepts, n_rules)``, which gives the probability of using each rule for each
+    task, and the role probabilities returned by :class:`RuleMemory`.
+
+    With ``rec_weight=0`` the layer computes the task prediction of CMR. With a positive
+    ``rec_weight`` the probability of each rule is also multiplied by its reconstruction
+    probability raised to ``rec_weight``. This penalises rules that mark concepts as
+    irrelevant, more strongly for a larger weight.
 
     Args:
         out_concepts: Number or annotation of output tasks.
@@ -294,7 +305,7 @@ class RuleConceptEmbeddingToConcept(BaseConceptLayer):
 
         Args:
             concepts: Concept *probabilities* in [0, 1] of shape
-                ``(..., in_concepts)``. Detached here, so no gradient flows
+                ``(..., in_concepts)``. They are detached: no gradient flows
                 back to the concept encoder through this layer.
             embeddings: Packed rule embeddings of shape
                 ``(..., in_embeddings)``, where ``in_embeddings`` equals
@@ -302,7 +313,7 @@ class RuleConceptEmbeddingToConcept(BaseConceptLayer):
 
         Returns:
             torch.Tensor: Task probabilities of shape ``(..., out_concepts)``,
-            clamped away from 0 and 1 by ``eps``.
+            rescaled to ``[1e-4, 1 - 1e-4]``.
         """
         selector, roles = self._unpack_embeddings(embeddings)
         c = concepts.detach().unsqueeze(-2).unsqueeze(-2)

@@ -39,8 +39,8 @@ class CustomSplitter(Splitter):
     indices are passed to ``val_split_fn`` as a ``mask`` keyword argument so the
     function can exclude them.
 
-    Policy names preserve ordinary function names, unwrap partial functions,
-    and use the class name for callable instances. Unset policies are None.
+    The properties ``val_policy`` and ``test_policy`` return the names of the two
+    functions, or None for a function that was not given.
 
     Args:
         val_split_fn (Callable, optional): Function returning

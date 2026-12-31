@@ -16,9 +16,7 @@ from torch import Tensor
 
 from ..tensor import AnnotatedTensor
 
-# Re-export for backward compatibility – the canonical definition lives in
-# torch_concepts.utils so that nn modules can import it without pulling in
-# the data package.
+# Defined in torch_concepts.utils, and also importable from here.
 from ..utils import ensure_list
 
 logger = logging.getLogger(__name__)
@@ -42,17 +40,16 @@ def parse_tensor(data: Union[np.ndarray, pd.DataFrame, Tensor, list],
                 name: str,
                 precision: Union[int, str]) -> Tensor:
     """
-    Convert input data to torch tensor with appropriate format.
-
-    Supports conversion from numpy arrays, pandas DataFrames, or existing tensors.
+    Convert input data to torch tensor with the given precision.
 
     Args:
-        data: Input data as numpy array, DataFrame, Tensor, list.
+        data: Input data as numpy array, DataFrame, Tensor, or list. A list (e.g.
+            of filenames) is returned unchanged.
         name: Name of the data (for error messages).
         precision: Desired numerical precision (16, 32, or 64).
 
     Returns:
-        Tensor: Converted tensor with specified precision.
+        Tensor or list: Converted tensor, or the list given as input.
 
     Raises:
         TypeError: If data is not in a supported format.
@@ -131,24 +128,24 @@ def resolve_size(size: Union[int, float], n_samples: int) -> int:
 def concat_datasets(*datasets):
     """Concatenate concept datasets row-wise into a single one.
 
-    All datasets must annotate the same concepts in the same order — typically
-    several configurations of the *same* dataset that differ only in how they
-    were generated (e.g. train and test populations built under different
-    generative parameters, so a splitter can hand one population to each split).
-    Row order is preserved dataset by dataset, which is what an index-based
-    splitter needs to tell the populations apart.
+    All datasets must have the same concepts in the same order. A typical use is
+    to combine two versions of a dataset generated with different parameters, and
+    to train on one and test on the other. The rows of each dataset stay
+    contiguous and in the given order, so the versions can be assigned to
+    different splits by index.
 
     Args:
         *datasets: Two or more ``ConceptDataset`` instances.
 
     Returns:
-        ConceptDataset: A new dataset object holding the concatenated rows. It
-        shares its metadata (annotations, graph, scalers) with the first input;
-        only ``input_data`` and ``concepts`` are new tensors.
+        ConceptDataset: A new dataset with the concatenated rows. Its
+        annotations, graph and scalers are those of the first dataset.
 
     Raises:
-        ValueError: If fewer than two datasets are given, or if their concept
-            annotations, input feature shapes or precisions disagree.
+        ValueError: If fewer than two datasets are given, if their concept
+            annotations, input feature shapes or precisions differ, if only
+            some of them hold precomputed embeddings, or if any holds generated
+            concepts.
 
     Example:
         >>> import torch
@@ -165,10 +162,8 @@ def concat_datasets(*datasets):
             f"concat_datasets: needs at least two datasets, got {len(datasets)}."
         )
     reference = datasets[0]
-    # The rows are stacked into one annotated tensor, so everything describing a
-    # row -- the concept axis, the feature shape, the dtype -- has to line up.
-    # ``states`` is checked too: same labels with different state names would
-    # silently mean different things in the merged concept columns.
+    # The concepts (including their states), feature shape and precision must be
+    # the same, since the rows are stacked into the same tensors.
     signature = lambda d: (
         list(d.annotations.labels),
         list(d.annotations.cardinalities),
@@ -192,11 +187,16 @@ def concat_datasets(*datasets):
             "embeddings with datasets holding raw inputs."
         )
 
+    if any(d.has_generated_concepts for d in datasets):
+        raise ValueError(
+            "concat_datasets: generated concepts cannot be concatenated. "
+            "Concatenate the datasets first, then generate the concepts."
+        )
+
     merged = copy.copy(reference)  # shallow: annotations and graph are shared
     merged._cache_args = {"parts": [d.build_config for d in datasets]}  # its own cache folder
     merged.input_data = torch.cat([d.input_data for d in datasets])
-    # Annotated, so ``set_concepts`` matches the columns by name instead of
-    # re-permuting stored data.
+    # ``set_concepts`` matches the columns by name.
     merged.set_concepts(AnnotatedTensor(
         torch.cat([d.concepts.tensor for d in datasets]),
         reference.concepts.annotations,

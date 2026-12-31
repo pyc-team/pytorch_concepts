@@ -8,27 +8,25 @@ class AWA2DataModule(ConceptDataModule):
     """DataModule for Animals with Attributes 2 (AwA2).
 
     Handles data loading, splitting, and batching for the AwA2 dataset with
-    support for concept-based learning.  Since AwA2 has no official
-    train/val/test split, splitting is performed by the datamodule using
-    ``RandomSplitter`` by default.
+    support for concept-based learning.  AwA2 has no official train/val/test
+    split of the images, so the default is a random split.
 
     Parameters
     ----------
     root : str, optional
-        Root directory where the AwA2 data is stored.
+        Root directory where the dataset is stored or will be downloaded.
         Default: ``None`` (``~/.cache/pyc/awa2``, or ``$PYC_CACHE/awa2``).
     seed : int, optional
         Random seed for train / val / test split.  Default: 42.
     image_size : int, optional
         Side length (px) to resize images to.  Default: 224.
-    val_size : float, optional
-        Fraction of samples for validation.  Default: 0.1.
-    test_size : float, optional
-        Fraction of samples for test.  Default: 0.2.
+    val_size : float or int, optional
+        Fraction or number of samples for validation.  Default: 0.1.
+    test_size : float or int, optional
+        Fraction or number of samples for test.  Default: 0.2.
     splitter : Splitter, optional
         Splitting strategy.  Default: ``None``, i.e. a ``RandomSplitter`` built
-        from ``val_size``, ``test_size`` and ``seed`` (no official split exists
-        for AwA2, so the datamodule owns the split).
+        from ``val_size``, ``test_size`` and ``seed``.
     batch_size : int, optional
         Number of samples per batch.  Default: 512.
     concept_subset : list of str, optional

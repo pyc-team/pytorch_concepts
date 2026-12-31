@@ -32,22 +32,23 @@ def _model():
     draw is almost never exactly 0 or 1 — which is what lets a test tell a forced
     row from an unforced one by equality alone.
     """
-    x = EmbeddingVariable("x", distribution=Delta, size=SIZE)
-    c = ConceptVariable("c", distribution=dist.Bernoulli, size=SIZE)
-    echo = EmbeddingVariable("echo", distribution=Delta, size=SIZE)
+    x = EmbeddingVariable("x", size=SIZE)
+    c = ConceptVariable("c", type="binary", size=SIZE)
+    echo = EmbeddingVariable("echo", size=SIZE)
     head = nn.Linear(SIZE, SIZE)
     nn.init.zeros_(head.weight)
     nn.init.zeros_(head.bias)
     return BayesianNetwork(
         variables=[x, c, echo],
         factors=[
-            ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(SIZE))}),
+            ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(SIZE))}),
             ParametricCPD(
                 variable=c,
+                distribution=dist.Bernoulli,
                 parametrization=nn.Sequential(head, nn.Sigmoid()),
                 parents=[x],
             ),
-            ParametricCPD(variable=echo, parametrization={"value": nn.Identity()}, parents=[c]),
+            ParametricCPD(variable=echo, distribution=Delta, parametrization={"value": nn.Identity()}, parents=[c]),
         ],
     )
 
@@ -67,6 +68,14 @@ def _run(p_int, batch=64, seed=0):
 def _forced_rows(sample, gt):
     """Boolean mask of rows that took the ground truth verbatim."""
     return (sample == gt).all(dim=-1)
+
+
+def test_an_intermediate_rate_without_targets_raises():
+    x = torch.zeros(4, SIZE)
+    with pytest.raises(ValueError, match="the query holds no target"):
+        VariationalInference(_model(), p_int=0.5).query({"c": None}, {"x": x})
+    for p_int in (0.0, 1.0):
+        VariationalInference(_model(), p_int=p_int).query({"c": None}, {"x": x})
 
 
 class TestEndpoints:
@@ -145,6 +154,23 @@ class TestValidation:
             VariationalInference(_model(), p_int=bad)
 
 
+def test_the_target_of_a_plate_member_is_forced_at_the_rate():
+    c = ConceptVariable("c", type="binary", members=["c1", "c2"])
+    echo = EmbeddingVariable("echo", size=2)
+    first = EmbeddingVariable("first", size=1)  # child of a single member
+    pgm = BayesianNetwork(variables=[c, echo, first], factors=[
+        ParametricCPD(c, dist.Bernoulli, parametrization={"probs": FixedPrior(torch.full((2,), 0.5))}),
+        ParametricCPD(echo, Delta, parametrization={"value": nn.Identity()}, parents=[c]),
+        ParametricCPD(first, Delta, parametrization={"value": nn.Identity()}, parents=[c.member("c1")]),
+    ])
+    for p_int in (0.0, 0.5, 1.0):
+        torch.manual_seed(0)
+        out = VariationalInference(pgm, p_int=p_int).query({"c1": torch.ones(512, 1)}, {})
+        c1, c2 = (out.params["value"]["echo"] == 1).float().mean(0)
+        assert c1 == pytest.approx(p_int, abs=0.08) and c2 == 0
+        assert torch.equal(out.params["value"]["first"], out.params["value"]["echo"][:, :1])
+
+
 class TestCategoricalTarget:
     @pytest.mark.parametrize("p_int", [1.0, 0.5, 0.0])
     def test_logits_name_the_cpds_distribution_at_every_rate(self, p_int):
@@ -155,14 +181,14 @@ class TestCategoricalTarget:
         ``log p - log(1 - p)`` would not.
         """
         torch.manual_seed(0)
-        x = EmbeddingVariable("x", distribution=Delta, size=SIZE)
-        c = ConceptVariable("c", distribution=dist.OneHotCategorical, size=3)
+        x = EmbeddingVariable("x", size=SIZE)
+        c = ConceptVariable("c", type="categorical", size=3)
         head = nn.Linear(SIZE, 3)
         pgm = BayesianNetwork(
             variables=[x, c],
             factors=[
-                ParametricCPD(variable=x, parametrization={"value": FixedPrior(torch.zeros(SIZE))}),
-                ParametricCPD(variable=c, parametrization={"logits": head}, parents=[x]),
+                ParametricCPD(variable=x, distribution=Delta, parametrization={"value": FixedPrior(torch.zeros(SIZE))}),
+                ParametricCPD(variable=c, distribution=dist.OneHotCategorical, parametrization={"logits": head}, parents=[x]),
             ],
         )
         inputs = torch.randn(8, SIZE)

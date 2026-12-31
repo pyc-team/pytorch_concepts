@@ -215,15 +215,13 @@ class TestAnnotationsEdgeCases(unittest.TestCase):
         with self.assertRaises((IndexError, ValueError)):
             axis.get_label(-1)
 
-    def test_duplicate_labels_warning(self):
-        """Test warning or error with duplicate labels."""
-        # Depending on implementation, this might raise or warn
-        try:
-            axis = Annotations(labels=['a', 'b', 'a'])
-            # If no error, check behavior
-            self.assertEqual(len(axis.labels), 3)
-        except ValueError:
-            pass  # Expected if duplicates not allowed
+    def test_repeated_labels_cannot_be_selected_by_name(self):
+        axis = Annotations(labels=['a', 'b', 'a'], cardinalities=[1, 1, 1])
+        self.assertEqual(len(axis.labels), 3)
+        with self.assertRaisesRegex(ValueError, "repeated"):
+            axis.get_slice('a')
+        with self.assertRaisesRegex(ValueError, "repeated"):
+            AnnotatedTensor(torch.zeros(4, 3), axis)['a']
 
     def test_special_characters_in_labels(self):
         """Test labels with special characters."""
@@ -1569,6 +1567,31 @@ class TestAnnotatedTensorLastAxis(unittest.TestCase):
         self.assertEqual(moved.annotations.labels, ['a', 'b', 'c'])
         self.assertEqual(tuple(moved.tensor.shape), (5, 2, 3))
         self.assertTrue(torch.equal(moved.tensor, t.tensor.transpose(0, 1)))
+
+    def test_labels_are_dropped_if_the_columns_may_have_moved(self):
+        # Also with as many samples as concepts, where the sizes do not tell the
+        # two axes apart.
+        ann = Annotations(labels=['a', 'b', 'c'], cardinalities=[1, 1, 1])
+        perm = torch.tensor([2, 0, 1])
+        for n in (3, 5):
+            t = AnnotatedTensor(torch.randn(n, 3), ann)
+            kept = {
+                't[:2]': t[:2], 't[0]': t[0], 't[rows]': t[perm], 't[mask]': t[torch.arange(n) > 0],
+                'select': t.select(0, 1), 't[:2, :]': t[:2, :],
+            }
+            dropped = {
+                't[:, 0]': t[:, 0], 't[:, perm]': t[:, perm], 't[..., list]': t[..., [1, 0, 2]],
+                'select': t.select(1, 0), 'flip': t.flip(-1), 'roll': t.roll(1, 1),
+                'index_select': t.index_select(1, perm), 't()': t.t(),
+                't[0][perm]': t[0][perm], 't[2-D mask]': t[torch.eye(3).bool().repeat(2, 1)[:n]],
+            }
+            for name, result in kept.items():
+                with self.subTest(name, n=n):
+                    self.assertIsInstance(result, AnnotatedTensor)
+                    self.assertEqual(result.annotations.labels, ['a', 'b', 'c'])
+            for name, result in dropped.items():
+                with self.subTest(name, n=n):
+                    self.assertNotIsInstance(result, AnnotatedTensor)
 
 
 class TestDerivedCaches(unittest.TestCase):

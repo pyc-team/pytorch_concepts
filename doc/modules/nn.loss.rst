@@ -1,7 +1,7 @@
 Loss Functions
 ===============
 
-Concept-aware loss functions with automatic routing and weighting. The docstrings of each
+Loss functions for concept-based models. The docstrings of each
 class below document their parameters and behaviour; see :doc:`Losses </guides/using_loss>`
 for how they fit together.
 

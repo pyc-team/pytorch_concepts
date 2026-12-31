@@ -44,9 +44,8 @@ class TestDelta(unittest.TestCase):
         value = torch.tensor([1.0, 2.0, 3.0])
         dist = Delta(value)
 
-        # Note: Delta ignores sample_shape in current implementation
         sample = dist.sample(torch.Size([5, 2]))
-        self.assertTrue(torch.equal(sample, value))
+        self.assertTrue(torch.equal(sample, value.expand(5, 2, 3)))
 
     def test_rsample(self):
         """Test reparameterized sampling from Delta distribution."""
@@ -61,9 +60,8 @@ class TestDelta(unittest.TestCase):
         value = torch.tensor([1.0, 2.0, 3.0])
         dist = Delta(value)
 
-        # Note: Delta ignores sample_shape in current implementation
-        sample = dist.rsample(torch.Size([3]))
-        self.assertTrue(torch.equal(sample, value))
+        sample = dist.rsample((4,))
+        self.assertTrue(torch.equal(sample, value.expand(4, 3)))
 
     def test_mean(self):
         """Test mean property of Delta distribution."""

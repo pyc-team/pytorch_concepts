@@ -41,8 +41,8 @@ y_train, y_test = y[:800], y[800:]
 # %%
 # Model
 # -----
-# ``MixConceptEmbeddingToConcept`` reads the two halves of each concept's
-# embedding as its positive and negative embeddings, mixes them with the
+# ``MixConceptEmbeddingToConcept`` maps the embedding of each concept to a
+# positive and a negative embedding with a learned layer, mixes them with the
 # concept probability, and maps the mixed embeddings to the task.
 class ConceptEmbeddingModel(torch.nn.Module):
     def __init__(self, emb_size=8):

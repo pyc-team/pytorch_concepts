@@ -13,9 +13,9 @@ PromptJob = dict[str, Any]
 class LiteLLMBackend:
     """Callable LLM backend built on LiteLLM's unified completion API.
 
-    The backend is intentionally provider-agnostic: model names use LiteLLM's
+    It works with any provider supported by LiteLLM. Model names use the
     provider-prefixed format, for example ``"openai/gpt-4o"`` or
-    ``"anthropic/claude-3-5-sonnet-20241022"``.
+    ``"anthropic/claude-sonnet-5-6"``.
 
     Parameters
     ----------
@@ -29,7 +29,9 @@ class LiteLLMBackend:
     max_rate_limit_wait : float, optional
         Maximum countdown, in seconds, that the backend is allowed to wait.
     **completion_kwargs : Any
-        Default keyword arguments forwarded to ``litellm.completion``.
+        Default keyword arguments forwarded to ``litellm.completion``. The
+        additional argument ``repeats`` (int, default 1) runs each prompt several
+        times.
     """
 
     def __init__(
@@ -51,7 +53,22 @@ class LiteLLMBackend:
         }
 
     def __call__(self, prompt: Any, **kwargs: Any) -> str:
-        """Run one or more prompt payloads and return concatenated text."""
+        """Run one or more prompts and return the responses joined by newlines.
+
+        Parameters
+        ----------
+        prompt : str, sequence or mapping
+            A string, a list of chat messages (``{"role": ..., "content": ...}``),
+            a mapping with key ``"prompt"`` or ``"messages"``, or a list of
+            strings and such mappings to run several prompts.
+        **kwargs : Any
+            Override the default ``completion_kwargs`` for this call.
+
+        Returns
+        -------
+        str
+            The responses, in order.
+        """
         completion_kwargs = {
             key: value
             for key, value in {**self.completion_kwargs, **kwargs}.items()

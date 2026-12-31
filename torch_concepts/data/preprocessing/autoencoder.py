@@ -91,13 +91,16 @@ class AutoencoderTrainer:
 
     Args:
         input_shape: Number of input features.
-        noise: Noise level to add to latent representations (default: 0).
+        noise: Weight of the Gaussian noise ``eps`` mixed into the latent
+            representations, ``(1 - noise) * latent + noise * eps`` (default: 0).
         latent_dim: Dimension of latent space (default: 32).
         lr: Learning rate (default: 0.0005).
         epochs: Maximum training epochs (default: 2000).
         batch_size: Batch size for training (default: 512).
-        patience: Early stopping patience in epochs (default: 50).
-        device: Device to use for training (default: 'cpu').
+        patience: Number of epochs without improvement of the training loss
+            before stopping (default: 50).
+        device: Device to use for training (default: 'cuda' if available, else
+            'cpu').
 
     Example:
         >>> import torch
@@ -115,7 +118,7 @@ class AutoencoderTrainer:
         ...     device='cpu'
         ... )
         >>>
-        >>> # Train (progress is logged, not printed)
+        >>> # Train (shows a progress bar; the losses are logged)
         >>> trainer.train(data)
         >>>
         >>> # Extract latent representations
@@ -158,8 +161,8 @@ class AutoencoderTrainer:
         """
         Train the autoencoder on the given dataset.
 
-        Implements training loop with MSE reconstruction loss and early stopping
-        based on validation loss.
+        Minimizes the MSE reconstruction loss, with early stopping based on the
+        training loss.
 
         Args:
             dataset: PyTorch dataset or tensor to train on.
@@ -207,7 +210,7 @@ class AutoencoderTrainer:
         Extract latent representations from the trained autoencoder.
 
         Uses the best model weights (lowest reconstruction loss) to encode
-        the entire dataset. Optionally adds noise to latent representations.
+        the entire dataset, and adds noise if ``noise`` is positive.
 
         Returns:
             torch.Tensor: Latent representations of shape (n_samples, latent_dim).
@@ -252,10 +255,8 @@ def extract_embs_from_autoencoder(
     Args:
         df: Input pandas DataFrame.
         autoencoder_kwargs: Dictionary of keyword arguments for AutoencoderTrainer.
-            Can include 'device' to specify training device (default: 'cpu').
-        seed: Seed of the weight initialisation and the training noise, so that
-            the same data gives the same embeddings. It leaves the caller's random
-            state untouched. Default: None (not seeded).
+        seed: Seed of the weight initialisation and the latent noise. The global
+            random state is restored afterwards. Default: None (not seeded).
 
     Returns:
         torch.Tensor: Latent representations of shape (n_samples, latent_dim).

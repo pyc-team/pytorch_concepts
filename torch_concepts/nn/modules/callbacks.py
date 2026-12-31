@@ -4,23 +4,22 @@ import pytorch_lightning as pl
 
 
 class LossWeightWarmup(pl.Callback):
-    """Ramp one :class:`~torch_concepts.nn.CompositeLoss` weight up over epochs.
+    """Increase one :class:`~torch_concepts.nn.CompositeLoss` weight over epochs.
 
-    The weight moves linearly from ``start`` to the value the loss was
-    configured with, reaching it after ``epochs`` epochs. Per epoch rather than
-    per batch, so the schedule does not shift with the batch size.
+    The weight changes linearly from ``start`` to the value configured in the
+    loss, which it reaches after ``epochs`` epochs. It is updated at the start of
+    each training epoch. Validation and test always use the configured weight, so
+    that their losses are comparable across epochs.
 
-    The usual reason to want this is a VAE's KL term: at full strength from the
-    first step it is trivially minimised by ignoring the input — the guide
-    matches the prior, ``z`` carries nothing, and dimensions lost that way
-    rarely come back. ``free_bits`` on
-    :class:`~torch_concepts.nn.KLDivergenceLoss` addresses the same failure from
-    the other end.
+    A typical use is the KL term of a VAE, to prevent posterior collapse: with
+    full weight from the start, the KL term can make the latent variables
+    independent of the input. See also ``free_bits`` in
+    :class:`~torch_concepts.nn.KLDivergenceLoss`.
 
     Args:
-        term (str or int): The term to schedule — a name from the loss's
-            ``term_names`` (each term's class name unless the loss was given
-            ``names``), or an index into them.
+        term (str or int): The term to schedule, as its name in the loss's
+            ``term_names`` (the class name of the term, unless the loss was given
+            ``names``) or its index.
         epochs (int): Epochs taken to reach the configured weight. ``0``
             disables the schedule.
         start (float): Weight at epoch 0. Default ``0.0``.
@@ -45,17 +44,15 @@ class LossWeightWarmup(pl.Callback):
             self.index = (self.term if isinstance(self.term, int)
                           else loss.term_names.index(self.term))
             self.target = float(loss.weights[self.index])
-        # `epochs=0` keeps the configured weight, so a sweep can include "no
-        # warmup" as a point without swapping the callback out.
+        # `epochs=0` keeps the configured weight.
         fraction = min(1.0, trainer.current_epoch / self.epochs) if self.epochs else 1.0
         weight = self.start + fraction * (self.target - self.start)
         loss.weights[self.index] = weight
         pl_module.log(f"weight_{loss.term_names[self.index]}", weight)
 
     def on_validation_epoch_start(self, trainer, pl_module) -> None:
-        # Evaluate with the configured weight, so `val_loss` stays comparable
-        # across epochs and a checkpoint or early stop monitoring it is not
-        # biased toward the down-weighted warm-up epochs.
+        # Evaluate with the configured weight, so that checkpointing and early
+        # stopping on `val_loss` do not favour the warm-up epochs.
         if self.target is not None:
             self._scheduled = pl_module.loss.weights[self.index]
             pl_module.loss.weights[self.index] = self.target

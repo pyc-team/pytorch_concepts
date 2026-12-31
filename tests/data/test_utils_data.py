@@ -357,6 +357,12 @@ class TestConcatDatasets:
         with pytest.raises(ValueError, match="precomputed"):
             concat_datasets(reference, other)
 
+    def test_generated_concepts_raise(self):
+        reference, other = _dataset(3), _dataset(3)
+        other.generated_concepts = {"annotator": other.concepts}
+        with pytest.raises(ValueError, match="generated concepts"):
+            concat_datasets(reference, other)
+
     def test_rows_are_stacked_in_order_and_inputs_left_untouched(self):
         """Concepts are matched by name: the continuous 'size' column was moved
         after 'flag' by reorder_by_type, and must not be moved again."""

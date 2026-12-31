@@ -17,19 +17,18 @@ class MLPEmbeddingToConcept(BaseConceptLayer):
     """
     Encoder that predicts concept representations from embeddings.
 
-    The nonlinear counterpart of :class:`LinearEmbeddingToConcept`: the same
-    ``embeddings -> concepts`` interface, with an :class:`MLP` in place of the
-    single linear layer, for a latent that does not explain its concepts
-    linearly.
+    Nonlinear counterpart of :class:`LinearEmbeddingToConcept`, with an
+    :class:`MLP` in place of the linear layer. No activation is applied to the
+    output.
 
     Attributes:
         in_embeddings (int): Number of input embedding features.
-        out_concepts (int): Number of output concept representations.
+        out_concepts (int or Annotations): Output concepts, as given.
         encoder (MLP): The encoding network.
 
     Args:
         in_embeddings: Number of input embedding features.
-        out_concepts: Number of output concept representations.
+        out_concepts: Number of output concept representations, or their annotations.
         hidden_size: Units in each hidden layer.
         n_layers: Number of hidden layers. Defaults to ``1``.
         activation: Activation function. Defaults to ``'relu'``.

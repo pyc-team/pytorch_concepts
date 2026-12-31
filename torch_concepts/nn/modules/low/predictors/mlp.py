@@ -17,19 +17,17 @@ class MLPConceptToConcept(BaseConceptLayer):
     """
     MLP concept predictor.
 
-    The nonlinear counterpart of :class:`LinearConceptToConcept`: the same
-    ``concepts -> concepts`` interface, with an :class:`MLP` in place of the
-    single linear layer, for a level whose parents do not explain their child
-    linearly.
+    Nonlinear counterpart of :class:`LinearConceptToConcept`, with an :class:`MLP`
+    in place of the linear layer. No activation is applied to the output.
 
     Attributes:
-        in_concepts (int): Number of input concept representations.
-        out_concepts (int): Number of output concept representations.
+        in_concepts (int or Annotations): Input concepts, as given.
+        out_concepts (int or Annotations): Output concepts, as given.
         predictor (MLP): The prediction network.
 
     Args:
-        in_concepts: Number of input concept representations.
-        out_concepts: Number of output concept representations.
+        in_concepts: Number of input concept representations, or their annotations.
+        out_concepts: Number of output concept representations, or their annotations.
         hidden_size: Units in each hidden layer.
         n_layers: Number of hidden layers. Defaults to ``1``.
         activation: Activation function. Defaults to ``'relu'``.

@@ -2,16 +2,16 @@
 Rules from a Memory
 ===================
 
-A hypernetwork predictor writes the task head anew for every sample: the task
-logit is a linear rule over the concept probabilities, and the rule's weights
-are generated from an embedding. If that embedding is picked from a small
-learned memory, the model's whole decision logic is a handful of rules that can
-be read off, and every prediction uses exactly one of them.
+A hypernetwork predictor generates the weights of the task head for every
+sample. The task logit is a linear rule over the concept probabilities, and the
+weights of the rule are computed from an embedding. If this embedding is selected
+from a small learned memory, the model relies on a small set of rules that can be
+inspected.
 
-``SelectorEmbeddingEncoder`` holds the memory and picks one slot per sample;
-``HyperlinearConceptEmbeddingToConcept`` turns the picked slot into the weights
-of a rule. No single linear rule over ``C1`` and ``C2`` computes XOR, but two
-rules, each used on part of the input space, do.
+``SelectorEmbeddingEncoder`` holds the memory and selects a slot for each sample.
+``HyperlinearConceptEmbeddingToConcept`` maps the selected slot to the weights of
+a rule. No single linear rule over ``C1`` and ``C2`` computes XOR, but two rules,
+each used on part of the input space, do.
 
 References: Debot et al., "Interpretable Concept-Based Memory Reasoning",
 NeurIPS 2024 (rules selected from a memory); De Felice et al., "Causally
@@ -84,8 +84,8 @@ model = RuleMemoryModel()
 # %%
 # Training
 # --------
-# ``sampling=True`` picks one slot per sample (straight-through Gumbel-softmax),
-# so that each rule has to work on its own.
+# ``sampling=True`` selects one slot per sample (straight-through Gumbel-softmax),
+# so that each prediction uses a single rule.
 optimizer = torch.optim.AdamW(model.parameters(), lr=0.01)
 loss_fn = torch.nn.BCEWithLogitsLoss()
 for epoch in range(1000):
@@ -100,6 +100,7 @@ for epoch in range(1000):
 # %%
 # Evaluation
 # ----------
+# Without sampling, the slots are averaged with the selection probabilities.
 model.eval()
 with torch.no_grad():
     c_logits, y_logits = model(x_test)
@@ -110,7 +111,8 @@ print(f"test task accuracy:    {((y_logits > 0).float() == y_test).float().mean(
 # Reading the rules
 # -----------------
 # Each memory slot is a rule: the hypernetwork maps it to one weight per
-# concept. Which slot a sample uses is the selector's most likely choice.
+# concept. Each sample is assigned to the slot with the highest selection
+# probability.
 with torch.no_grad():
     rule_size = model.selector.out_features
     slots = model.selector.memory.weight.view(-1, rule_size)  # (n_rules, rule_size)

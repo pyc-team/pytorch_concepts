@@ -8,4 +8,5 @@ class FilterGenerator(ABC):
 
     @abstractmethod
     def filter(self, concepts: Annotations) -> Annotations:
-        """Return a removed/reordered subset preserving concept definitions."""
+        """Return a subset of ``concepts``, possibly reordered, with the definition
+        of each concept unchanged."""

@@ -4,7 +4,7 @@
 
 # Conceptarium
 
-<img src="../doc/_static/img/logos/conceptarium.svg" width="20px" align="center"/> Conceptarium is a no-code framework for running large-scale experiments on concept-based models. This framework is intended for benchmarking or researchers in other fields who want to use concept-based models without programming knowledge. Conceptarium provides:
+<img src="../doc/_static/img/logos/conceptarium.svg" width="20px" align="center"/> Conceptarium is a no-code framework for running large-scale experiments on concept-based models. It is intended for benchmarking and for researchers in other fields who want to use concept-based models without writing code. Conceptarium provides:
 
 - **Configuration-driven experiments**: Use <img src="../doc/_static/img/logos/hydra-head.svg" width="20px" align="center"/> [Hydra](https://hydra.cc/) for flexible YAML-based configuration management and run sequential experiments on multiple <img src="../doc/_static/img/logos/pyc.svg" width="20px" align="center"/> PyC datasets and <img src="../doc/_static/img/logos/pyc.svg" width="20px" align="center"/> PyC models with a single command.
 
@@ -26,14 +26,14 @@
 
 ## Installation
 
-Clone the <img src="../doc/_static/img/logos/pyc.svg" width="20px" align="center"/> [PyC](https://github.com/pyc-team/pytorch_concepts) repository and navigate to the Conceptarium directory:
+Clone the <img src="../doc/_static/img/logos/pyc.svg" width="20px" align="center"/> [PyC](https://github.com/pyc-team/pytorch_concepts) repository:
 
 ```bash
 git clone https://github.com/pyc-team/pytorch_concepts.git
 cd pytorch_concepts
 ```
 
-To install all requirements and avoid conflicts, create the [conda](https://docs.conda.io/) environment from the repository root. It installs PyC with the Conceptarium dependencies:
+Create the [conda](https://docs.conda.io/) environment from the repository root. It installs PyC with the Conceptarium dependencies. Then move to the Conceptarium directory:
 
 ```bash
 conda env create -f environment.yml
@@ -59,11 +59,12 @@ hydra:
     params:
       seed: 1,2,3,4,5               # Sweep over multiple seeds for robustness
       dataset: cub,celeba            # One or more datasets
-      model: cbm_joint               # One or more models (blackbox, cbm_joint)
+      model: blackbox,cbm            # One or more models
 
 model:
-  optim_kwargs:
-    lr: 0.01
+  model_cls:
+    optim_kwargs:
+      lr: 0.01
 
 metrics:
   summary: true
@@ -76,9 +77,14 @@ trainer:
 
 ## Running Experiments
 
-Run a single experiment:
+Run every combination in `conf/sweep.yaml` (one run per dataset, model and seed):
 ```bash
 python run_experiment.py
+```
+
+Run a single experiment by giving one dataset and one model:
+```bash
+python run_experiment.py dataset=celeba model=cbm seed=1
 ```
 
 ## Custom configurations
@@ -95,10 +101,10 @@ On top of this, you can also override configurations from command line:
 python run_experiment.py dataset=cub
 
 # Change learning rate
-python run_experiment.py model.optim_kwargs.lr=0.01
+python run_experiment.py model.model_cls.optim_kwargs.lr=0.01
 
 # Change multiple configurations
-python run_experiment.py model=cbm_joint dataset=cub,celeba seed=1,2,3
+python run_experiment.py model=cbm dataset=cub,celeba seed=1,2,3
 ```
 
 ## Output Structure
@@ -109,7 +115,7 @@ Results and logging outputs are saved in `conceptarium/outputs/`:
 outputs/
 └── multirun/
     └── YYYY-MM-DD/
-        └── HH-MM-SS/
+        └── HH-MM-SS_my_experiment/
             ├── 0/  # First run
             ├── 1/  # Second run
             └── ...
@@ -137,14 +143,16 @@ conf/
 │   └── ...                    # More datasets
 ├── loss/                  # Loss function configurations
 │   ├── standard.yaml          # Standard type-aware losses
-│   └── weighted.yaml          # Weighted type-aware losses
+│   ├── weighted.yaml          # Weighted type-aware losses
+│   └── ...                    # More losses
 ├── metrics/               # Metric configurations
-│   └── standard.yaml          # Type-aware metrics (Accuracy)
+│   └── standard.yaml          # Type-aware metrics
 └── model/                 # Model architectures
     ├── _commons.yaml          # Common model parameters
     ├── blackbox.yaml          # Black-box baseline
-    ├── cbm.yaml               # Alias for CBM Joint
-    └── cbm_joint.yaml         # Concept Bottleneck Model (Joint)
+    ├── cbm.yaml               # Concept Bottleneck Model
+    ├── cem.yaml               # Concept Embedding Model
+    └── ...                    # More models
 ```
 
 
@@ -157,73 +165,61 @@ defaults:
   - _commons
   - _self_
 
-_target_: torch_concepts.data.datamodules.CUBDataModule
-
 name: cub
 
-backbone: 
-  _target_: torchvision.models.resnet18
-  pretrained: true
+datamodule:
+  _target_: torch_concepts.data.datamodules.cub.CUBDataModule
+  image_size: 224
+  splitter:                      # use the official train/val/test split
+    _target_: torch_concepts.data.splitters.native.NativeSplitter
+  label_descriptions: null       # optional {concept name: description}
 
-precompute_embs: true  # precompute embeddings to speed up training
+default_task_names: [class]
 
-default_task_names: [bird_species]
-
-label_descriptions:
-  - has_wing_color::blue: Wing color is blue or not
-  - has_upperparts_color::blue: Upperparts color is blue or not
-  - has_breast_pattern::solid: Breast pattern is solid or not
-  - has_back_color::brown: Back color is brown or not
-  # ... (other visual attributes)
+backbone:
+  _target_: torch_concepts.backbone.ImageBackbone
+  name: resnet50
+  freeze: True
 ```
 
 ### Common Parameters
 
-Default parameters, common to all datasets, are in `_commons.yaml`:
+Default parameters, common to all datasets, are in `_commons.yaml`, under `datamodule`:
 
-- **`batch_size`**: Training batch size (default: 256)
-- **`val_size`**: Validation set fraction (default: 0.15)
-- **`test_size`**: Test set fraction (default: 0.15)
-- **`concept_subset`**: List of specific concepts to use (optional)
+- **`batch_size`**: Training batch size (default: 512)
+- **`val_size`**: Validation set fraction (default: 0.1). Not used by datasets with an official split, such as CUB and CelebA
+- **`test_size`**: Test set fraction (default: 0.2). Not used by datasets with an official split
+- **`concept_subset`**: List of specific concepts to use, including the task (default: all)
+
+Override them with their full path, e.g. `dataset.datamodule.batch_size=256`.
 
 ---
 
 ## Model Configuration (`model/*.yaml`)
 
-Model configurations specify the architecture, loss, metrics, optimizer, and inference strategy:
+Model configurations specify the model class, its arguments, the optimizer and the inference engines. For example, `cbm.yaml`:
 
 ```yaml
 defaults:
   - _commons
   - _self_
-  
-_target_: torch_concepts.nn.ConceptBottleneckModel_Joint
 
-task_names: ${dataset.default_task_names}
-
-inference: 
-  _target_: torch_concepts.nn.DeterministicInference
-  _partial_: true
-
-summary: true       # enable/disable summary metrics over concepts
-per_concept: false   # enable/disable per-concept metrics
+model_cls:
+  _target_: torch_concepts.nn.ConceptBottleneckModel
+  task_names: ${dataset.default_task_names}
 ```
 
 ### Model Common Parameters
 
 From `_commons.yaml`:
 
-- **`encoder_kwargs`**: Encoder architecture parameters
-  - **`hidden_size`**: Hidden layer dimension in encoder
-  - **`n_layers`**: Number of hidden layers in encoder
-  - **`activation`**: Activation function (relu, tanh, etc.) in encoder
-  - **`dropout`**: Dropout probability in encoder
-- **`variable_distributions`**: Probability distributions with which concepts are modeled
-- **`optim_class`**: Optimizer class
-- **`optim_kwargs`**:
-  - **`lr`**: 0.00075
-
-and more...
+- **`model_cls`**: Arguments of the model class
+  - **`inference`**: Inference engine for evaluation
+  - **`train_inference`**: Inference engine for training (default: the same)
+  - **`optim_class`**, **`optim_kwargs`**: Optimizer and its arguments (default `lr`: 0.00075)
+  - **`scheduler_class`**, **`scheduler_kwargs`**: Learning rate scheduler and its arguments
+- **`latent_encoder`**: MLP placed after the backbone (`null` disables it)
+  - **`hidden_size`**, **`n_layers`**, **`activation`**, **`dropout`**
 
 ### Loss Configuration (`loss/standard.yaml`)
 
@@ -231,19 +227,13 @@ Type-aware losses automatically select appropriate loss functions based on varia
 
 ```yaml
 _target_: "torch_concepts.nn.ConceptLoss"
-_partial_: true
 
-fn_collection:
-  discrete:
-    binary: 
-      path: "torch.nn.BCEWithLogitsLoss"
-      kwargs: {}
-    categorical: 
-      path: "torch.nn.CrossEntropyLoss"
-      kwargs: {}
-      
-  # continuous: 
-  # ... not supported yet
+binary:
+  _target_: "torch.nn.BCEWithLogitsLoss"
+categorical:
+  _target_: "torch.nn.CrossEntropyLoss"
+continuous:
+  _target_: "torch.nn.MSELoss"
 ```
 
 ### Metrics Configuration (`metrics/standard.yaml`)
@@ -251,31 +241,29 @@ fn_collection:
 Type-aware metrics automatically select appropriate metrics based on variable types:
 
 ```yaml
-discrete:
-  binary:
-    accuracy: 
-      path: "torchmetrics.classification.BinaryAccuracy"
-      kwargs: {}
-  categorical:
-    accuracy: 
+_target_: "torch_concepts.nn.ConceptMetrics"
+
+summary: true       # metrics over all concepts of a type
+per_concept: true   # metrics of each concept: true, false or a list of names
+
+binary:
+  accuracy:
+    _target_: "torchmetrics.classification.BinaryAccuracy"
+categorical:
+  accuracy:         # a (class, arguments) pair: the number of classes is added per concept
+    - _target_: "hydra.utils.get_class"
       path: "torchmetrics.classification.MulticlassAccuracy"
-      kwargs: 
-        average: 'micro'
-        
-continuous: 
-  mae: 
-    path: "torchmetrics.regression.MeanAbsoluteError"
-    kwargs: {}
-  mse: 
-    path: "torchmetrics.regression.MeanSquaredError"
-    kwargs: {}
+    - average: 'micro'
+continuous:
+  mse:
+    _target_: "torchmetrics.MeanSquaredError"
 ```
 
 ---
 
 # Implementation
 
-Conceptarium is designed to be extensible and accomodate your own experimental setting. You can implement custom models and datasets by following the guidelines below.
+Conceptarium can be extended with custom models and datasets, as described below.
 
 
 ## Implementing Your Own Model
@@ -303,7 +291,7 @@ python run_experiment.py --config-name your_sweep
 
 ## Implementing Your Own Dataset
 
-Create your dataset in Conceptarium by following the guidelines given in [the PyC docs](https://pytorch-concepts.readthedocs.io/en/latest/guides/contributing_dataset.html).
+Create your dataset in <img src="../doc/_static/img/logos/pyc.svg" width="20px" align="center"/> PyC by following the guidelines given in [the PyC docs](https://pytorch-concepts.readthedocs.io/en/latest/guides/contributing_dataset.html).
 
 This involves the following steps:
 
@@ -315,7 +303,7 @@ This involves the following steps:
 If your dataset is compatible with the default configuration structure, you can run experiments directly as follows:
 
 ```bash
-python run_experiment.py dataset=your_dataset model=cbm_joint
+python run_experiment.py dataset=your_dataset model=cbm
 ```
 
 Alternatively, create your own sweep file `conf/your_sweep.yaml` containing your dataset and run:

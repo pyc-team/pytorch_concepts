@@ -19,7 +19,6 @@ from ...mid.graph.bayesian_network import BayesianNetwork
 from ...mid.inference.base import BaseInference
 from ...mid.inference.torch.deterministic import DeterministicInference
 from ...mid.variable import EmbeddingVariable
-from ...mid.activations import DefaultActivation
 from ...loss import PyCLoss, _concepts, _plain
 from ...outputs import InferenceOutput
 from ..base.bipartite import BipartiteModel
@@ -73,17 +72,24 @@ class CMRTaskLoss(PyCLoss):
 class ConceptMemoryReasoner(BipartiteModel):
     """A concept-based model with learned rules and instance-wise selection.
 
-    The model keeps the standard bipartite concept-task structure but introduces
-    three latent objects inside the PGM:
+    Each task has a set of learned logic rules over the concepts. A rule gives each
+    concept a role: positive literal, negative literal, or irrelevant. The task
+    prediction averages the outcomes of the rules, weighted by a selector that
+    depends on the input. Besides the concepts and the tasks, the model has three
+    variables that can be queried:
 
-    - ``rule_selector``: per-task categorical rule weights predicted from the
-      latent representation;
-    - ``rule_roles``: decoded concept role probabilities from the learned
-      memory, representing propositional logic rules;
-    - ``tasks_with_rec``: an auxiliary reconstruction-aware task output.
+    - ``rule_selector``: for each task, the logits of a categorical distribution
+      over its rules, predicted from the latent representation;
+    - ``rule_roles``: for each rule, the probabilities of the three roles of every
+      concept, decoded from a learned memory;
+    - ``tasks_with_rec``: a second task prediction, where each rule is also weighted
+      by how well it reconstructs the concepts. :class:`CMRTaskLoss` uses it during
+      training.
+
+    Unlike the other models, CMR reports its concepts and tasks as ``probs``.
 
     Args:
-        input_size: Number of input features.
+        input_size: Shape of the raw input, before the backbone if any.
         annotations: Dataset annotations containing binary concepts and tasks.
         task_names: Name or names of the task labels.
         n_rules: Number of rules stored per task.
@@ -94,9 +100,20 @@ class ConceptMemoryReasoner(BipartiteModel):
         reset_selector_every_n_epochs: If set, reinitialize the rule selector
             before every Nth training epoch, excluding epoch zero.
         rec_weight: Non-negative exponent applied to each rule reconstruction
-            probability.
+            probability in ``tasks_with_rec``.
         hard_roles_at_eval: If true, use the argmax one-hot role assignment in
             evaluation mode.
+        inference: Evaluation inference engine class.
+        inference_kwargs: Keyword arguments of the evaluation engine.
+        train_inference: Training inference engine class. Defaults to
+            ``inference``.
+        train_inference_kwargs: Keyword arguments of the training engine.
+        lightning: If true, add Lightning training capabilities.
+        plate: ``None`` and ``True`` group the concepts into a single variable,
+            called a plate, and the tasks likewise. ``False`` uses one variable per
+            concept and supports a single task only.
+        **kwargs: Forwarded to :class:`BaseModel` (e.g. ``backbone``,
+            ``latent_size``, and the Lightning training arguments).
 
     References:
         Debot et al. "Interpretable Concept-Based Memory Reasoning", NeurIPS 2024.
@@ -181,7 +198,7 @@ class ConceptMemoryReasoner(BipartiteModel):
         )
 
     def prepare_query(self, batch, step="train"):
-        """Include both CMR task paths in the standard query."""
+        """Add ``tasks_with_rec`` to the standard query."""
         return {**super().prepare_query(batch, step), "tasks_with_rec": None}
 
     def _rule_selector_network(self) -> nn.Module:
@@ -202,7 +219,7 @@ class ConceptMemoryReasoner(BipartiteModel):
         return True
 
     def on_train_epoch_start(self) -> None:
-        """Reset the selector on the schedule used by the original CMR code."""
+        """Reset the rule selector every ``reset_selector_every_n_epochs`` epochs."""
         parent_hook = getattr(super(), "on_train_epoch_start", None)
         if parent_hook is not None:
             parent_hook()
@@ -216,17 +233,15 @@ class ConceptMemoryReasoner(BipartiteModel):
         concepts = self.build_concept_variables(
             self.intermediate_concept_names, "concepts"
         )
-        concept_cpds = ParametricCPD(
-            concepts,
-            parents=[latent_var],
-            parametrization=[
-                {"probs": nn.Sequential(
-                    LinearEmbeddingToConcept(self.latent_size, c.size),
-                    DefaultActivation(c, "probs"),
-                )}
-                for c in concepts
-            ],
-        )
+        # The heads output ``probs`` (see ``param_for_discrete_var``).
+        concept_cpds = [
+            self.concept_cpd(
+                c,
+                parents=[latent_var],
+                first=LinearEmbeddingToConcept(self.latent_size, c.size),
+            )
+            for c in concepts
+        ]
         n_concepts = sum(c.size for c in concepts)
 
         tasks = self.build_concept_variables(self.task_names, "tasks")
@@ -236,7 +251,7 @@ class ConceptMemoryReasoner(BipartiteModel):
 
         selector = EmbeddingVariable(
             "rule_selector",
-            distribution=OneHotCategorical,
+            type="categorical",
             shape=(n_tasks, self.n_rules),
         )
         selector_network = (
@@ -252,6 +267,7 @@ class ConceptMemoryReasoner(BipartiteModel):
         )
         selector_cpd = ParametricCPD(
             selector,
+            distribution=OneHotCategorical,
             parents=[latent_var],
             parametrization={
                 "logits": nn.Sequential(
@@ -263,11 +279,12 @@ class ConceptMemoryReasoner(BipartiteModel):
 
         roles = EmbeddingVariable(
             "rule_roles",
-            distribution=OneHotCategorical,
+            type="categorical",
             shape=(n_tasks, self.n_rules, n_concepts, 3),
         )
         roles_cpd = ParametricCPD(
             roles,
+            distribution=OneHotCategorical,
             parents=[],
             parametrization={
                 "probs": RuleMemory(
@@ -292,43 +309,38 @@ class ConceptMemoryReasoner(BipartiteModel):
             }
 
         rule_embedding_size = selector.size + roles.size
-        task_cpd = ParametricCPD(
+        task_cpd = self.concept_cpd(
             tasks[0],
             parents=[*concepts, selector, roles],
-            # RuleConceptEmbeddingToConcept inherently computes probabilities;
-            # bind it explicitly to ``probs`` so no activation is applied.
-            parametrization={
-                "probs": RuleConceptEmbeddingToConcept(
-                    out_concepts=n_tasks,
-                    in_concepts=n_concepts,
-                    in_embeddings=rule_embedding_size,
-                    n_rules=self.n_rules,
-                    rec_weight=0.0,
-                )
-            },
+            first=RuleConceptEmbeddingToConcept(
+                out_concepts=n_tasks,
+                in_concepts=n_concepts,
+                in_embeddings=rule_embedding_size,
+                n_rules=self.n_rules,
+                rec_weight=0.0,
+            ),
+            # RuleConceptEmbeddingToConcept already computes probabilities.
+            activate=False,
             aggregate=aggregate_rule_inputs,
         )
 
         rec_tasks = EmbeddingVariable(
             "tasks_with_rec",
-            # The same quantity as ``tasks``, scored through a different head.
-            distribution=tasks[0].distribution,
+            type=tasks[0].type,
             shape=tasks[0].shape,
         )
-        rec_cpd = ParametricCPD(
+        rec_cpd = self.concept_cpd(
             rec_tasks,
             parents=[*concepts, selector, roles],
-            # The same layer as the task head, at a non-zero reconstruction
-            # weight: that weight is the only difference between the two paths.
-            parametrization={
-                "probs": RuleConceptEmbeddingToConcept(
-                    out_concepts=n_tasks,
-                    in_concepts=n_concepts,
-                    in_embeddings=rule_embedding_size,
-                    n_rules=self.n_rules,
-                    rec_weight=self.rec_weight,
-                )
-            },
+            # The same layer as the task head, with a reconstruction weight.
+            first=RuleConceptEmbeddingToConcept(
+                out_concepts=n_tasks,
+                in_concepts=n_concepts,
+                in_embeddings=rule_embedding_size,
+                n_rules=self.n_rules,
+                rec_weight=self.rec_weight,
+            ),
+            activate=False,
             aggregate=aggregate_rule_inputs,
         )
 

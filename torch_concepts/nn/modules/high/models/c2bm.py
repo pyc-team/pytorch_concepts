@@ -1,18 +1,15 @@
 """Causally-Reliable Concept Bottleneck Model (C2BM).
 
-A directed concept model over an explicit (causal) DAG: every concept owns a
-per-state embedding produced from the latent; root concepts are decoded from
-that embedding, and each internal concept is predicted from its parent concepts
-mixed with its embedding through a hypernetwork. The graph assembly and inference
-wiring live in :class:`~torch_concepts.nn.modules.high.base.homogen.HomogenGraphModel`;
-this model only chooses the encoder and predictor layers.
+A concept model over an explicit (causal) DAG. Every concept has one embedding per
+state, produced from the latent. Root concepts are decoded from their embeddings.
+Each internal concept is a linear function of its parent concepts, whose weights are
+generated from the embeddings of the concept by a hypernetwork.
 
-References
-----------
-Dominici et al. "Causal Concept Graph Models: Beyond Causal Opacity in Deep
-Learning", ICLR 2025. https://arxiv.org/abs/2405.16507
-De Felice et al. "Causally Reliable Concept Bottleneck Models", NeurIPS.
-https://arxiv.org/abs/2503.04363
+References:
+    Dominici et al. "Causal Concept Graph Models: Beyond Causal Opacity in Deep
+    Learning", ICLR 2025. https://arxiv.org/abs/2405.16507
+    De Felice et al. "Causally Reliable Concept Bottleneck Models", NeurIPS 2025.
+    https://arxiv.org/abs/2503.04363
 """
 from typing import Optional
 
@@ -31,30 +28,26 @@ from ..base.homogen import HomogenGraphModel
 class CausallyReliableConceptBottleneckModel(HomogenGraphModel):
     """Causally-reliable concept bottleneck model over an explicit DAG.
 
-    Every concept is decoded from its own per-state embedding; root concepts read
-    that embedding directly, internal concepts mix their parent concepts'
-    activations with the embedding through a hypernetwork predictor.
+    Root concepts are decoded from their own embeddings. Internal concepts are
+    predicted from their parent concepts by a linear layer, whose weights a
+    hypernetwork generates from the embeddings of the concept.
 
-    Parameters
-    ----------
-    input_size : int
-        Dimensionality of input features (after the backbone, if any).
-    annotations : Annotations
-        Concept annotations (labels, cardinalities, types).
-    graph : ConceptGraph
-        Directed acyclic graph over the concepts (node names must match labels).
-    embedding_size : int, default 16
-        Width of each per-concept embedding.
-    hypernet_hidden_size : int, default 16
-        Hidden width of the hypernetwork that generates the predictor weights.
-    hypernet_use_bias : bool, default False
-        Whether the hypernetwork predictor adds a stochastic bias.
-    inference, inference_kwargs, train_inference, train_inference_kwargs
-        Inference engine configuration (see :class:`ConceptBottleneckModel`).
-    lightning : bool, default False
-        If True, adds Lightning training capabilities.
-    **kwargs
-        Forwarded to :class:`BaseModel` (e.g. ``backbone``, ``latent_size``).
+    Args:
+        input_size (int or tuple): Shape of the raw input, before the backbone if any.
+        annotations (Annotations): Concept annotations (labels, cardinalities, types).
+        graph (ConceptGraph): Directed acyclic graph over the concepts. Its node names
+            must be the annotation labels, in the same order.
+        embedding_size (int, optional): Width of each per-state concept embedding.
+            Defaults to ``8``.
+        hypernet_hidden_size (int, optional): Hidden width of the hypernetwork that
+            generates the predictor weights. Defaults to ``8``.
+        hypernet_use_bias (bool, optional): Whether the hypernetwork predictor adds a
+            stochastic bias. Defaults to ``False``.
+        inference, inference_kwargs, train_inference, train_inference_kwargs: Inference
+            engine configuration (see :class:`ConceptBottleneckModel`).
+        lightning (bool, optional): If True, adds Lightning training capabilities.
+            Defaults to ``False``.
+        **kwargs: Forwarded to :class:`BaseModel` (e.g. ``backbone``, ``latent_size``).
     """
 
     supported_concept_types = frozenset({"binary", "categorical", "continuous"})
@@ -62,7 +55,7 @@ class CausallyReliableConceptBottleneckModel(HomogenGraphModel):
     source_embeddings = True
     internal_embeddings = True
 
-    # Per-type distribution policy: how this model models each concept type.
+    # Default distribution family of each concept type.
     variable_distributions = {
         'binary': Bernoulli,
         'categorical': OneHotCategorical,

@@ -8,15 +8,8 @@ from ..base import BaseInference
 def _import_pgmpy():
     """Lazily import the pgmpy pieces the engines build their models out of.
 
-    pgmpy is a hard dependency (it is in ``requirements.txt``), so the
-    ``ImportError`` branch is a courtesy for a broken environment rather than a
-    real optional-backend guard. The reason the import is deferred at all is
-    **cost**: ``import pgmpy.inference`` pulls in pandas, networkx and
-    opt_einsum, adding ~0.4 s to ``import torch_concepts.nn`` — which every user
-    pays, because :mod:`torch_concepts.nn` imports all engines eagerly, and
-    which only this backend needs. ``sys.modules`` makes every call after the
-    first free, so the one call site (once per set of per-row engines) costs
-    nothing.
+    The import is deferred because it is slow, and :mod:`torch_concepts.nn`
+    imports all the engines eagerly.
 
     The undirected model class was renamed in pgmpy 1.0: ``DiscreteMarkovNetwork``
     there, ``MarkovNetwork`` before. 1.x still exports a ``MarkovNetwork`` shim,

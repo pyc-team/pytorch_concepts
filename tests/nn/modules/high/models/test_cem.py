@@ -30,6 +30,7 @@ from torch_concepts.nn.modules.high.models.cem import (
     ConceptEmbeddingModel
 )
 from torch_concepts.nn.modules.high.base.learner import BaseLearner
+from torch_concepts.nn.modules.mid.variable import EmbeddingVariable
 from torch_concepts.annotations import Annotations
 from torch_concepts.nn import (
     MLP,
@@ -88,7 +89,7 @@ class TestCEMInitialization(unittest.TestCase):
         self.assertIsInstance(model.pgm, nn.Module)
         # The exogenous size should be passed to the encoder
         emb_vars = [v for name, v in model.pgm.variables.items()
-                    if v.variable_type == 'embedding' and name not in ('input', 'latent')]
+                    if isinstance(v, EmbeddingVariable) and name not in ('input', 'latent')]
         self.assertTrue(emb_vars)
         self.assertTrue(all(v.shape[-1] == 32 for v in emb_vars))
 
@@ -331,7 +332,7 @@ class TestCEMExogenousVariables(unittest.TestCase):
 
             # embedding_size must actually resize every concept-embedding variable.
             emb_vars = [v for name, v in model.pgm.variables.items()
-                        if v.variable_type == 'embedding' and name not in ('input', 'latent')]
+                        if isinstance(v, EmbeddingVariable) and name not in ('input', 'latent')]
             self.assertTrue(emb_vars)
             for v in emb_vars:
                 self.assertEqual(v.shape[-1], exogenous_size)
@@ -357,7 +358,7 @@ class TestCEMExogenousVariables(unittest.TestCase):
         # variable per concept plate, each holding (cardinality, embedding_size)
         # rows, on top of the shared input/latent embeddings.
         emb_vars = {name: v for name, v in model.pgm.variables.items()
-                    if v.variable_type == 'embedding' and name not in ('input', 'latent')}
+                    if isinstance(v, EmbeddingVariable) and name not in ('input', 'latent')}
         self.assertEqual(len(emb_vars), 3)  # c1, c2, c3 differ in cardinality -> 3 plates
         self.assertEqual(sum(v.shape[0] for v in emb_vars.values()), 2 + 3 + 1)
         self.assertTrue(all(v.shape[-1] == 16 for v in emb_vars.values()))

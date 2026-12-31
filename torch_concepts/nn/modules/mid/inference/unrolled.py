@@ -107,14 +107,16 @@ class UnrolledInference(BaseInference):
     >>> from torch_concepts.distributions import Delta
     >>> from torch_concepts.nn import (ConceptVariable, DynamicBayesianNetwork,
     ...     EmbeddingVariable, FixedPrior, ParametricCPD, UnrolledInference)
-    >>> x = EmbeddingVariable("x", distribution=Delta, size=3)
-    >>> c = ConceptVariable("c", distribution=Delta)
+    >>> x = EmbeddingVariable("x", size=3)
+    >>> c = ConceptVariable("c", type="continuous")
     >>> step_0 = [
-    ...     ParametricCPD(x, parametrization=FixedPrior(torch.zeros(3))),
-    ...     ParametricCPD(c, parents=[x], parametrization=torch.nn.Linear(3, 1)),
+    ...     ParametricCPD(x, distribution=Delta, parametrization=FixedPrior(torch.zeros(3))),
+    ...     ParametricCPD(c, parents=[x], distribution=Delta,
+    ...                   parametrization=torch.nn.Linear(3, 1)),
     ... ]
     >>> transition = [
-    ...     ParametricCPD(c, parents=[c.previous()], parametrization=torch.nn.Linear(1, 1)),
+    ...     ParametricCPD(c, parents=[c.previous()], distribution=Delta,
+    ...                   parametrization=torch.nn.Linear(1, 1)),
     ... ]
     >>> dbn = DynamicBayesianNetwork([x, c], step_0, transition)
     >>> engine = UnrolledInference(dbn)
@@ -259,7 +261,9 @@ class UnrolledInference(BaseInference):
                 )
 
             # --- Value at each step ---
-            value = getattr(value, "tensor", value)  # an AnnotatedTensor as its tensor
+            if isinstance(value, AnnotatedTensor):  # read by name, as in a static engine
+                var = dbn._templates[name]
+                value = value[list(var.members) if name == var.name else name].tensor
             if t is not None:  # a single step
                 per_step[t][name] = value
             elif value is None or steps == range(1):  # no tensor, or no time axis (step 0 only)

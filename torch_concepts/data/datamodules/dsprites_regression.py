@@ -10,8 +10,7 @@ class DSpritesRegressionDataModule(ConceptDataModule):
     """DataModule for DSprites regression dataset with concept-based learning support.
 
     Handles data loading, splitting, and batching for the DSprites dataset with
-    sympy formula-based regression targets. Supports
-    embeddings and flexible train/val/test splitting strategies.
+    sympy formula-based regression targets.
 
     Parameters
     ----------

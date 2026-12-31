@@ -13,12 +13,9 @@ class Delta(Distribution):
     """
     Delta (Dirac delta) distribution - a deterministic distribution.
 
-    This distribution always returns the same fixed value when sampled,
-    making it useful for representing deterministic variables in
-    Probabilistic Models.
-
-    The Delta distribution has zero variance and assigns all probability
-    mass to a single point.
+    This distribution assigns all probability mass to a single value, which it
+    always returns when sampled. It represents deterministic variables in
+    probabilistic models.
 
     Attributes:
         arg_constraints (Dict): Empty dict - no constraints on parameters.
@@ -57,10 +54,7 @@ class Delta(Distribution):
         if isinstance(value, list):
             value = torch.tensor(value, dtype=torch.float32)
 
-        # ``batch_shape`` follows the value, so a Delta composes with
-        # ``Independent`` like every other family. A hardcoded empty batch shape
-        # made ``Independent(Delta(v), n)`` raise, forcing every caller to
-        # special-case the one family used for deterministic nodes.
+        # ``batch_shape`` follows the value, as ``Independent`` requires.
         super().__init__(batch_shape=value.shape, validate_args=validate_args)
         self._value = value.clone()
 
@@ -83,12 +77,13 @@ class Delta(Distribution):
         For a Delta distribution, always returns the deterministic value.
 
         Args:
-            sample_shape: Shape of the sample (default: empty tuple).
+            sample_shape: Shape of the draws, all equal to the value.
 
         Returns:
-            torch.Tensor: The deterministic value.
+            torch.Tensor: The deterministic value, of shape
+                ``(*sample_shape, *value.shape)``.
         """
-        return self._value
+        return self._value.expand(self._extended_shape(sample_shape))
 
     def rsample(self, sample_shape=torch.Size()):
         """
@@ -97,20 +92,20 @@ class Delta(Distribution):
         For a Delta distribution, this is the same as sample().
 
         Args:
-            sample_shape: Shape of the sample (default: empty tuple).
+            sample_shape: Shape of the draws, all equal to the value.
 
         Returns:
-            torch.Tensor: The deterministic value.
+            torch.Tensor: The deterministic value, of shape
+                ``(*sample_shape, *value.shape)``.
         """
-        return self._value
+        return self._value.expand(self._extended_shape(sample_shape))
 
     def log_prob(self, value):
         """
         Calculate the log probability of a value.
 
-        For a Delta distribution, technically the log probability is
-        -inf for any value except the deterministic value, and +inf
-        at the deterministic value. This implementation returns 0.
+        This implementation returns 0 for any value. In theory, the log
+        probability is +inf at the deterministic value and -inf elsewhere.
 
         Args:
             value: Value to compute log probability for.
@@ -118,9 +113,8 @@ class Delta(Distribution):
         Returns:
             torch.Tensor: Log probability (zeros).
         """
-        # Drop the event dims, keeping the batch dims. Note ``shape[:-n]`` is
-        # wrong here: ``event_shape`` is empty, and ``-0`` slices everything
-        # away rather than nothing, which used to collapse this to a scalar.
+        # Drop the event dims, keeping the batch dims. ``shape[:-n]`` would drop
+        # them all when ``event_shape`` is empty.
         return value.new_zeros(value.shape[: value.ndim - len(self.event_shape)])
 
     def __repr__(self):
