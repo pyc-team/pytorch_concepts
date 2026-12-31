@@ -99,10 +99,8 @@ class LazyConstructor(torch.nn.Module):
     Args:
         module_cls: The class of the module to instantiate.
         *module_args: Positional arguments for module instantiation.
-        **module_kwargs: Keyword arguments for module instantiation. Those that the
-            constructor of ``module_cls`` does not name explicitly are ignored
-            without an error, even if it accepts ``**kwargs``. Arguments equal to
-            ``None`` are ignored as well, so their default is used.
+        **module_kwargs: Keyword arguments for module instantiation. Arguments equal
+            to ``None`` are ignored, so their default is used.
 
     Example:
         >>> import torch
@@ -190,22 +188,22 @@ class LazyConstructor(torch.nn.Module):
             >>> print(type(module).__name__)
             LinearConceptToConcept
         """
-        # Both the torch_concepts and the PyTorch argument names are passed, to
-        # support PyC layers and standard PyTorch modules
-        self.module = instantiate_adaptive(
+        # Use both the torch_concepts and the PyTorch argument names, to support
+        # PyC layers and standard PyTorch modules
+        sizes = _filter_kwargs_for_ctor(
             self._module_cls,
-            *self._module_args,
-            **{
-                # torch_concepts naming
-                "in_embeddings": in_embeddings,
-                "in_concepts": in_concepts,
-                "out_concepts": out_concepts,
-                # PyTorch standard naming (e.g., for nn.Linear compatibility)
-                "in_features": in_embeddings,
-                "out_features": out_concepts,
-                **self._module_kwargs,  # user-provided extras
-                **kwargs,  # additional kwargs if provided
-            }
+            # torch_concepts naming
+            in_embeddings=in_embeddings,
+            in_concepts=in_concepts,
+            out_concepts=out_concepts,
+            # PyTorch standard naming (e.g., for nn.Linear compatibility)
+            in_features=in_embeddings,
+            out_features=out_concepts,
+        )
+        # Do not filter the user's arguments: unknown ones must raise an error
+        arguments = {**sizes, **self._module_kwargs, **kwargs}
+        self.module = self._module_cls(
+            *self._module_args, **{k: v for k, v in arguments.items() if v is not None}
         )
 
         # Crucial for PyTorch: Check if the module is properly registered
