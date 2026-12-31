@@ -1515,96 +1515,32 @@ class TestMinimizeConstrJacOnly(unittest.TestCase):
 class TestMinimizeConstrSLSQP(unittest.TestCase):
     """Test minimize_constr SLSQP method (lines 1316-1339)."""
 
-    def test_slsqp_equality_constraint(self):
-        """SLSQP with equality constraint (lb==ub, line 1317-1318)."""
-        def f(x):
-            return (x ** 2).sum()
+    @staticmethod
+    def _closest(target, lb, ub):
+        """The point closest to ``target`` with ``lb <= x0 + x1 <= ub``."""
+        constr = {"fun": lambda x: x.sum(), "jac": torch.ones_like, "lb": lb, "ub": ub}
+        target = torch.tensor(target)
+        return CF.minimize_constr(
+            lambda x: ((x - target) ** 2).sum(), torch.ones(2), constr=constr,
+            method="SLSQP", max_iter=50,
+        ).x
 
-        def constraint_fun(x):
-            return x[0] + x[1]
-
-        def constraint_jac(x):
-            return torch.ones_like(x)
-
-        x0 = torch.ones(2)
-        constr = {
-            "fun": constraint_fun,
-            "jac": constraint_jac,
-            "lb": 1.0,
-            "ub": 1.0,
-        }
-        result = CF.minimize_constr(
-            f, x0, constr=constr, method="SLSQP", max_iter=50
-        )
-        self.assertIsNotNone(result)
-
-    def test_slsqp_inequality_lb_zero(self):
-        """SLSQP with lb==0 inequality constraint (line 1319-1320)."""
-        def f(x):
-            return (x ** 2).sum()
-
-        def constraint_fun(x):
-            return x.sum()
-
-        def constraint_jac(x):
-            return torch.ones_like(x)
-
-        x0 = torch.ones(2)
-        constr = {
-            "fun": constraint_fun,
-            "jac": constraint_jac,
-            "lb": 0.0,
-            "ub": 5.0,
-        }
-        result = CF.minimize_constr(
-            f, x0, constr=constr, method="SLSQP", max_iter=50
-        )
-        self.assertIsNotNone(result)
-
-    def test_slsqp_inequality_ub_zero(self):
-        """SLSQP with ub==0 inequality constraint (lines 1321-1324)."""
-        def f(x):
-            return (x ** 2).sum()
-
-        def constraint_fun(x):
-            return x.sum()
-
-        def constraint_jac(x):
-            return torch.ones_like(x)
-
-        x0 = -torch.ones(2)
-        constr = {
-            "fun": constraint_fun,
-            "jac": constraint_jac,
-            "lb": -5.0,
-            "ub": 0.0,
-        }
-        result = CF.minimize_constr(
-            f, x0, constr=constr, method="SLSQP", max_iter=50
-        )
-        self.assertIsNotNone(result)
+    def test_slsqp_constraints_around_zero(self):
+        inf = float("inf")
+        for target, lb, ub, expected in [
+            ([1., 0.], 0., 0., [.5, -.5]),
+            ([-1., -1.], 0., inf, [0., 0.]), ([1., 1.], 0., inf, [1., 1.]),
+            ([1., 1.], -inf, 0., [0., 0.]), ([-1., -1.], -inf, 0., [-1., -1.]),
+        ]:
+            with self.subTest(target=target, lb=lb, ub=ub):
+                x = torch.as_tensor(self._closest(target, lb, ub)).float()
+                self.assertTrue(torch.allclose(x, torch.tensor(expected), atol=1e-3), x)
 
     def test_slsqp_unsupported_constraint_raises(self):
-        """SLSQP with lb!=0 and ub!=0 and lb!=ub raises NotImplementedError."""
-        def f(x):
-            return (x ** 2).sum()
-
-        def constraint_fun(x):
-            return x.sum()
-
-        def constraint_jac(x):
-            return torch.ones_like(x)
-
-        x0 = torch.ones(2)
-        constr = {
-            "fun": constraint_fun,
-            "jac": constraint_jac,
-            "lb": 1.0,
-            "ub": 3.0,
-        }
-        with self.assertRaises(NotImplementedError):
-            CF.minimize_constr(f, x0, constr=constr, method="SLSQP", max_iter=10)
-
+        """The other bounds would be ignored."""
+        for lb, ub in [(1., 3.), (1., 1.), (0., 5.), (-5., 0.)]:
+            with self.subTest(lb=lb, ub=ub), self.assertRaises(NotImplementedError):
+                self._closest([1., 1.], lb, ub)
 
 
 class TestConceptOrthogonality(unittest.TestCase):

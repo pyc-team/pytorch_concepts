@@ -1346,7 +1346,7 @@ def minimize_constr(
         the solver, ``'trust-constr'`` (default) or ``'SLSQP'``. With ``'SLSQP'``,
         ``constr`` is required and must also contain the jacobian ``jac``. It must
         be a constraint around 0: ``lb = ub = 0``, ``lb = 0`` without ``ub``, or
-        ``ub = 0`` without ``lb``, where ``jac`` must be the jacobian of ``-fun``.
+        ``ub = 0`` without ``lb``.
         ``callback`` is not supported. The other arguments are passed to SciPy's
         trust-constr solver, and are ignored with ``'SLSQP'``.
         See options `here <https://docs.scipy.org/doc/scipy/reference/optimize.minimize-trustconstr.html>`_.
@@ -1441,14 +1441,15 @@ def minimize_constr(
             options=dict(verbose=int(disp), maxiter=max_iter, **kwargs),
         )
     elif method == "SLSQP":
-        if constr["ub"] == constr["lb"]:
+        if constr["ub"] == constr["lb"] == 0:
             constr["type"] = "eq"
-        elif constr["lb"] == 0:
+        elif constr["lb"] == 0 and constr["ub"] == np.inf:
             constr["type"] = "ineq"
-        elif constr["ub"] == 0:
+        elif constr["ub"] == 0 and constr["lb"] == -np.inf:
             constr["type"] = "ineq"
-            original_fun2 = constr["fun"]
+            original_fun2, original_jac2 = constr["fun"], constr["jac"]
             constr["fun"] = lambda x: -original_fun2(x)
+            constr["jac"] = lambda x: -original_jac2(x)
         else:
             raise NotImplementedError(
                 "Only equality and inequality constraints around 0 are supported"
