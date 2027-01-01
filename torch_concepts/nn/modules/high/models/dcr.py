@@ -11,10 +11,9 @@ reads roles from a global, input-independent memory and selects one of several
 rules per sample, DCR generates a single rule per sample directly from the
 concept embeddings (no memory, no selector).
 
-References
-----------
-Barbiero et al. "Interpretable Neural-Symbolic Concept Reasoning", ICML 2023.
-https://arxiv.org/abs/2304.14068
+References:
+    Barbiero et al. "Interpretable Neural-Symbolic Concept Reasoning", ICML 2023.
+    https://arxiv.org/abs/2304.14068
 """
 from typing import List, Optional, Union
 
@@ -23,6 +22,7 @@ import torch.nn as nn
 from torch.distributions import Bernoulli, OneHotCategorical
 
 from .....annotations import Annotations
+from .....distributions import Delta
 from ...low.dense_layers import LinearEmbeddingEncoder
 from ...low.encoders.linear import LinearEmbeddingToConcept
 from ...low.predictors.rule import (
@@ -49,35 +49,34 @@ class DeepConceptReasoner(BipartiteModel):
     degrees to predict the task. Works as a pure PyTorch module by default, or
     as a Lightning module when ``lightning=True``.
 
-    Parameters
-    ----------
-    input_size : int
-        Dimensionality of input features (after the backbone, if any).
-    annotations : Annotations
-        Concept annotations. Concepts and tasks must be binary scalars.
-    task_names : Union[List[str], str]
-        Names of the task variables (a subset of the annotation labels).
-    embedding_size : int, default 8
-        Width of each per-concept embedding.
-    hidden_layers : int, default 1
-        Number of hidden layers in the role decoder (0 for a linear decoder).
-    hard_at_eval : bool, default True
-        If true, roles become one-hot (argmax) at eval, yielding crisp rules.
-    semantic : Semantic, optional
-        Fuzzy semantic used to evaluate rules. Defaults to :class:`CMRSemantic`.
-    inference, inference_kwargs, train_inference, train_inference_kwargs
-        Inference engine configuration (see :class:`ConceptBottleneckModel`).
-    lightning : bool, default False
-        If True, adds Lightning training capabilities.
-    plate : bool or None, default None
-        Per-level plate preference (forwarded to :class:`BaseModel`).
-    **kwargs
-        Forwarded to :class:`BaseModel` (e.g. ``backbone``, ``latent_size``).
+    Args:
+        input_size (int or tuple): Shape of the raw input, before the backbone if any.
+        annotations (Annotations): Concept annotations. Concepts and tasks must be
+            binary scalars.
+        task_names (Union[List[str], str]): Names of the task variables (a subset of the
+            annotation labels).
+        embedding_size (int, optional): Width of each per-concept embedding. Defaults
+            to ``8``.
+        hidden_layers (int, optional): Number of hidden layers in the role decoder
+            (``0`` for a linear decoder). Defaults to ``1``.
+        hard_at_eval (bool, optional): If True, roles become one-hot (argmax) at eval,
+            yielding crisp rules. Defaults to ``True``.
+        semantic (Semantic, optional): Fuzzy semantic used to evaluate rules. Defaults
+            to :class:`CMRSemantic`.
+        inference, inference_kwargs, train_inference, train_inference_kwargs: Inference
+            engine configuration (see :class:`ConceptBottleneckModel`).
+        lightning (bool, optional): If True, adds Lightning training capabilities.
+            Defaults to ``False``.
+        plate (bool or None, optional): ``None`` and ``True`` group the concepts of the
+            same type and cardinality into a single variable, called a plate, and the
+            tasks likewise. ``False`` uses one individual variable per concept. Defaults
+            to ``None``.
+        **kwargs: Forwarded to :class:`BaseModel` (e.g. ``backbone``, ``latent_size``,
+            and the Lightning training arguments).
 
-    References
-    ----------
-    Barbiero et al. "Interpretable Neural-Symbolic Concept Reasoning", ICML
-    2023. https://arxiv.org/abs/2304.14068
+    References:
+        Barbiero et al. "Interpretable Neural-Symbolic Concept Reasoning", ICML
+        2023. https://arxiv.org/abs/2304.14068
     """
 
     supported_concept_types = frozenset({"binary"})
@@ -172,6 +171,7 @@ class DeepConceptReasoner(BipartiteModel):
         # (n_concepts, embedding_size) matrix.
         emb_encoders = ParametricCPD(
             variable=embeddings,
+            distribution=Delta,
             parents=[latent_var],
             parametrization=[
                 {"value": LinearEmbeddingEncoder(
@@ -185,20 +185,17 @@ class DeepConceptReasoner(BipartiteModel):
 
         # embeddings -> concepts: one score per concept embedding.
         c_encoders = [
-            ParametricCPD(
-                variable=cvar,
+            self.concept_cpd(
+                cvar,
                 parents=[evar],
-                parametrization=self._flexible_parametrization(
-                    variable=cvar,
-                    first=Sequential(
-                        LinearEmbeddingToConcept(
-                            in_embeddings=self.embedding_size,
-                            out_concepts=1,
-                        ),
-                        nn.Flatten(start_dim=-2),
+                first=Sequential(
+                    LinearEmbeddingToConcept(
+                        in_embeddings=self.embedding_size,
+                        out_concepts=1,
                     ),
-                    second="copy",
+                    nn.Flatten(start_dim=-2),
                 ),
+                second="copy",
             )
             for cvar, evar in zip(concepts, embeddings)
         ]
@@ -206,11 +203,12 @@ class DeepConceptReasoner(BipartiteModel):
         # embeddings -> rule_roles: per-sample 3-way roles for every task/concept.
         roles = EmbeddingVariable(
             "rule_roles",
-            distribution=OneHotCategorical,
+            type="categorical",
             shape=(n_tasks, n_concepts, 3),
         )
         roles_cpd = ParametricCPD(
             roles,
+            distribution=OneHotCategorical,
             parents=[embedding_var],
             parametrization={
                 "probs": RolesFromEmbedding(
@@ -233,14 +231,12 @@ class DeepConceptReasoner(BipartiteModel):
                 "roles": inputs[roles],
             }
 
-        task_cpd = ParametricCPD(
+        task_cpd = self.concept_cpd(
             task_var,
             parents=[*concepts, roles],
-            # DeepConceptReasoningLayer inherently computes probabilities; bind
-            # it to ``probs`` so no activation is applied.
-            parametrization={
-                "probs": DeepConceptReasoningLayer(semantic=self.semantic)
-            },
+            first=DeepConceptReasoningLayer(semantic=self.semantic),
+            # DeepConceptReasoningLayer already computes probabilities.
+            activate=False,
             aggregate=aggregate_rule_inputs,
         )
 

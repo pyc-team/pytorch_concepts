@@ -38,6 +38,7 @@ Models
    ConceptBottleneckModel
    ConceptEmbeddingModel
    ConceptMemoryReasoner
+   DeepConceptReasoner
    ConceptBottleneckVAE
    ConditionalVAE
    GraphConceptBottleneckModel

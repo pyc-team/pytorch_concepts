@@ -40,6 +40,7 @@ Expand each block below for an explanation and an example.
     - :class:`~torch_concepts.nn.GraphConceptBottleneckModel` — graph-structured CBM.
     - :class:`~torch_concepts.nn.CausallyReliableConceptBottleneckModel` — causally reliable CBM variant.
     - :class:`~torch_concepts.nn.ConceptMemoryReasoner` — predicts the task with learned logic rules (CMR).
+    - :class:`~torch_concepts.nn.DeepConceptReasoner` — predicts the task with a logic rule generated per sample (DCR).
     - :class:`~torch_concepts.nn.ConceptBottleneckVAE` — generative model with a concept bottleneck (CB-VAE).
     - :class:`~torch_concepts.nn.ConditionalVAE` — generative baseline conditioned on the concepts (CVAE).
     - :class:`~torch_concepts.nn.BlackBoxModel` — non-interpretable baseline for comparison.
