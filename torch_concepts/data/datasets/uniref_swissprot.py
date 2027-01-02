@@ -11,7 +11,6 @@ import os
 import sqlite3
 import tempfile
 from contextlib import closing
-from itertools import islice
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -95,9 +94,8 @@ def _swissprot_records(handle):
 
 
 def _uniref_records(handle):
-    """Stream XML members as (accessions, cluster fields, sequence).
+    """Stream XML members as (accessions, cluster fields).
 
-    The sequence is that of the representative and None for other members.
     Release each member immediately: even a very large cluster need not fit
     in memory. UniParc-only members have no UniProtKB accession to match.
     """
@@ -108,8 +106,7 @@ def _uniref_records(handle):
         raise ValueError("Expected a UniRef50 XML document.")
     namespace = root.tag.removesuffix(root_name)
     entry_tag = f"{namespace}entry"
-    representative_tag = f"{namespace}representativeMember"
-    member_tags = {representative_tag, f"{namespace}member"}
+    member_tags = {f"{namespace}representativeMember", f"{namespace}member"}
     cluster = None
     for event, element in context:
         if event == "start" and element.tag == entry_tag:
@@ -129,9 +126,6 @@ def _uniref_records(handle):
                 if prop.get("type") == "UniProtKB accession"
             )
 
-            sequence = (element.findtext(f"{namespace}sequence")
-                        if element.tag == representative_tag else None)
-
             # Release the member before yielding, keeping only the extracted data.
             cluster.remove(element)
             element.clear()
@@ -145,7 +139,7 @@ def _uniref_records(handle):
                         .removeprefix("Cluster: ") or None,
                         "taxon": taxon.get("value") if taxon is not None else None,
                     }
-                yield accessions, cluster_fields.copy(), sequence
+                yield accessions, cluster_fields.copy()
 
         elif event == "end" and element.tag == entry_tag:
             root.remove(cluster)
@@ -187,16 +181,17 @@ class UniRefSwissProtDataset(ConceptDataset):
     (`arXiv 2411.06090 <https://arxiv.org/abs/2411.06090>`_, Appendix B.1).
 
     The two databases are downloaded from UniProt and merged once; the result is
-    cached:
+    cached. Implementation choice of this dataset: only the sequences present in
+    both databases are kept (the paper combines the sequences of both), so the
+    dataset is at most as large as Swiss-Prot:
 
-    - every Swiss-Prot protein that belongs to a UniRef50 cluster (matched by
-      UniProtKB accession) gets the name and the taxon of its cluster, in
-      addition to its own GO terms and organism; the others have them UNKNOWN;
-    - the representative of each cluster that is not in Swiss-Prot is added as
-      an extra sample with only the name and the taxon of its cluster (its GO
-      terms and organism are UNKNOWN);
-    - when several records have the same sequence after truncation to
-      ``max_seq_length``, only one is kept, preferring the Swiss-Prot one.
+    - a Swiss-Prot protein that belongs to a UniRef50 cluster (matched by exact
+      UniProtKB accession) is kept, with the name and the taxon of its cluster in
+      addition to its own GO terms and organism;
+    - the Swiss-Prot proteins in no cluster, and the UniRef50 sequences that are
+      not in Swiss-Prot, are not included;
+    - when several proteins have the same sequence after truncation to
+      ``max_seq_length``, only one is kept: the first found in UniRef50.
 
     ``inputs['x']`` contains the amino-acid sequence as a string, truncated to
     ``max_seq_length``. To embed it, use a
@@ -217,7 +212,7 @@ class UniRefSwissProtDataset(ConceptDataset):
       the repository of the paper, so a sample has the 14 properties followed
       by one indicator per category.
 
-    A category with fewer than ``min_concept_count`` Swiss-Prot records, or
+    A category with fewer than ``min_concept_count`` records, or
     missing for a sample, is UNKNOWN. UNKNOWN is not a concept: it has no
     indicator, so the descriptor of that sample is all zeros.
 
@@ -227,10 +222,10 @@ class UniRefSwissProtDataset(ConceptDataset):
         Directory of the raw files and of the cache.  Defaults to
         ``DATA_ROOT/uniref_swissprot``.
     max_sequences : int, optional
-        Maximum number of sequences in the dataset, for small builds: half
-        come from Swiss-Prot and the rest from UniRef50 representatives.
-        Only the Swiss-Prot records whose cluster is among the UniRef50
-        records read get its name and taxon.  ``None`` reads everything.
+        Number of sequences kept in the dataset, for small builds: the scan of
+        UniRef50 stops when this many sequences (without duplicates) have been
+        found in Swiss-Prot, which is always read in full to know its
+        accessions.  ``None`` keeps all.
     max_seq_length : int, optional
         Sequences are truncated to this length first: the 14 properties are
         calculated on the truncated sequence, as in the original, and the
@@ -245,10 +240,9 @@ class UniRefSwissProtDataset(ConceptDataset):
         category, with 0 for UNKNOWN.  The 14 properties are the same in both.
         Defaults to ``True``.
     min_concept_count : int, optional
-        Categories with fewer Swiss-Prot records become UNKNOWN, also in the
-        UniRef50-only records.  ``None`` keeps all, which makes the one-hot
-        width as large as the number of distinct cluster names.  Defaults to
-        500.
+        Categories with fewer records become UNKNOWN.  ``None`` keeps all,
+        which makes the one-hot width as large as the number of distinct
+        cluster names.  Defaults to 500.
     normalize : bool, optional
         Rescale the 14 properties with the original fixed minimum and maximum.
         Do not also use the datamodule's scalers.  Defaults to ``True``.
@@ -298,11 +292,6 @@ class UniRefSwissProtDataset(ConceptDataset):
         logger.info(f"Final dataset: {len(self):,} protein records.")
 
     @property
-    def _swissprot_limit(self):
-        """Swiss-Prot records read: half of max_sequences."""
-        return None if self.max_sequences is None else self.max_sequences // 2
-
-    @property
     def raw_filenames(self):
         return list(SOURCE_URLS)
 
@@ -327,7 +316,7 @@ class UniRefSwissProtDataset(ConceptDataset):
                 os.replace(source, target)
 
     def build(self):
-        """Import Swiss-Prot, merge UniRef50, remove duplicates, then save concepts."""
+        """Import Swiss-Prot, keep what is in UniRef50 without duplicates, then save concepts."""
         database = self.processed_paths[0]
         if os.path.exists(database):
             # Reuse prepared proteins when only the concept encoding is missing.
@@ -341,26 +330,19 @@ class UniRefSwissProtDataset(ConceptDataset):
                 self._initialize_sequence_table(connection)
                 swissprot_count = self._import_swissprot(connection)
                 logger.info(f"Swiss-Prot read: {swissprot_count:,} records.")
-                matched_count, added_count = self._merge_uniref(connection)
-                initial_ratio = matched_count / swissprot_count if swissprot_count else 0
-                logger.info(f"Swiss-Prot records found in UniRef50: "
-                            f"{matched_count:,}/{swissprot_count:,} records ({initial_ratio:.2%}).")
-                logger.info(f"UniRef50-only representatives added: {added_count:,}.")
-                logger.info(f"Duplicate sequences removed: {self._remove_duplicates(connection):,}.")
+                kept_count = self._merge_uniref(connection)
+                logger.info(f"Swiss-Prot proteins kept (in UniRef50, without duplicates): "
+                            f"{kept_count:,}/{swissprot_count:,}.")
                 self._extract_biopython_concepts(connection)
                 connection.commit()
             os.replace(temporary, database)
         self._save_concepts()
 
     def _initialize_sequence_table(self, connection):
-        """Create one row per accession, allowing identical sequences.
-
-        Swiss-Prot rows come first, so they have the lowest ids.
-        """
+        """Create one row per Swiss-Prot accession, allowing identical sequences."""
         connection.execute("""
             CREATE TABLE proteins (
                 id INTEGER PRIMARY KEY, sequence TEXT NOT NULL, digest BLOB, properties BLOB,
-                swissprot INTEGER NOT NULL DEFAULT 1,
                 accession TEXT UNIQUE NOT NULL, cluster_name TEXT,
                 biological_process TEXT, cellular_component TEXT,
                 molecular_function TEXT, organism TEXT, taxon TEXT
@@ -372,7 +354,7 @@ class UniRefSwissProtDataset(ConceptDataset):
         path = os.path.join(self.root_dir, "uniprot_sprot.dat.gz")
         count = 0
         with gzip.open(path, "rt", encoding="utf-8") as handle:
-            proteins = islice(_swissprot_records(handle), self._swissprot_limit)
+            proteins = _swissprot_records(handle)
             for count, (sequence, fields) in enumerate(
                 tqdm(proteins, desc="Importing Swiss-Prot", unit="proteins"), start=1
             ):
@@ -391,56 +373,45 @@ class UniRefSwissProtDataset(ConceptDataset):
         return count
 
     def _merge_uniref(self, connection):
-        """Enrich Swiss-Prot by exact accession membership.
+        """Keep the Swiss-Prot proteins found in UniRef50, once per sequence.
 
-        A representative that matches no Swiss-Prot record is added as a row
-        with only its cluster name and taxon, until max_sequences is reached.
-        Returns the numbers of matched and added records.
+        A protein is matched by exact accession and gets the name and taxon of its
+        cluster. Duplicates (same truncated sequence) count once: the first found in
+        UniRef50 is kept. The scan stops at max_sequences proteins kept and the
+        other rows are deleted. Returns the number of proteins kept.
         """
-        row_ids = dict(connection.execute("SELECT accession, id FROM proteins"))
-        matched_clusters = {}
-        added = 0
-        limit = None if self.max_sequences is None else self.max_sequences - self._swissprot_limit
+        rows = {accession: (row_id, digest) for accession, row_id, digest
+                in connection.execute("SELECT accession, id, digest FROM proteins")}
+        cluster_of = {}  # row id -> UniRef50 cluster, to check that a protein is in only one
+        kept, digests = set(), set()
         path = os.path.join(self.root_dir, "uniref50.xml.gz")
         with gzip.open(path, "rb") as handle:
-            for accessions, fields, sequence in tqdm(_uniref_records(handle),
-                                                     desc="Reading UniRef50 members", unit="members"):
-                matched = False
+            for accessions, fields in tqdm(_uniref_records(handle), desc="Reading UniRef50 members",
+                                           unit="members"):
                 for accession in accessions:
-                    row_id = row_ids.get(accession)
-                    if row_id is None:
+                    if accession not in rows or len(kept) == self.max_sequences:
                         continue
-                    matched = True
+                    row_id, digest = rows[accession]
                     cluster_id = fields["uniref_cluster_id"]
-                    previous = matched_clusters.get(row_id)
-                    if previous is not None and previous != cluster_id:
+                    if cluster_of.setdefault(row_id, cluster_id) != cluster_id:
                         raise ValueError(f"Swiss-Prot accession {accession} occurs in multiple "
-                                         f"UniRef50 clusters: {previous}, {cluster_id}")
-                    matched_clusters[row_id] = cluster_id
+                                         f"UniRef50 clusters: {cluster_of[row_id]}, {cluster_id}")
+                    if digest in digests:
+                        continue
+                    digests.add(digest)
+                    kept.add(row_id)
                     connection.execute("""
                         UPDATE proteins SET cluster_name = ?, taxon = ? WHERE id = ?
                     """, (fields["cluster_name"], fields["taxon"], row_id))
-                if sequence and not matched:
-                    sequence = sequence[:self.max_seq_length]
-                    connection.execute("""
-                        INSERT INTO proteins (sequence, digest, accession, cluster_name, taxon, swissprot)
-                        VALUES (?, ?, ?, ?, ?, 0)
-                    """, (sequence, self._digest(sequence), accessions[0],
-                          fields["cluster_name"], fields["taxon"]))
-                    added += 1
-                    if added == limit:
-                        break
-        return len(matched_clusters), added
+                if len(kept) == self.max_sequences:
+                    break
+        connection.executemany("DELETE FROM proteins WHERE id = ?",
+                               ((row_id,) for row_id, _ in rows.values() if row_id not in kept))
+        return len(kept)
 
     def _digest(self, sequence):
-        """Identity of the stored (truncated) sequence."""
+        """Identity of the stored (truncated) sequence, to find duplicates."""
         return hashlib.md5(sequence.encode()).digest()
-
-    def _remove_duplicates(self, connection):
-        """Keep the lowest id of each identical complete sequence: Swiss-Prot first."""
-        return connection.execute(
-            "DELETE FROM proteins WHERE id NOT IN (SELECT MIN(id) FROM proteins GROUP BY digest)"
-        ).rowcount
 
     def _extract_biopython_concepts(self, connection):
         """Calculate the 14 properties of the stored sequences."""
@@ -455,16 +426,14 @@ class UniRefSwissProtDataset(ConceptDataset):
     def _vocabularies(self, connection):
         """Per descriptor, UNKNOWN followed by its categories.
 
-        With min_concept_count, a category must occur in that many Swiss-Prot
-        records: the paper filtered the rare Swiss-Prot concepts, so the
-        UniRef50-only records neither count nor add categories.
+        With min_concept_count, a category must occur in that many records, as the
+        paper filtered the rare concepts.
         """
-        swissprot_only = "AND swissprot = 1" if self.min_concept_count else ""
         vocabularies = []
         for name in DESCRIPTOR_FIELDS:
             values = connection.execute(
                 f"SELECT {name} FROM proteins WHERE {name} IS NOT NULL AND {name} NOT IN ('', 'UNKNOWN') "
-                f"{swissprot_only} GROUP BY {name} HAVING COUNT(*) >= ? ORDER BY {name}",
+                f"GROUP BY {name} HAVING COUNT(*) >= ? ORDER BY {name}",
                 (self.min_concept_count or 1,),
             )
             vocabularies.append(["UNKNOWN"] + [value for (value,) in values])
